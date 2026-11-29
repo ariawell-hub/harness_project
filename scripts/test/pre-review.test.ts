@@ -11,6 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { emptyLedger, renderLedger, type Ledger } from '../ci/ledger.ts';
@@ -366,6 +367,39 @@ test('pre-review: --worktree는 worktree 루트만, 현재 폴더는 main 체크
     assert.equal(r.code, 2);
     assert.ok(!existsSync(marker));
     assert.equal(s.calls().length, 0);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review: 실행 파일 고정용 bin 폴더는 끝나면 지우고, 준비가 실패해도(예외) 종료 코드 2다', async () => {
+  const s = await setup();
+  try {
+    const bins = () =>
+      readdirSync(os.tmpdir()).filter((f) => f.startsWith('harness-pre-review-bin-'));
+    const before = new Set(bins());
+    const r = await s.run();
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    assert.deepEqual(
+      bins().filter((f) => !before.has(f)),
+      [],
+      '이번 호출이 만든 bin 폴더가 남지 않는다',
+    );
+    // 예외는 전역 처리로 넘기지 않고 종료 코드 2로 돌려준다
+    const broken = Object.create(s.gh) as typeof s.gh;
+    broken.repoSlug = () => {
+      throw new Error('준비 실패');
+    };
+    broken.findPRByBranch = () => ({
+      ...s.gh.createPR({ head: s.t.branch, base: 'main', title: 't', body: 'b' }),
+    });
+    const r2 = await s.run({ github: broken });
+    assert.equal(r2.code, 2);
+    assert.match(r2.lines.join('\n'), /예상하지 못한 오류|원장을 읽지 못했다/);
+    assert.deepEqual(
+      bins().filter((f) => !before.has(f)),
+      [],
+    );
   } finally {
     s.fx.cleanup();
   }
