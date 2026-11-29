@@ -59,10 +59,28 @@ const PROSE: { title: Title; words: string[] }[] = [
 const PROCEDURE: { head: string; words: string[] }[] = [
   { head: '- 기준이 되는 입력:', words: ['보존 기록', '--from'] },
   { head: '- 다시 재는 때:', words: ['--save'] },
-  { head: '- 판단 시점 1(절감 수단마다):', words: [] },
+  {
+    head: '- 판단 시점 1(절감 수단마다):',
+    // 견주는 법과 분모가 0일 때의 규칙은 문장을 통째로 요구한다. 낱말만 보면 뒤집어 쓴 문장도 통과한다
+    // (계획 20261129-perhead-amount). 다른 문장을 더해 규칙과 어긋나게 쓰는 것은 PR 검증이 본다
+    words: [
+      'PR head 하나당 금액',
+      'PR 하나당 금액',
+      '밀리달러',
+      '넣기 전 `a ÷ b`, 넣은 뒤 `c ÷ d`일 때 `c × b < a × d`이면 줄었다.',
+      '어느 기간이든 분모가 0(`해당 없음`)이면 견줄 수 없으므로, 판단 칸에 그렇게 적고 기간을 더 재서 판단한다.',
+    ],
+  },
   { head: '- 판단 시점 2(파일럿을 비공개 리포에서 시작하기 전):', words: ['예산'] },
   { head: '- 판단 시점 3(이 리포를 다시 비공개로 돌릴지 정할 때):', words: [] },
-  { head: '- 효과가 없을 때:', words: ['되돌린다'] },
+  {
+    head: '- 효과가 없을 때:',
+    words: [
+      '되돌린다',
+      '판단 시점 1',
+      '판단 시점 1에서 견줄 수 없는 기간(분모가 0)이면 되돌리지 않고 더 잰다.',
+    ],
+  },
   { head: '- 파일럿 실측:', words: ['check'] },
   { head: '- 예산을 넘는 결정:', words: ['제작자'] },
 ];
@@ -74,6 +92,7 @@ const TABLE_HEAD = [
   'PR 하나당 청구 분',
   'PR 하나당 금액',
   'PR head 하나당 청구 분',
+  'PR head 하나당 금액',
   '30일 환산 금액',
   '보존 기록',
   '판단',
@@ -86,7 +105,12 @@ const CELL_OF: [number, number][] = [
   [4, 3],
   [5, 4],
   [6, 5],
+  [7, 6],
 ];
+/** 기록 표에서 `recordCells`에 없는 칸의 자리 */
+const MEANS_AT = TABLE_HEAD.indexOf('수단');
+const SAVED_AT = TABLE_HEAD.indexOf('보존 기록');
+const VERDICT_AT = TABLE_HEAD.indexOf('판단');
 const SAVED_NAME_RE = /^\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}\.jsonl$/;
 
 const VERDICTS = ['예산 안', '예산 밖', '판단 못 함'] as const;
@@ -520,9 +544,12 @@ function checkProcedure(body: string[], problems: string[]): void {
     const n = dense(content);
     if (n < 20)
       problems.push(`판단 절차: "${item.head}"의 내용이 공백을 빼고 20자보다 짧다(${n}자)`);
-    const text = content.join('\n');
+    // 줄바꿈과 연이은 공백은 공백 하나로 본다: 문장이 이어지는 줄에 걸쳐 있어도 화면에서는 한 문장이다
+    const flat = (t: string) => t.replace(/\s+/g, ' ');
+    const text = flat(content.join('\n'));
     for (const w of item.words)
-      if (!text.includes(w)) problems.push(`판단 절차: "${item.head}"의 내용에 "${w}" 낱말이 없다`);
+      if (!text.includes(flat(w)))
+        problems.push(`판단 절차: "${item.head}"의 내용에 "${w}"(글자 그대로)가 없다`);
   }
 }
 
@@ -596,9 +623,10 @@ function checkRecord(
       for (const name of empty) problems.push(`${at}: "${name}" 칸이 비었다`);
       return;
     }
-    const name = c[7].replace(/^`(.*)`$/, '$1');
+    const name = c[SAVED_AT].replace(/^`(.*)`$/, '$1');
     if (k === 0) {
-      if (c[1] !== '기준선') problems.push(`${at}: 수단이 "기준선"이 아니다(첫 행은 기준선이다)`);
+      if (c[MEANS_AT] !== '기준선')
+        problems.push(`${at}: 수단이 "기준선"이 아니다(첫 행은 기준선이다)`);
       if (name !== BASELINE_FILE)
         problems.push(`${at}: 보존 기록이 ${BASELINE_FILE}이 아니다(첫 행은 기준선이다)`);
     }
@@ -622,14 +650,14 @@ function checkRecord(
         problems.push(
           `${at}: "${TABLE_HEAD[j]}" 칸(${c[j]})이 보존 기록 ${name}으로 계산한 값(${want[w]})과 다르다`,
         );
-    const written = VERDICTS.find((v) => c[8].startsWith(v));
+    const written = VERDICTS.find((v) => c[VERDICT_AT].startsWith(v));
     if (!written) {
       problems.push(
         `${at}: 판단이 ${VERDICTS.map((v) => `"${v}"`).join('·')} 가운데 하나로 시작하지 않는다`,
       );
       return;
     }
-    if (!/[\p{L}\p{N}]/u.test(c[8].slice(written.length)))
+    if (!/[\p{L}\p{N}]/u.test(c[VERDICT_AT].slice(written.length)))
       problems.push(`${at}: 판단 "${written}" 뒤에 설명이 없다(한 줄 설명을 단다)`);
     const computed = verdictOf(loaded.report);
     if (written !== computed)

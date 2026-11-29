@@ -65,8 +65,9 @@ function run(cwd: string, o: ActionsCostOptions, source?: ActionsSource) {
   return { code, out, err: err.join('\n') };
 }
 
+/** 기록 칸 행: 기간, 청구 분, PR 하나당 청구 분, PR 하나당 금액, PR head 하나당 청구 분, PR head 하나당 금액, 30일 환산 금액 */
 const RECORD_ROW =
-  /^\| 2026-11-17~2026-11-17 +\| 2 +\| 2\.0 +\| \$0\.012 +\| 2\.0 +\| \$0\.36 +\|$/m;
+  /^\| 2026-11-17~2026-11-17 +\| 2 +\| 2\.0 +\| \$0\.012 +\| 2\.0 +\| \$0\.012 +\| \$0\.36 +\|$/m;
 
 test('명령: 성공하면 종료 코드 0이고 표를 한 번 낸다. 파일을 쓰지 않는다', () => {
   const dir = tmp();
