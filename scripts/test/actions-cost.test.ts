@@ -340,7 +340,7 @@ test('PR head 하나당 금액: head가 있는 job의 금액 ÷ head 수이고 �
   const slim = on(['ubuntu-slim']);
   assert.deepEqual([x64.perHead, arm.perHead, slim.perHead], [2, 2, 2]);
   assert.deepEqual([x64.perHeadUsd, arm.perHeadUsd, slim.perHeadUsd], [0.012, 0.01, 0.004]);
-  // PR 밖 실행과 PR을 찾지 못한 실행(head가 없다)의 금액은 분자에 들지 않는다
+  // PR 밖 실행, PR을 찾지 못한 실행, PR에 이어졌지만 head가 없는 job의 금액은 분자에 들지 않는다
   const linked = [
     job({ seconds: 61, head: SHA_A }),
     job({ seconds: 61, head: SHA_B, pr: 8, labels: ['ubuntu-slim'] }),
@@ -349,8 +349,10 @@ test('PR head 하나당 금액: head가 있는 job의 금액 ÷ head 수이고 �
     ...linked,
     job({ seconds: 600, pr: null, head: null, offPr: true, event: 'push' }),
     job({ seconds: 600, pr: null, head: null, offPr: false, event: 'workflow_run' }),
+    job({ seconds: 600, pr: 7, head: null }),
   ]);
-  // (2분 × 6 + 2분 × 2) ÷ head 2개 = 8밀리달러
+  // (2분 × 6 + 2분 × 2) ÷ head 2개 = 8밀리달러. PR 7의 head 없는 10분(60밀리달러)은 PR에는 들고 분자에는 없다
+  assert.equal(mixed.byPr.find((x) => x.name === '#7')?.minutes, 12);
   assert.equal(mixed.perHeadUsd, 0.008);
   assert.equal(mixed.perHead, 2, '분의 값과 같은 job을 센다');
   assert.equal(mixed.headMilli, 16, '분자는 head가 있는 job의 밀리달러 정수다');
