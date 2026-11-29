@@ -10,7 +10,8 @@
     {
       "step": 1,
       "name": "slim-on",
-      "status": "pending"
+      "status": "completed",
+      "completed_at": "2026-11-29T11:33:45+09:00"
     }
   ]
 }
