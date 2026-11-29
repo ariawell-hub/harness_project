@@ -15,7 +15,9 @@
 - 5절 "push 한 번이 판정 한 라운드다" 아래에 "push 전 사전 리뷰" 항목을 둔다.
   - **언제**: 판정 라운드가 되는 push 전, 곧 계획만 담은 head(계획 검증), 구현 head, 지적 대응이다. 기록만 바꾸는 push와 main 병합 갱신에는 돌리지 않는다.
   - **어떻게**: main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <worktree 경로>`를 부른다. worktree의 진입점은 PR 코드라 쓰지 않는다(명령도 거부한다).
-  - **종료 코드 1**(차단 지적): 고치고 다시 돌린다. push 하나에 3회까지다. 3회 뒤에도 남은 지적은 진행 로그에 적고 올린다.
+  - **종료 코드 1**(차단 지적): 아래 두 문장을 글자 그대로 쓴다.
+    - "종료 코드 1이면 차단 지적을 고치고 다시 돌린다."
+    - "사전 리뷰는 push 하나에 3회까지다. 3회 뒤에도 남은 지적은 진행 로그에 적고 올린다."
   - **종료 코드 2**: 아래 두 문장을 글자 그대로 쓴다.
     - "종료 코드 2가 사용 한도면 한도가 풀릴 때까지 올리지 않는다."
     - "종료 코드 2가 그 밖의 이유(사전 측정 실패 등)면 사전 리뷰 없이 올리고 진행 로그에 이유를 적는다."
@@ -48,6 +50,7 @@
 ## Acceptance Criteria
 
 ```bash
+# 이 블록의 명령은 줄마다 따로 실행되고, 줄마다 종료 코드 0이어야 AC를 통과한다(scripts/lib/plan.ts의 extractCommands, runner의 AC 판정)
 # 실제 로컬 Codex CLI의 샌드박스에서 사전 측정(LLM 없음). step0이 병합된 main 체크아웃의 진입점으로 이 worktree를 본다
 (cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && node scripts/harness.ts pre-review --worktree "$OLDPWD" --probe-only)
 # 문서마다 따로 확인한다
@@ -57,8 +60,8 @@ grep -n "pre-review" docs/harness/design.md
 # 절차서의 규칙마다 따로 확인한다: 진입점, 횟수, 종료 코드 1·2의 대응, 병합 판단의 효력, 반박, 진행 로그
 grep -n -F 'main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <worktree 경로>`' docs/harness/workflow.md
 grep -n -F 'main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <worktree 경로>`' AGENTS.md
-grep -n "push 하나에 3회까지" docs/harness/workflow.md
-grep -n "종료 코드 1" docs/harness/workflow.md
+grep -n -F "종료 코드 1이면 차단 지적을 고치고 다시 돌린다." docs/harness/workflow.md
+grep -n -F "사전 리뷰는 push 하나에 3회까지다. 3회 뒤에도 남은 지적은 진행 로그에 적고 올린다." docs/harness/workflow.md
 grep -n -F "종료 코드 2가 사용 한도면 한도가 풀릴 때까지 올리지 않는다." docs/harness/workflow.md
 grep -n -F "종료 코드 2가 그 밖의 이유(사전 측정 실패 등)면 사전 리뷰 없이 올리고 진행 로그에 이유를 적는다." docs/harness/workflow.md
 grep -n "병합 판단에는 CI 판정만" docs/harness/workflow.md

@@ -34,7 +34,7 @@
    - `CODEX_HOME`(없으면 `~/.codex`)에 `AGENTS.md`나 `AGENTS.override.md`가 있으면 판정하지 않는다(종료 코드 2). 파일의 내용은 읽지 않고 있는지만 본다.
 2. **기준**: `BASE = merge-base(<remote>/<기준 브랜치>, HEAD)`로 정한다.
 3. **판정 폴더와 작업 폴더**: 운영체제 임시 폴더에 새 폴더 둘을 만든다. 판정 폴더(`harness-pre-review-`로 시작, 그 안의 `pr`)와 작업 폴더(`harness-pre-review-work-`로 시작)다.
-   - 판정 폴더는 원격 주소(`git remote get-url <remote>`)에서 `git clone --quiet --no-checkout`으로 받는다. 다음으로 worktree의 HEAD 커밋 하나를 `git fetch <worktree 경로> <HEAD sha>`로 받는다. 그러면 원격 객체와 HEAD에서 닿는 객체만 들어온다.
+   - 판정 폴더는 원격 주소(`git remote get-url <remote>`)에서 `git clone --quiet --no-checkout`으로 받는다. 다음으로 worktree의 HEAD 커밋 하나를 `git fetch --no-tags <worktree 경로> <HEAD sha>`로 받는다. 그러면 원격 객체와 HEAD에서 닿는 객체만 들어온다. 태그 자동 추적을 끄는 것은 HEAD의 조상에 단 push하지 않은 주석 태그(태그 객체와 메시지)가 따라 들어오지 않게 하기 위해서다.
    - 로컬 저장소의 객체를 빌려 쓰는 방식(`--reference`, `--shared`, alternates)은 쓰지 않는다. 다른 로컬 브랜치의 push하지 않은 커밋이 보이기 때문이다.
    - 그다음 `core.symlinks=false`를 그 저장소에 두고 HEAD 커밋을 분리 체크아웃한다. 심볼릭 링크는 대상 경로를 담은 일반 파일이 된다(CI의 `judge-codex.yml`과 같다). 커밋하지 않은 변경은 들어가지 않는다.
    - 작업 폴더에 프롬프트, 스키마, 이벤트, 마지막 메시지, 사전 측정 표지를 둔다. 판정 폴더 안에는 두지 않는다.
@@ -84,6 +84,7 @@
   - 사용 한도, 형식이 틀린 메시지, 시간 초과, 사전 측정 실패, 거부 폴더가 읽히는 샌드박스는 종료 코드 2다. 사전 측정이 실패하면 `exec`를 부르지 않는다.
   - 스냅숏에는 HEAD 커밋의 파일만 있다. 커밋하지 않은 변경 파일은 없다. 명령 뒤 worktree의 `git status`와 HEAD, 원격 브랜치가 그대로다.
   - **로컬 전용 객체**: 같은 저장소의 다른 로컬 브랜치에 push하지 않은 커밋을 만들어 둔다. 판정 폴더 저장소에서 그 커밋 SHA를 `git cat-file -e`로 찾지 못한다. 판정 폴더에 alternates 파일이 없다.
+  - **로컬 전용 태그**: HEAD의 조상 커밋에 push하지 않은 주석 태그를 단다. 판정 폴더 저장소에 그 태그 이름과 태그 객체 SHA가 없다(`git cat-file -e`가 실패한다).
   - **실행 파일**: PATH 앞에 상대 항목(`.`)을 두고 worktree와 판정 폴더 위치에 가짜 `codex`(부르면 표지 파일을 남긴다)를 둔다. 그 파일은 불리지 않는다. 설정 값이 worktree 안의 절대 경로면 종료 코드 2다.
   - 가짜가 받은 프롬프트는 같은 입력으로 `pinnedPrompt`가 낸 글과 같다. 계획 폴더만 바꾼 커밋이면 `prompt-plan.md`가 들어간다.
   - 가짜가 받은 `-c` 인자에 홈 폴더 거부와 스냅숏 읽기가 있다. 작업 폴더가 스냅숏이다.
