@@ -1,0 +1,10 @@
+{
+  "plan": "20261129-perhead-amount",
+  "steps": [
+    {
+      "step": 0,
+      "name": "perhead-amount",
+      "status": "pending"
+    }
+  ]
+}
