@@ -19,6 +19,7 @@ import {
   parseTimeoutMin,
   preReview,
   resolveCodex,
+  safePath,
   type PreReviewDeps,
 } from '../commands/pre-review.ts';
 import { newTask } from '../commands/task.ts';
@@ -140,6 +141,57 @@ test('pre-review: 차단 지적이면 종료 코드 1이고 지적의 위치·�
   } finally {
     s.fx.cleanup();
   }
+});
+
+test('pre-review: 새 지적 없이 원장의 앞선 차단 지적만 열려 있어도 종료 코드 1이다(CI의 verdictStatus와 같다)', async () => {
+  const s = await setup();
+  try {
+    s.env.FAKE_CODEX_EXEC = 'open';
+    const r = await s.run();
+    assert.equal(r.code, 1, r.lines.join('\n'));
+    assert.match(r.lines.join('\n'), /열린 앞선 지적 F1/);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review: PATH의 상대 항목과 worktree 안 항목은 빼서, worktree를 현재 폴더로 부르는 git이 PR 안의 git이 되지 않는다', async () => {
+  const s = await setup();
+  try {
+    const marker = path.join(s.fx.dir, 'evil-git-called');
+    const evil = path.join(s.fx.dir, 'evil-git.ts');
+    writeFileSync(
+      evil,
+      `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, 'x');\nprocess.exit(1);\n`,
+    );
+    for (const dir of [s.t.worktree, path.join(s.t.worktree, 'bin')]) {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        path.join(dir, 'git'),
+        `#!/bin/sh\nexec "${process.execPath}" "${evil}" "$@"\n`,
+      );
+      chmodSync(path.join(dir, 'git'), 0o755);
+    }
+    const env = {
+      ...s.env,
+      PATH: ['.', '', path.join(s.t.worktree, 'bin'), s.env.PATH].join(path.delimiter),
+    };
+    const before = process.env.PATH;
+    const r = await s.run({ env });
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    assert.ok(!existsSync(marker), 'PR 안의 git은 불리지 않는다');
+    assert.equal(process.env.PATH, before, '이 프로세스의 PATH는 되돌린다');
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('safePath: 상대·빈 항목과 금지 폴더 안 항목을 뺀다', () => {
+  const d = path.delimiter;
+  assert.equal(
+    safePath(['.', '', 'rel/bin', '/usr/bin', '/w/x/bin', '/bin'].join(d), ['/w/x']),
+    ['/usr/bin', '/bin'].join(d),
+  );
 });
 
 test('pre-review: 사용 한도·형식 오류·시간 초과는 종료 코드 2이고, 사용 한도면 풀리는 시각을 알린다', async () => {
@@ -398,8 +450,8 @@ test('pre-review: 신뢰 경계 — worktree 진입점, main 아닌 위치, 뒤�
       PATH: `.${path.delimiter}${s.t.worktree}${path.delimiter}${s.env.PATH}`,
     };
     const r = await s.run({ env: env2 });
-    assert.equal(r.code, 2, 'worktree 안 실행 파일은 거부한다');
-    assert.match(r.lines.join('\n'), /판정 대상이나 체크아웃 안에 있다/);
+    // PATH를 먼저 정리해 상대 항목과 worktree 항목이 빠지므로, 남은 PATH의 가짜(bin)가 골라진다
+    assert.equal(r.code, 0, r.lines.join('\n'));
     assert.ok(!existsSync(evilMarker), 'worktree의 가짜 codex는 불리지 않는다');
     // worktree의 설정이 agents.codex.cmd를 바꿔도 main 설정을 쓴다
     const cfgFile = path.join(s.t.worktree, 'harness.config.json');
@@ -410,6 +462,21 @@ test('pre-review: 신뢰 경계 — worktree 진입점, main 아닌 위치, 뒤�
     const ok = await s.run();
     assert.equal(ok.code, 0, ok.lines.join('\n'));
     assert.ok(!existsSync(evilMarker), 'PR 설정의 실행 파일은 불리지 않는다');
+    // main 설정의 실행 파일이 worktree 안의 절대 경로면 거부한다(main 설정을 바꿔 origin/main까지 올린다)
+    const mainCfgFile = path.join(s.fx.root, 'harness.config.json');
+    const mainCfg = readFileSync(mainCfgFile, 'utf8');
+    const mcfg = JSON.parse(mainCfg) as Record<string, unknown>;
+    mcfg.agents = { codex: { cmd: path.join(s.t.worktree, 'codex'), args: [] } };
+    writeFileSync(mainCfgFile, JSON.stringify(mcfg));
+    commitAll(s.fx.root, 'main 설정이 worktree 안 실행 파일을 가리킨다');
+    sh('git', ['push', '-q', 'origin', 'main'], s.fx.root);
+    const inWt = await s.run();
+    assert.equal(inWt.code, 2);
+    assert.match(inWt.lines.join('\n'), /판정 대상이나 체크아웃 안에 있다/);
+    assert.ok(!existsSync(evilMarker), '거부한 실행 파일은 불리지 않는다');
+    writeFileSync(mainCfgFile, mainCfg);
+    commitAll(s.fx.root, 'main 설정을 되돌린다');
+    sh('git', ['push', '-q', 'origin', 'main'], s.fx.root);
     // main 체크아웃이 origin/main보다 뒤
     advanceRemote(s.fx, 'other.txt', 'main moves\n');
     const before = s.calls().length;

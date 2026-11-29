@@ -2,7 +2,7 @@
 // 받은 인자·작업 폴더·표준 입력을 FAKE_CODEX_LOG(JSON 줄)에 남기고, 시나리오 환경 변수대로 답한다.
 //   FAKE_CODEX_SANDBOX: ok(기본, 판정 폴더 읽기만 0) | fail(모두 0이 아님) | leak:<명령 조각>(그 조각이 든 명령만 0)
 //                       | write(쓰기 측정에서 실제로 파일을 만든다)
-//   FAKE_CODEX_EXEC: approve(기본) | p1 | limit | bad | sleep
+//   FAKE_CODEX_EXEC: approve(기본) | p1 | open(새 지적 없이 앞선 지적 F1이 열림) | limit | bad | sleep
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -66,14 +66,22 @@ if (args[0] === 'exec') {
     process.exit(1);
   }
   const verdict =
-    mode === 'p1'
+    mode === 'open'
       ? {
           verdict: 'request_changes',
           risk: 'normal',
-          summary: '가짜 수정 요청',
-          findings: [finding],
+          summary: '앞선 지적이 열려 있다',
+          findings: [],
+          resolutions: [{ id: 'F1', status: 'open', note: '아직 고쳐지지 않았다' }],
         }
-      : { verdict: 'approve', risk: 'normal', summary: '가짜 승인', findings: [] };
+      : mode === 'p1'
+        ? {
+            verdict: 'request_changes',
+            risk: 'normal',
+            summary: '가짜 수정 요청',
+            findings: [finding],
+          }
+        : { verdict: 'approve', risk: 'normal', summary: '가짜 승인', findings: [] };
   const text = mode === 'bad' ? 'not json' : JSON.stringify(verdict);
   event({ type: 'item.completed', item: { id: 'i0', type: 'agent_message', text } });
   event({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });

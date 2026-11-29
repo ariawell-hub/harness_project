@@ -26,7 +26,7 @@ import { codexOutputSchema, scanCodexRun } from '../ci/codex-scan.ts';
 import { planMode } from '../ci/plan-hash.ts';
 import { writeRebuttalInput, type Rebuttal } from '../ci/rebuttal.ts';
 import { reviewLogLines } from '../ci/record.ts';
-import { validateVerdict } from '../ci/verdict.ts';
+import { validateVerdict, verdictStatus } from '../ci/verdict.ts';
 import { writeReviewInput } from '../ci/review-input.ts';
 import { planReview } from '../ci/review-plan.ts';
 import { pinnedPrompt, promptFiles, writeRoundInput } from '../ci/review-round.ts';
@@ -74,6 +74,17 @@ export interface PreReviewResult {
 
 const PREFIX = 'pre-review:';
 const BLOCKING = new Set(['P0', 'P1']);
+
+/**
+ * 실행 파일을 찾을 PATH. 상대 항목과 빈 항목(현재 폴더로 풀린다), 금지 폴더(판정 대상 worktree) 안의 항목을 뺀다.
+ * git·gh·Codex를 부를 때 모두 이 PATH를 쓴다: worktree를 현재 폴더로 git을 부를 때 PR 안의 `git`이 골라지지 않게
+ */
+export function safePath(raw: string, forbidden: string[]): string {
+  return raw
+    .split(path.delimiter)
+    .filter((d) => d && path.isAbsolute(d) && !forbidden.some((f) => inside(d, f)))
+    .join(path.delimiter);
+}
 
 /** 하위 폴더이거나 같은 폴더인가(실제 경로로 본다) */
 function inside(child: string, parent: string): boolean {
@@ -209,14 +220,30 @@ export async function preReview(
   o: PreReviewOptions,
   deps: PreReviewDeps = {},
 ): Promise<PreReviewResult> {
+  // 어떤 git 호출보다 먼저 PATH를 정리한다. 이 프로세스가 띄우는 git(scripts/lib/git.ts)은 process.env를 쓴다
+  const raw = deps.env ?? process.env;
+  const safe = safePath(raw.PATH ?? '', [path.resolve(o.cwd, o.worktree)]);
+  const prev = process.env.PATH;
+  process.env.PATH = safe;
+  try {
+    return await run(o, deps, { ...raw, PATH: safe });
+  } finally {
+    if (prev === undefined) delete process.env.PATH;
+    else process.env.PATH = prev;
+  }
+}
+
+async function run(
+  o: PreReviewOptions,
+  deps: PreReviewDeps,
+  env: NodeJS.ProcessEnv,
+): Promise<PreReviewResult> {
   const lines: string[] = [];
   const say = (s: string) => lines.push(`${PREFIX} ${s}`);
   const stop = (s: string): PreReviewResult => {
     say(`판정하지 않는다 — ${s}`);
     return { code: 2, lines };
   };
-  const env = deps.env ?? process.env;
-
   // 1. 확인과 신뢰 경계
   let info;
   try {
@@ -473,11 +500,17 @@ export async function preReview(
       2,
     ) + '\n',
   );
-  const blocking = verdict.findings.filter((f) => BLOCKING.has(f.severity)).length;
-  say(
-    blocking
-      ? `차단 지적 ${blocking}개 — 고치고 다시 돌린다(push 하나에 3회까지, 절차서 5절)`
-      : '차단 지적 없음',
-  );
-  return { code: blocking ? 1 : 0, lines };
+  // 종료 코드는 CI가 review/<검증자>를 정하는 규칙(verdictStatus)으로 정한다: 새 지적이 없어도 원장의 기존 차단 지적이
+  // 열려 있으면(resolutions의 open) 수정 요청이다. 로컬은 원장의 동결(미룸)을 계산하지 않아 CI보다 엄격할 수 있다
+  const st = verdictStatus(verdict);
+  const fresh = verdict.findings.filter((f) => BLOCKING.has(f.severity)).length;
+  const stillOpen = (verdict.resolutions ?? []).filter((x) => x.status === 'open').map((x) => x.id);
+  if (st.state === 'failure') {
+    say(
+      `수정 요청 — 새 차단 지적 ${fresh}개, 열린 앞선 지적 ${stillOpen.length ? stillOpen.join(', ') : '없음'}. 고치고 다시 돌린다(push 하나에 3회까지, 절차서 5절)`,
+    );
+    return { code: 1, lines };
+  }
+  say('차단 지적 없음');
+  return { code: 0, lines };
 }
