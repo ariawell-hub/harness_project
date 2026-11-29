@@ -4,7 +4,8 @@
     {
       "step": 0,
       "name": "approval-first",
-      "status": "pending"
+      "status": "completed",
+      "completed_at": "2026-11-29T19:58:27+09:00"
     },
     {
       "step": 1,
