@@ -103,6 +103,8 @@ main 병합 갱신 head가 B2 기간(2026-11-25~28) PR head 금액의 34%($5.41,
 ## 진행 로그
 
 - 2026-11-29 계획 검증 3라운드(head `9bc7799`): F4·F5는 `fixed`, 두 검증자 승인. 원장에 계획 승인(해시 `7cb9e702f0f4`)이 남았다.
+- 2026-11-29 step0 구현 판정 2라운드(head `c21f424`): `review/claude` 승인, `review/codex` 수정 요청(새 지적 없음, F6 열림).
+  - F6 남은 부분(훅은 두 merge-base 사이의 main 변경을 보므로, 뒤처진 채 승인을 요청했으면 요청 전에 main에 들어온 변경도 갱신을 막는다): 받아들였다. 기준을 "승인 요청 head의 merge-base부터 갱신할 main 끝까지"로 고치고, 그 사이 main이 PR 파일을 바꿨으면 승인 요청 전에 main을 병합해 두라고 적었다. F6은 1라운드에 나와 2라운드에 다시 판정됐다.
 - 2026-11-29 step0 구현 판정 1라운드(head `00b527f`): `review/claude` 승인, `review/codex` 수정 요청(P1 2).
   - F6(승인 뒤 갱신을 일반 단계로 안내했지만, 승인 요청 뒤 main이 PR 파일을 바꿨으면 L1 훅이 그 push를 막는다): 받아들였다. 절차서 5절 "승인 요청 전 조건"에 일반 push가 되는 조건과, 막힐 때 `pr-ready --undo` → 갱신 → `pr-ready`로 잇는 길을 적었다.
   - F7(step0 AC의 테스트 명령에 `runner-pr.test.ts`가 없다): 원장에서 `deferred`(동결: 직전 라운드 이후 바뀌지 않은 파일의 새 지적)라 막지 않는다. AC 마지막 줄 `node scripts/harness.ts check`가 `scripts/test/*.test.ts`를 모두 돌려 그 회귀 테스트도 AC에서 돈다. step 파일의 AC는 계획 승인에 묶인 섹션이라 고치지 않았다.
