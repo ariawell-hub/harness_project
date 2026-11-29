@@ -72,8 +72,9 @@ export function gatesMissing(required: readonly RequiredState[]): string[] {
  * - review: 검증자의 수정 요청이나 원장의 열린 차단 지적
  * - infra-error: 판정을 내지 못한 체크가 있다(검증자 장애, 기록 실패). 기다린다
  * - wait-ci: 진행 중이거나 아직 없는 필수 체크가 있다
- * - behind: 다른 조건은 갖췄고 main에 뒤처졌다(승인을 이어받을 수 있을 때만 갱신한다)
- * - approval: 제작자의 head 승인만 남았다
+ * - behind: 다른 조건은 갖췄고(risk-gate 포함) main에 뒤처졌다(승인을 이어받을 수 있을 때만 갱신한다)
+ * - approval: 제작자의 head 승인만 남았다. 뒤처졌어도 승인 뒤에 갱신한다: main 병합만 더한 갱신은
+ *   승인이 유지되므로(10.3절) 승인 전에 갱신할 까닭이 없다(ADR-0008 F3)
  * - ready: 조치할 것이 없다(GitHub 자동 병합을 기다리거나, 끝나지 않은 step의 PR이면 다음 일을 한다)
  */
 export type PrVerdict =
@@ -128,8 +129,8 @@ export function classifyPr(i: {
   }
   if (reviewFailed) return { kind: 'review' };
   if (errors.length) return { kind: 'infra-error', failing: errors };
-  if (i.behind) return { kind: 'behind' };
   if (failed.some((r) => r.context === RISK_CONTEXT)) return { kind: 'approval' };
+  if (i.behind) return { kind: 'behind' };
   return { kind: 'ready' };
 }
 
@@ -151,7 +152,7 @@ export function describeVerdict(v: PrVerdict): string {
     case 'behind':
       return 'behind (main에 뒤처짐: origin/main을 병합해 갱신한다)';
     case 'approval':
-      return 'approval (제작자의 head 승인 대기)';
+      return 'approval (제작자의 head 승인 대기. 뒤처져도 승인 뒤에 갱신한다)';
     case 'ready':
       return 'ready (조치할 것 없음)';
   }

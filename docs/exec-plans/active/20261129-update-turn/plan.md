@@ -102,6 +102,10 @@ main 병합 갱신 head가 B2 기간(2026-11-25~28) PR head 금액의 34%($5.41,
 
 ## 진행 로그
 
+- 2026-11-29 계획 검증 3라운드(head `9bc7799`): F4·F5는 `fixed`, 두 검증자 승인. 원장에 계획 승인(해시 `7cb9e702f0f4`)이 남았다.
+- 2026-11-29 step0 구현
+  - 테스트를 먼저 바꿔 넷(`pr-state`, `pr-ready`, `session-hook`, `runner-pr`)이 실패하는 것을 본 뒤 코드를 고쳤다.
+  - `pickNext`의 승인 대기·승인 뒤 갱신 테스트는 step 지시서가 적은 `next.test.ts`가 아니라 `runner-pr.test.ts`에 넣었다. push한 PR head와 필수 체크 상태로 `classifyPr` 경로를 도는 틀이 그 파일에만 있다. `next.test.ts`의 PR 틀은 head 없는 가짜 PR이라 `mergeState`만 보는 다른 경로를 돈다.
 - 2026-11-29 계획 검증 2라운드(head `d6383ad`): F1~F3은 `fixed`. `review/claude` 승인, `review/codex` 수정 요청(F4 열림, 새 F5). 둘 다 받아들였다.
   - F4(runner 테스트가 실제 순환에서 차례 정리를 부르는지 보지 않는다): runner 순환 테스트에 "쥔 PR이 할 일을 만들지 않는 승인 대기면 한 순환 뒤 원격 끝이 `free`", "`wait-ci`면 그대로"를 넣었다.
   - F5(처음에 브랜치가 없을 때 이름으로 fetch하면 실패해 부재와 조회 장애를 가르지 못한다): `ls-remote`로 먼저 보고(0이고 비면 부재, 0이 아니면 장애), 있을 때만 fetch해 SHA를 확인한다고 정했다. 첫 잡기 성공과 조회 장애의 대기를 각각 테스트에 넣었다.
