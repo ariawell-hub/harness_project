@@ -18,10 +18,10 @@
 - 차례는 원격 브랜치 `update-turn` 하나다(상수 `TURN_BRANCH`). 브랜치는 지우지 않고 커밋을 이어 쌓는다.
   - 커밋은 빈 트리(`git hash-object -t tree /dev/null`)로 `git commit-tree`가 만든다. 작업 트리와 다른 브랜치를 바꾸지 않는다.
   - 메시지는 `turn #<PR 번호> by <작업자> at <ISO 시각>`(쥐었다) 또는 `free by <작업자> at <ISO 시각>`(비었다)이다.
-- `readTurn(cwd, remote)`: 원격 끝을 읽는다(`git fetch <remote> update-turn` 뒤 그 커밋의 메시지). 결과는 셋이다.
-  - 브랜치가 없으면 `{ tip: null, holder: null }`이다.
+- `readTurn(cwd, remote)`: 원격 끝을 읽는다. 브랜치가 없는 것과 조회 장애를 가른다.
+  - 먼저 `git ls-remote --heads <remote> refs/heads/update-turn`을 부른다. 종료 코드가 0이 아니면 조회 장애이고 예외다. 0이고 출력이 비면 브랜치가 없다: `{ tip: null, holder: null }`이다.
+  - 출력에 SHA가 있으면 `git fetch --quiet <remote> refs/heads/update-turn`으로 그 커밋을 받고, 받은 커밋이 그 SHA인지 확인한 뒤 메시지를 읽는다. fetch가 실패하거나 SHA가 다르면(그 사이 바뀌었다) 한 번 다시 읽고, 그래도 안 되면 예외다.
   - 있으면 `{ tip: <sha>, holder: { pr, owner, at } | null }`이다. `free`면 holder가 null이다. 메시지를 읽지 못하면 holder는 `{ pr: null, … }`(알 수 없음)이다.
-  - 원격 조회가 실패하면 예외다.
 - `isStale(holder, now, ttlMin, prOpen)`: 아래 가운데 하나면 참이다.
   - 쥔 지 `ttlMin`분이 지났다.
   - 쥔 PR이 열려 있지 않다(`prOpen(n)`이 false).
@@ -74,6 +74,8 @@
   - 쥔 PR이 아니면 `releaseTurn`이 바꾸지 않는다.
   - 쥔 지 `updateTurnMin`이 지났거나 쥔 PR이 닫혔거나 메시지를 읽지 못하면, 다른 PR이 넘겨받는다.
   - **경합**: 두 클론이 같은 낡은 차례를 읽는다. A가 넘겨받은 뒤 B가 읽은 끝으로 넘겨받거나 풀려고 하면 거부되고, A가 계속 쥔다. B가 `acquireTurn`을 다시 부르면 A의 차례를 보고 `{ ok: false }`다.
+  - 브랜치가 없는 bare 원격에서 첫 `readTurn`은 비었음이고, 첫 `acquireTurn`이 성공한다.
+  - 원격 주소가 틀려 조회가 실패하면 `readTurn`은 예외이고, `acquireTurn`은 잡지 못한다(원격은 그대로).
   - 브랜치가 없을 때 두 클론이 함께 만들면 하나만 성공한다.
   - 어떤 경우에도 원격 브랜치는 지워지지 않고, 끝은 언제나 이전 끝의 자손이다(force 없음).
   - `limits.updateTurnMin`의 기본값은 90이다. 0이나 음수는 설정 오류다.
@@ -88,10 +90,13 @@
   - 다른 열린 PR이 차례를 쥐었으면 `behind`인 내 PR을 `update`로 고르지 않는다.
   - 차례가 비었거나 낡았거나 내 것이면 고른다.
   - `conflict`는 차례와 무관하게 고른다.
-  - 차례 읽기가 실패하면 고르지 않는다.
+  - 차례 읽기가 실패하면(조회 장애) 고르지 않는다. 브랜치가 없으면(첫 도입) 고른다.
   - `settleTurn`은 차례를 쥔 내 PR이 아래 상태면 푼다: 승인 요청 표시가 있는 `approval`, `infra-error`, `review`, `fix`, `conflict`, `closed`. `behind`, `wait-ci`, `ready`면 쥔 채 둔다.
 - **`scripts/test/start.test.ts`**: `start`의 정리가 닫힌 PR의 차례와 낡은 차례를 `free`로 바꾸고 ② 정리에 알린다. 낡지 않은 남의 차례는 그대로다.
-- **runner 갱신**(`scripts/test/runner-pr.test.ts`): `doUpdate`가 차례를 잡지 못하면 PR 브랜치를 push하지 않고 실패로 세지 않는다.
+- **runner 갱신과 정리**(`scripts/test/runner-pr.test.ts`, 실제 runner 순환을 도는 기존 틀)
+  - `doUpdate`가 차례를 잡지 못하면 PR 브랜치를 push하지 않고 실패로 세지 않는다.
+  - 차례를 쥔 내 PR이 승인 대기(`risk-gate` failure, 승인 요청 표시 있음)라 runner가 할 일을 만들지 않는 상태에서, runner가 한 순환을 돌고 나면 원격 끝이 그 PR의 `free` 커밋이다(`settleTurn`이 할 일 선택 전에 불렸다).
+  - 쥔 PR이 `wait-ci`면 한 순환 뒤에도 차례가 그대로다.
 - **`pr-state` 출력**(`scripts/test/pr-state.test.ts`): 차례 한 줄과, 쥐었는데 갱신할 상태가 아닐 때의 안내 줄을 단언한다.
 
 ### 6. 문서
