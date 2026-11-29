@@ -424,6 +424,26 @@ test('pre-review: 임시 폴더 경로에 PATH 구분자가 있으면 bin 폴더
   }
 });
 
+test('pre-review: 홈 아래 표지는 이번 실행 전용 폴더에 두고, 상태 폴더의 기존 파일을 덮어쓰거나 지우지 않는다', async () => {
+  const s = await setup();
+  try {
+    const stateDir = path.join(repoInfo(s.t.worktree).gitDir, 'harness');
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(path.join(stateDir, 'pre-review-probe'), '기존 내용\n');
+    const r = await s.run({}, { probeOnly: true });
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    assert.equal(readFileSync(path.join(stateDir, 'pre-review-probe'), 'utf8'), '기존 내용\n');
+    assert.deepEqual(
+      readdirSync(stateDir).filter((f) => f.startsWith('pre-review-probe-')),
+      [],
+      '이번 실행의 표지 폴더는 남지 않는다',
+    );
+    assert.ok(s.calls().some((c) => (c.cmd ?? '').includes(`${stateDir}/pre-review-probe-`)));
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
 test('safePath: 상대·빈 항목과 금지 폴더 안 항목을 뺀다', () => {
   const d = path.delimiter;
   assert.equal(

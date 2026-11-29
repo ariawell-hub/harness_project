@@ -102,6 +102,7 @@ claimed_at: 2026-11-29T19:25:12+09:00 # new-task가 채운다
   - 테스트 11개(가짜 Codex)와 `codex-auth` 테스트 10개가 통과했다.
   - 변형 확인: worktree에서 받는 fetch의 `--no-tags`를 빼거나 판정 폴더를 worktree에서 클론하면, 로컬 전용 커밋·태그 테스트가 실패했다. 되돌렸다.
   - 실제 로컬 Codex CLI(0.169.0, macOS)에서 사전 측정만 돌렸다(LLM 없음). 이 worktree의 함수를 main 체크아웃 기준으로 불렀다. 처음에는 `pr_read`가 실패했다. `codex sandbox`의 `-C`는 `--permission-profile <이름>`과 함께 줘야 했다. 붙인 뒤 11개 항목이 모두 기대대로였다.
+- 2026-11-29 step0 구현 판정 3라운드(head `b1b34df`): `review/claude` 승인, `review/codex` 수정 요청. F2는 `fixed`(앞선 지적은 모두 `fixed`, F11은 `rejected`). 새 P0 F14(홈 아래 표지를 상태 폴더의 고정 경로에 덮어쓰기로 쓴다): 받아들였다. 이번 실행 전용 폴더에 `wx`로 두고 그 파일과 폴더만 지운다(`CODEX_HOME` 표지와 같은 방식).
 - 2026-11-29 step0 구현 판정 2라운드(head `6bffd36`): `review/claude` 승인, `review/codex` 수정 요청(새 지적 없음, F2 열림: 허용된 PATH 폴더 안의 `git`이 판정 대상 worktree를 가리키는 심볼릭 링크면 첫 git 호출이 PR 코드를 실행한다). F2는 제작자가 고른 대응 뒤에도 열려 있어 다시 물었고, 제작자가 "한 번 더 고친다"를 골랐다(2026-11-29, 대화).
   - 어떤 git 호출보다 먼저, 정리한 PATH에서 `git`·`gh`의 첫 후보를 찾아 실제 경로가 판정 대상 worktree나 현재 폴더(main 체크아웃) 안이면 거부한다(`resolveTool`, Codex 실행 파일과 같은 검사). 같은 PATH 순서로 부르므로 검사한 파일이 불린다. 변형 확인: 이 검사를 빼면 새 테스트가 실패했다.
   - push 전 로컬 사전 리뷰 1회(새 지적 없음, F2를 더 좁혀 짚음: `--worktree`에 하위 폴더를 주면 검사 범위가 좁고, 호출부가 검사한 경로가 아니라 이름으로 부른다): `--worktree`는 worktree 루트(`.git` 파일), 현재 폴더는 main 루트(`.git` 폴더)만 git 없이 확인해 받는다. 검사한 `git`·`gh`를 가리키는 링크만 담은 전용 bin 폴더를 PATH 맨 앞에 두어, 이후 모든 호출이 그 파일을 쓴다. 테스트 23개 통과, 실제 CLI 사전 측정 기대대로.

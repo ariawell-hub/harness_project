@@ -480,8 +480,9 @@ async function run(
   const cArgs = overrides.flatMap((c) => ['-c', c]);
   const stateDir = path.join(wt.gitDir, 'harness');
   mkdirSync(stateDir, { recursive: true });
-  const homeMarker = path.join(stateDir, 'pre-review-probe');
-  writeFileSync(homeMarker, 'probe\n');
+  // 홈 아래 표지도 이번 실행 전용 폴더에 둔다(고정 이름이면 같은 이름의 기존 파일을 덮어쓴다)
+  const homeMarkerDir = mkdtempSync(path.join(stateDir, 'pre-review-probe-'));
+  const homeMarker = path.join(homeMarkerDir, 'marker');
   // CI의 codex-probe.sh처럼 CODEX_HOME 안에 빈 표지 파일을 두고, 측정 뒤 지운다. 기존 파일과 겹치지 않게 이번 실행 전용
   // 폴더를 만들어 그 안에 둔다(wx: 있으면 실패). 정리는 그 파일과 그 폴더만 지운다(재귀 삭제 없음)
   const markerDir = mkdtempSync(path.join(codexHome, 'harness-probe-'));
@@ -497,6 +498,7 @@ async function run(
   });
   try {
     writeFileSync(codexHomeMarker, '', { flag: 'wx' });
+    writeFileSync(homeMarker, 'probe\n', { flag: 'wx' });
     for (const p of list) {
       // `codex sandbox`의 작업 폴더(-C)는 권한 프로필 이름과 함께 준다(실제 CLI가 요구한다, 2026-11-29 확인)
       const args = ['sandbox', ...cArgs, '--permission-profile', JUDGE_PROFILE, '-C', pr];
@@ -518,6 +520,8 @@ async function run(
   } finally {
     rmSync(codexHomeMarker, { force: true });
     rmdirSync(markerDir);
+    rmSync(homeMarker, { force: true });
+    rmdirSync(homeMarkerDir);
   }
   if (o.probeOnly) {
     say('사전 측정만 했다(--probe-only, LLM 없음)');
