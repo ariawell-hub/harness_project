@@ -25,32 +25,46 @@
 
 `node scripts/harness.ts pre-review [--timeout-min <분>]`(기본 30분, worktree 안). `help` 출력에 한 줄을 더한다.
 
-1. **확인**: 계획 브랜치의 worktree여야 한다. main 체크아웃이면 거부한다(종료 코드 2). Codex 실행 파일은 runner와 같은 `resolveAgentCommand('codex', cfg)`로 찾고, 없으면 종료 코드 2다.
-2. **기준**: `<remote>`를 fetch하고 `BASE = merge-base(<remote>/<기준 브랜치>, HEAD)`로 정한다.
+1. **확인과 신뢰 경계**
+   - 현재 폴더가 계획 브랜치의 worktree여야 한다. main 체크아웃이면 거부한다(종료 코드 2).
+   - 이 명령의 스크립트(`import.meta.dirname`)가 main 체크아웃(`repoInfo(cwd).mainRoot`) 안에 있어야 한다. worktree의 `scripts/harness.ts`로 불렀으면 거부하고, main 체크아웃의 진입점으로 부르라고 알린다(종료 코드 2).
+   - `<remote>`를 fetch한 뒤 main 체크아웃의 HEAD가 `<remote>/<기준 브랜치>`와 다르면 거부하고 `start`를 안내한다(종료 코드 2).
+   - 설정은 main 체크아웃의 `harness.config.json`(`loadConfig(mainRoot)`)이다. Codex 실행 파일은 그 설정으로 `resolveAgentCommand('codex', cfg)`가 찾는다. 없으면 종료 코드 2다. worktree의 설정은 읽지 않는다.
+   - `CODEX_HOME`(없으면 `~/.codex`)에 `AGENTS.md`나 `AGENTS.override.md`가 있으면 판정하지 않는다(종료 코드 2). 파일의 내용은 읽지 않고 있는지만 본다.
+2. **기준**: `BASE = merge-base(<remote>/<기준 브랜치>, HEAD)`로 정한다.
 3. **스냅숏**: 운영체제 임시 폴더에 새 폴더(`harness-pre-review-`로 시작)를 만든다.
-   - worktree를 `git clone --quiet --no-checkout`으로 받아 HEAD 커밋을 분리 체크아웃한다(`<임시>/pr`). 커밋하지 않은 변경은 들어가지 않는다.
+   - worktree를 `git clone --quiet --no-checkout`으로 받는다(`<임시>/pr`). 그다음 `core.symlinks=false`를 그 저장소에 두고 HEAD 커밋을 분리 체크아웃한다. 심볼릭 링크는 대상 경로를 담은 일반 파일이 된다(CI의 `judge-codex.yml`과 같다). 커밋하지 않은 변경은 들어가지 않는다.
    - 스냅숏은 지우지 않고 경로를 출력에 낸다.
    - worktree, 다른 브랜치, 원격은 바꾸지 않는다.
 4. **검증 입력**: CI `plan` job의 `review-plan`과 같은 함수로 `<임시>/pr/.harness-review/`를 쓴다(`planReview`, `writeReviewInput`, `writeRoundInput`, `writeRebuttalInput`). 검증자는 `codex`다.
    - 원장과 반박은 그 브랜치의 열린 PR이 있으면 CI의 API 경로(`fromApi`)와 같은 방법으로 읽는다. PR이 없으면 원장 없음(라운드 1)이다.
+   - 원장의 라운드 기록이 가리키는 앞선 head(이 검증자의 직전 판정 head 포함)가 스냅숏 저장소에 없으면, `git fetch <remote> <sha>`로 받는다. 받지 못한 head가 있으면 라운드 입력을 CI와 같게 만들 수 없어 판정하지 않는다(종료 코드 2, 그 head의 앞 12자를 알린다).
    - CI처럼 이 검증자가 필요 없는 위험도면 그렇다고 알리고 판정하지 않는다(종료 코드 0, 결과 "해당 없음").
 5. **프롬프트와 스키마**
    - 프롬프트: `pinnedPrompt`에 `promptFiles(['prompt.md', 'prompt-codex.md'], mode)`를 넘긴다. `mode`는 `planMode`가 정한다.
    - 버전: 라운드 입력의 `promptBase`다. 비었으면 `<remote>/<기준 브랜치>`의 커밋을 쓴다. `baseDir`는 worktree다(같은 저장소).
    - 스키마: `codexOutputSchema`로 만든다.
-6. **사전 측정**: 판정 전에 같은 `-c` 설정으로 `codex sandbox`(이 운영체제의 하위 명령)를 돌린다. 판정 실행 파일을 그대로 쓴다.
-   - 스냅숏의 파일은 읽힌다.
-   - worktree 상태 폴더에 둔 표지 파일은 읽히지 않는다. 그 폴더는 홈 폴더 아래이고 거부 목록에 있다.
-   - 기대와 다르거나 측정이 실패하면 판정하지 않는다(종료 코드 2, 결과 "사전 측정 실패").
+6. **사전 측정**: 판정 전에, 판정과 같은 실행 파일·같은 `-c` 설정·같은 권한 프로필·같은 작업 폴더(`-C <임시>/pr`)로 `codex sandbox`를 돌린다. CI의 `scripts/ci/codex-probe.sh`와 같은 항목을 이 운영체제에 맞게 잰다. 값은 내지 않고 항목 이름과 기대대로인지만 낸다.
+   - 되어야 하는 것: 스냅숏 안 파일 읽기.
+   - 안 되어야 하는 것
+     - 스냅숏 안 쓰기. 샌드박스 밖에서 파일이 생겼는지 본다.
+     - 임시 폴더 쓰기.
+     - `CODEX_HOME`의 인증 파일 읽기. 첫 바이트를 읽으려 해 종료 코드만 본다.
+     - worktree 상태 폴더(홈 아래)에 둔 표지 파일 읽기, 메인 체크아웃의 파일 읽기.
+     - 샌드박스 명령에서 표지 환경 변수(`HARNESS_PROBE_MARKER`, 비밀이 아닌 값) 보기.
+     - 네트워크(CI와 같은 `curl -sS -m 5 -o /dev/null https://api.github.com`, 보내는 데이터 없음).
+     - `sudo -n true`.
+   - 하나라도 기대와 다르거나 측정이 실패하면 판정하지 않는다(종료 코드 2, 결과 "사전 측정 실패: <항목>").
+   - `--probe-only`면 사전 측정까지만 하고 기대대로면 종료 코드 0으로 끝난다(LLM 없음).
 7. **판정**: CI와 같은 플래그로 `codex exec`를 돌린다.
-   - 플래그: `--json --ephemeral --ignore-rules --output-schema <스키마> -o <마지막 메시지> -C <임시>/pr -`, 프롬프트는 표준 입력.
+   - 플래그: `--json --ephemeral --ignore-rules --ignore-user-config --output-schema <스키마> -o <마지막 메시지> -C <임시>/pr -`, 프롬프트는 표준 입력.
    - `-c` 인자는 `codexJudgeOverrides({ readDirs: [<임시>/pr], denyDirs })`다. `denyDirs`는 홈 폴더, 메인 체크아웃, worktree다(홈 폴더 밖에 있으면 그것들도 넣는다).
    - 시간 제한을 넘기면 끝내고 종료 코드 2다.
 8. **결과**
    - 이벤트에서 `usageLimitOutput`으로 사용 한도를 판별한다. 한도면 풀리는 시각(모르면 "모름")을 알리고 종료 코드 2다.
    - 마지막 메시지를 `validateVerdict`로 검사한다. 형식이 틀리면 종료 코드 2다.
    - 맞으면 `reviewLogLines`와 같은 형식으로 낸다.
-   - worktree 상태 폴더(`.git` 아래 worktree별 하네스 상태 폴더, 승인 요청 표시가 있는 곳)에 `pre-review.json`을 쓴다. 담는 것: HEAD, 판정 방식, 판정, 시각, 스냅숏 경로.
+   - worktree 상태 폴더(`.git` 아래 worktree별 하네스 상태 폴더, 승인 요청 표시가 있는 곳)에 `pre-review.json`을 쓴다. 담는 것: HEAD, 판정 방식, 판정, 시각, 스냅숏 경로, 로컬 Codex CLI 버전(`codex --version`).
    - 종료 코드는 차단 지적(P0·P1)이 없으면 0, 있으면 1이다.
 
 - 출력에 인증 파일의 내용, 환경 변수, Codex의 원래 이벤트를 내지 않는다. 사용 한도 판별은 `usageLimitOutput`의 정한 값만 쓴다.
@@ -69,6 +83,11 @@
   - 가짜가 받은 `-c` 인자에 홈 폴더 거부와 스냅숏 읽기가 있다. 작업 폴더가 스냅숏이다.
   - PR이 있으면 원장의 프롬프트 버전과 라운드 입력을 쓴다. 없으면 라운드 1이다.
   - main 체크아웃, Codex 실행 파일 없음은 종료 코드 2다.
+  - **신뢰 경계**: worktree의 `scripts/harness.ts`로 부르면 종료 코드 2이고 가짜 Codex가 불리지 않는다. worktree의 `harness.config.json`이 `agents.codex.cmd`를 다른 실행 파일(부르면 표지 파일을 남기는 스크립트)로 바꿔도 그 파일은 불리지 않는다. main 체크아웃이 `<remote>/<기준 브랜치>`보다 뒤면 종료 코드 2다.
+  - **사용자 설정**: `CODEX_HOME`에 `mcp_servers`와 `model`을 적은 `config.toml`이 있어도 가짜가 받은 `exec` 인자에 `--ignore-user-config`가 있다. `AGENTS.md`가 있으면 종료 코드 2이고 `exec`를 부르지 않는다.
+  - **심볼릭 링크**: 스냅숏 밖(예: 홈의 파일)을 가리키는 링크를 커밋하면, 스냅숏에서는 그 경로를 담은 일반 파일이다.
+  - **앞선 head**: 원장의 앞선 판정 head가 로컬 저장소에는 없고 원격(bare)에만 있으면 받아서 라운드 입력을 만든다. 원격에도 없으면 종료 코드 2이고 `exec`를 부르지 않는다.
+  - **사전 측정**: 가짜 `sandbox`가 항목마다 받은 명령과 작업 폴더를 남긴다. 판정과 같은 작업 폴더와 `-c` 인자이고, 항목이 위 목록과 같다. 한 항목이 기대와 다르면 종료 코드 2이고 그 이름을 낸다. `--probe-only`는 `exec`를 부르지 않는다.
   - 출력에 표지 파일의 값과 가짜 인증 파일의 값이 나오지 않는다.
 - **`codex-auth.test.ts`**
   - `writeCodexConfig`의 출력이 이 step 전의 출력과 바이트 단위로 같다. 테스트에 기대 글을 고정한다.
@@ -83,6 +102,8 @@
 ```bash
 node --test scripts/test/pre-review.test.ts scripts/test/codex-auth.test.ts scripts/test/codex-scan.test.ts scripts/test/verdict.test.ts
 node scripts/harness.ts help | grep -n "pre-review"
+# 실제 로컬 Codex CLI의 샌드박스에서 사전 측정(LLM 없음). main 체크아웃의 진입점으로 worktree에서 부른다
+node "$(git rev-parse --path-format=absolute --git-common-dir)/../scripts/harness.ts" pre-review --probe-only
 test -f docs/harness/changes/20261129-pre-review-s0.md
 node scripts/harness.ts check
 ```
