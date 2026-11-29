@@ -405,6 +405,25 @@ test('pre-review: 실행 파일 고정용 bin 폴더는 끝나면 지우고, 준
   }
 });
 
+test('pre-review: 임시 폴더 경로에 PATH 구분자가 있으면 bin 폴더를 PATH에 넣지 않고 종료 코드 2다', async () => {
+  const s = await setup();
+  const prevTmp = process.env.TMPDIR;
+  try {
+    const odd = path.join(s.fx.dir, `odd${path.delimiter}tmp`);
+    mkdirSync(odd, { recursive: true });
+    process.env.TMPDIR = odd;
+    assert.ok(os.tmpdir().includes(path.delimiter));
+    const r = await s.run();
+    assert.equal(r.code, 2);
+    assert.match(r.lines.join('\n'), /PATH 구분자/);
+    assert.equal(s.calls().length, 0);
+  } finally {
+    if (prevTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = prevTmp;
+    s.fx.cleanup();
+  }
+});
+
 test('safePath: 상대·빈 항목과 금지 폴더 안 항목을 뺀다', () => {
   const d = path.delimiter;
   assert.equal(

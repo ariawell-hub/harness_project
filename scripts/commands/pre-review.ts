@@ -272,6 +272,9 @@ export async function preReview(
       found.push([tool, r.path]);
     }
     binDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'harness-pre-review-bin-')));
+    // PATH 구분자가 든 경로는 여러 항목으로 쪼개져(상대 항목이 생길 수 있다) 검사하지 않은 실행 파일이 골라진다
+    if (binDir.includes(path.delimiter))
+      return refuse(`임시 폴더 경로에 PATH 구분자(${path.delimiter})가 있다: TMPDIR을 바꾼다`);
     for (const [tool, target] of found) {
       const link = path.join(binDir, tool);
       symlinkSync(target, link);
