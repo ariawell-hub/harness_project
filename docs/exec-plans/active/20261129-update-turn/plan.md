@@ -103,6 +103,9 @@ main 병합 갱신 head가 B2 기간(2026-11-25~28) PR head 금액의 34%($5.41,
 ## 진행 로그
 
 - 2026-11-29 계획 검증 3라운드(head `9bc7799`): F4·F5는 `fixed`, 두 검증자 승인. 원장에 계획 승인(해시 `7cb9e702f0f4`)이 남았다.
+- 2026-11-29 step0 구현 판정 1라운드(head `00b527f`): `review/claude` 승인, `review/codex` 수정 요청(P1 2).
+  - F6(승인 뒤 갱신을 일반 단계로 안내했지만, 승인 요청 뒤 main이 PR 파일을 바꿨으면 L1 훅이 그 push를 막는다): 받아들였다. 절차서 5절 "승인 요청 전 조건"에 일반 push가 되는 조건과, 막힐 때 `pr-ready --undo` → 갱신 → `pr-ready`로 잇는 길을 적었다.
+  - F7(step0 AC의 테스트 명령에 `runner-pr.test.ts`가 없다): 원장에서 `deferred`(동결: 직전 라운드 이후 바뀌지 않은 파일의 새 지적)라 막지 않는다. AC 마지막 줄 `node scripts/harness.ts check`가 `scripts/test/*.test.ts`를 모두 돌려 그 회귀 테스트도 AC에서 돈다. step 파일의 AC는 계획 승인에 묶인 섹션이라 고치지 않았다.
 - 2026-11-29 step0 구현
   - 테스트를 먼저 바꿔 넷(`pr-state`, `pr-ready`, `session-hook`, `runner-pr`)이 실패하는 것을 본 뒤 코드를 고쳤다.
   - `pickNext`의 승인 대기·승인 뒤 갱신 테스트는 step 지시서가 적은 `next.test.ts`가 아니라 `runner-pr.test.ts`에 넣었다. push한 PR head와 필수 체크 상태로 `classifyPr` 경로를 도는 틀이 그 파일에만 있다. `next.test.ts`의 PR 틀은 head 없는 가짜 PR이라 `mergeState`만 보는 다른 경로를 돈다.
