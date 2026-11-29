@@ -14,24 +14,28 @@
 
 - 5절 "push 한 번이 판정 한 라운드다" 아래에 "push 전 사전 리뷰" 항목을 둔다.
   - **언제**: 판정 라운드가 되는 push 전, 곧 계획만 담은 head(계획 검증), 구현 head, 지적 대응이다. 기록만 바꾸는 push와 main 병합 갱신에는 돌리지 않는다.
-  - **어떻게**: worktree 안에서 main 체크아웃의 진입점으로 부른다: `node <main 체크아웃>/scripts/harness.ts pre-review`. worktree의 진입점은 PR 코드라 거부된다.
+  - **어떻게**: main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <worktree 경로>`를 부른다. worktree의 진입점은 PR 코드라 쓰지 않는다(명령도 거부한다).
   - **종료 코드 1**(차단 지적): 고치고 다시 돌린다. push 하나에 3회까지다. 3회 뒤에도 남은 지적은 진행 로그에 적고 올린다.
-  - **종료 코드 2**: 사용 한도면 한도가 풀릴 때까지 올리지 않는다. CI 판정도 같은 한도라 판정 없이 끝난다(이 절의 "검증자가 멈춘 것을 알면"과 같다). 사전 측정 실패처럼 그 밖의 이유면 사전 리뷰 없이 올리고 진행 로그에 이유를 적는다.
+  - **종료 코드 2**: 아래 두 문장을 글자 그대로 쓴다.
+    - "종료 코드 2가 사용 한도면 한도가 풀릴 때까지 올리지 않는다."
+    - "종료 코드 2가 그 밖의 이유(사전 측정 실패 등)면 사전 리뷰 없이 올리고 진행 로그에 이유를 적는다."
+    - 앞 문장 뒤에 CI 판정도 같은 한도라 판정 없이 끝난다는 이유를 적는다(이 절의 "검증자가 멈춘 것을 알면"과 같다).
   - **기록**: 진행 로그에 `사전 리뷰 <n>회: 차단 지적 <m>개 고침[, 남은 지적 …]` 한 줄을 남긴다.
   - **결과의 무게**: 사전 리뷰는 참고다. 병합 판단에는 CI 판정만 쓴다. 사전 리뷰의 지적에 반박하지 않는다(반박은 CI 원장의 지적에만, 8절). 틀렸다고 보면 고치지 않고 올린다.
 - 4.1절 "계획 검증" 차례에 계획만 담은 head를 올리기 전 사전 리뷰를 한 줄로 적고 5절로 잇는다.
 
 ### 2. 지도 (`AGENTS.md`)
 
-- 작업 루프 4 "자체 검증"에 "판정 라운드가 되는 push 전 `node scripts/harness.ts pre-review`(절차서 5절)"를 더한다.
+- 작업 루프 4 "자체 검증"에 "판정 라운드가 되는 push 전, main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <worktree 경로>`(절차서 5절)"를 더한다.
 
 ### 3. 설계서 (`docs/harness/design.md`)
 
 - 10.1절: "로컬에서 서브에이전트로 미리 점검하는 것은 자유다" 뒤에 CI와 같은 Codex 판정을 로컬에서 먼저 받는 `pre-review`를 적는다. 병합 판단에는 CI 결과만 쓴다는 문장은 그대로다.
-- 13.3절 "로컬 사전 점검"
-  - `pre-review`가 CI와 같은 입력·프롬프트·스키마·샌드박스 설정(같은 함수)으로 HEAD 커밋의 스냅숏을 판정한다고 적는다.
-  - 사용자의 로그인을 쓰고 인증 파일을 복사하지 않는다고 적는다.
-  - "사용량 한도 공유"에 로컬 사전 리뷰도 같은 한도를 쓰고 push 하나에 3회까지라고 적는다.
+- 13.3절 "로컬 사전 점검": 아래 문장을 글자 그대로 쓴다.
+  - "`pre-review`는 CI와 같은 입력·프롬프트·스키마·샌드박스 설정(같은 함수)으로 HEAD 커밋의 판정 폴더를 판정한다."
+  - "판정 폴더에는 원격 객체와 그 브랜치 HEAD에서 닿는 객체만 있다."
+  - "사용자의 Codex 로그인을 쓰고 인증 파일을 복사하지 않으며, 사용자 설정은 읽지 않는다(`--ignore-user-config`)."
+  - "사용량 한도 공유"에: "로컬 사전 리뷰도 같은 한도를 쓰므로 push 하나에 3회까지 돌린다."
 
 ### 4. 변경 조각 (`docs/harness/changes/20261129-pre-review-s1.md`)
 
@@ -44,20 +48,27 @@
 ## Acceptance Criteria
 
 ```bash
+# 실제 로컬 Codex CLI의 샌드박스에서 사전 측정(LLM 없음). step0이 병합된 main 체크아웃의 진입점으로 이 worktree를 본다
+(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && node scripts/harness.ts pre-review --worktree "$OLDPWD" --probe-only)
 # 문서마다 따로 확인한다
 grep -n "pre-review" docs/harness/workflow.md
 grep -n "pre-review" AGENTS.md
 grep -n "pre-review" docs/harness/design.md
 # 절차서의 규칙마다 따로 확인한다: 진입점, 횟수, 종료 코드 1·2의 대응, 병합 판단의 효력, 반박, 진행 로그
-grep -n "main 체크아웃.*scripts/harness.ts pre-review" docs/harness/workflow.md
+grep -n -F 'main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <worktree 경로>`' docs/harness/workflow.md
+grep -n -F 'main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <worktree 경로>`' AGENTS.md
 grep -n "push 하나에 3회까지" docs/harness/workflow.md
 grep -n "종료 코드 1" docs/harness/workflow.md
-grep -n "종료 코드 2" docs/harness/workflow.md
+grep -n -F "종료 코드 2가 사용 한도면 한도가 풀릴 때까지 올리지 않는다." docs/harness/workflow.md
+grep -n -F "종료 코드 2가 그 밖의 이유(사전 측정 실패 등)면 사전 리뷰 없이 올리고 진행 로그에 이유를 적는다." docs/harness/workflow.md
 grep -n "병합 판단에는 CI 판정만" docs/harness/workflow.md
 grep -n "사전 리뷰의 지적에 반박하지 않는다" docs/harness/workflow.md
 grep -n "사전 리뷰 <n>회" docs/harness/workflow.md
-# 설계서 13.3절의 한도 공유
-grep -n "push 하나에 3회" docs/harness/design.md
+# 설계서 13.3절의 문장
+grep -n -F '`pre-review`는 CI와 같은 입력·프롬프트·스키마·샌드박스 설정(같은 함수)으로 HEAD 커밋의 판정 폴더를 판정한다.' docs/harness/design.md
+grep -n -F "판정 폴더에는 원격 객체와 그 브랜치 HEAD에서 닿는 객체만 있다." docs/harness/design.md
+grep -n -F '사용자의 Codex 로그인을 쓰고 인증 파일을 복사하지 않으며, 사용자 설정은 읽지 않는다(`--ignore-user-config`).' docs/harness/design.md
+grep -n -F "로컬 사전 리뷰도 같은 한도를 쓰므로 push 하나에 3회까지 돌린다." docs/harness/design.md
 # 후속 Issue 번호가 계획에 있다
 grep -n -E "runner의 사전 리뷰.*#[0-9]+" docs/exec-plans/*/20261129-pre-review/plan.md
 test -f docs/harness/changes/20261129-pre-review-s1.md
