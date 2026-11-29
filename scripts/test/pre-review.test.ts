@@ -264,6 +264,29 @@ test('pre-review: 사전 측정이 종료 코드 없이 끝나면(시그널) 실
   }
 });
 
+test('pre-review: 상대 경로 CODEX_HOME은 절대 실제 경로로 굳혀 표지·거부 목록·판정 환경에 같은 경로를 쓴다', async () => {
+  const s = await setup();
+  try {
+    s.env.CODEX_HOME = path.relative(s.fx.root, s.codexHome);
+    assert.ok(!path.isAbsolute(s.env.CODEX_HOME));
+    const r = await s.run();
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    const real = realpathSync(s.codexHome);
+    const exec = s.calls().find((c) => c.kind === 'exec')!;
+    assert.equal(exec.codexHome, real, '판정 프로세스의 CODEX_HOME은 절대 실제 경로다');
+    assert.ok(
+      s
+        .calls()
+        .some((c) => c.kind === 'sandbox' && (c.cmd ?? '').includes(`cat '${real}/harness-probe-`)),
+      '표지는 같은 절대 경로에 있다',
+    );
+    const fs = exec.args.find((a) => a.startsWith('permissions.judge.filesystem='))!;
+    assert.ok(fs.includes(`${JSON.stringify(real)}="deny"`));
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
 test('safePath: 상대·빈 항목과 금지 폴더 안 항목을 뺀다', () => {
   const d = path.delimiter;
   assert.equal(

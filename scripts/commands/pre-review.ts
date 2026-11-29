@@ -288,9 +288,11 @@ async function run(
       `main 체크아웃이 ${remote}/${defaultBranch}와 다르다 → \`node scripts/harness.ts start\`로 맞춘다(CI는 main 끝의 정의로 돈다)`,
     );
   const home = env.HOME ?? os.homedir();
-  const codexHome = env.CODEX_HOME ?? path.join(home, '.codex');
-  if (!existsSync(codexHome))
-    return stop(`CODEX_HOME(${codexHome})이 없다. Codex에 로그인했는지 본다`);
+  // 절대 실제 경로로 굳힌다: 상대 경로면 판정 폴더에서 도는 측정·판정이 다른 곳을 가리킨다. 전역 지침 확인, 거부 목록,
+  // 표지 파일, 판정 프로세스의 환경에 모두 이 경로를 쓴다
+  const rawHome = path.resolve(o.cwd, env.CODEX_HOME ?? path.join(home, '.codex'));
+  if (!existsSync(rawHome)) return stop(`CODEX_HOME(${rawHome})이 없다. Codex에 로그인했는지 본다`);
+  const codexHome = realpathSync(rawHome);
   for (const f of ['AGENTS.md', 'AGENTS.override.md'])
     if (existsSync(path.join(codexHome, f)))
       return stop(`CODEX_HOME에 전역 지침 파일(${f})이 있다. CI는 빈 CODEX_HOME에서 돈다`);
@@ -480,7 +482,7 @@ async function run(
     {
       cwd: pr,
       encoding: 'utf8',
-      env,
+      env: { ...env, CODEX_HOME: codexHome },
       input: readFileSync(promptFile, 'utf8'),
       timeout: timeoutMs,
       maxBuffer: 64 * 1024 * 1024,

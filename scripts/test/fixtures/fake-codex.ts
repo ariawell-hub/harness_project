@@ -56,7 +56,7 @@ if (args[0] === 'sandbox') {
 
 if (args[0] === 'exec') {
   const stdin = readFileSync(0, 'utf8');
-  log({ kind: 'exec', stdin });
+  log({ kind: 'exec', stdin, codexHome: process.env.CODEX_HOME ?? '' });
   const mode = process.env.FAKE_CODEX_EXEC ?? 'approve';
   const last = valueOf('-o');
   const event = (o: unknown) => process.stdout.write(JSON.stringify(o) + '\n');
