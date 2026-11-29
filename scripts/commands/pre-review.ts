@@ -107,10 +107,11 @@ export function inside(child: string, parent: string): boolean {
  * Codex 실행 파일의 절대 경로. 설정 값이 절대 경로면 그대로, 이름이면 PATH의 절대 경로 항목에서만 찾는다
  * (상대 항목과 빈 항목은 건너뛴다). 찾은 실제 경로가 금지 폴더 안이면 거부한다
  */
-export function resolveCodex(
+export function resolveTool(
   cmd: string,
   envPath: string,
   forbidden: string[],
+  label: string,
 ): { path: string } | { error: string } {
   // 실행할 수 있는 일반 파일만 후보다. 폴더도 X_OK를 통과하므로 따로 거른다(이름이 codex인 폴더는 건너뛴다)
   const executable = (p: string) => {
@@ -133,14 +134,18 @@ export function resolveCodex(
         break;
       }
     }
-  } else return { error: `agents.codex.cmd(${cmd})는 이름이나 절대 경로여야 한다` };
-  if (!found) return { error: `Codex 실행 파일(${cmd})을 찾지 못했다` };
+  } else return { error: `${label} 실행 파일(${cmd})은 이름이나 절대 경로여야 한다` };
+  if (!found) return { error: `${label} 실행 파일(${cmd})을 찾지 못했다` };
   const real = realpathSync(found);
   for (const f of forbidden)
     if (inside(real, f))
-      return { error: `Codex 실행 파일이 판정 대상이나 체크아웃 안에 있다: ${real}` };
+      return { error: `${label} 실행 파일이 판정 대상이나 체크아웃 안에 있다: ${real}` };
   return { path: real };
 }
+
+/** Codex 실행 파일(설정의 `agents.codex.cmd`). `resolveTool`과 같다 */
+export const resolveCodex = (cmd: string, envPath: string, forbidden: string[]) =>
+  resolveTool(cmd, envPath, forbidden, 'Codex');
 
 const ghGet =
   (cwd: string) =>
@@ -232,7 +237,15 @@ export async function preReview(
 ): Promise<PreReviewResult> {
   // 어떤 git 호출보다 먼저 PATH를 정리한다. 이 프로세스가 띄우는 git(scripts/lib/git.ts)은 process.env를 쓴다
   const raw = deps.env ?? process.env;
-  const safe = safePath(raw.PATH ?? '', [path.resolve(o.cwd, o.worktree)]);
+  const wtGiven = path.resolve(o.cwd, o.worktree);
+  const safe = safePath(raw.PATH ?? '', [wtGiven]);
+  // 어떤 git 호출보다 먼저: 정리한 PATH에서 git·gh의 첫 후보를 찾아, 실제 경로가 판정 대상 worktree나 현재 폴더(main
+  // 체크아웃이어야 한다) 안이면 거부한다. PATH 폴더 안의 심볼릭 링크가 worktree를 가리키는 경우다. 같은 PATH 순서로 부르므로
+  // 검사한 파일이 불린다
+  for (const tool of ['git', 'gh']) {
+    const r = resolveTool(tool, safe, [wtGiven, o.cwd], tool);
+    if ('error' in r) return { code: 2, lines: [`${PREFIX} 판정하지 않는다 — ${r.error}`] };
+  }
   const prev = process.env.PATH;
   process.env.PATH = safe;
   try {

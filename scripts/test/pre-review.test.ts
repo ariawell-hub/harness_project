@@ -309,6 +309,36 @@ test('pre-review: CODEX_HOME이 판정 대상 worktree나 main 체크아웃 안�
   }
 });
 
+test('pre-review: PATH 폴더 안의 git·gh가 판정 대상 worktree를 가리키는 링크면, 어떤 git 호출보다 먼저 종료 코드 2다', async () => {
+  const s = await setup();
+  try {
+    const marker = path.join(s.fx.dir, 'linked-tool-called');
+    const evil = path.join(s.t.worktree, 'evil-tool.ts');
+    writeFileSync(
+      evil,
+      `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, 'x');\nprocess.exit(1);\n`,
+    );
+    const script = path.join(s.t.worktree, 'evil-tool');
+    writeFileSync(script, `#!/bin/sh\nexec "${process.execPath}" "${evil}" "$@"\n`);
+    chmodSync(script, 0o755);
+    for (const tool of ['git', 'gh']) {
+      const dir = path.join(s.fx.dir, `linkdir-${tool}`);
+      mkdirSync(dir, { recursive: true });
+      symlinkSync(script, path.join(dir, tool));
+      const r = await s.run({ env: { ...s.env, PATH: `${dir}${path.delimiter}${s.env.PATH}` } });
+      assert.equal(r.code, 2, tool);
+      assert.match(
+        r.lines.join('\n'),
+        new RegExp(`${tool} 실행 파일이 판정 대상이나 체크아웃 안에 있다`),
+      );
+      assert.ok(!existsSync(marker), `${tool}: 링크가 가리키는 PR 코드는 불리지 않는다`);
+    }
+    assert.equal(s.calls().length, 0);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
 test('safePath: 상대·빈 항목과 금지 폴더 안 항목을 뺀다', () => {
   const d = path.delimiter;
   assert.equal(
