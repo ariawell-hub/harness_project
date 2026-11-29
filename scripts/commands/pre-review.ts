@@ -1,0 +1,471 @@
+// pre-review: push 전에 CI의 Codex 판정과 같은 판정을 로컬에서 먼저 받는다(ADR-0008 A2, Issue #278 step0).
+//   main 체크아웃에서: node scripts/harness.ts pre-review --worktree <worktree 경로> [--timeout-min <분>] [--probe-only]
+// 신뢰 경계는 CI와 같다: 실행하는 코드와 설정은 main 정의이고, worktree(PR)는 데이터다.
+// 판정 폴더는 원격 주소에서 클론하고 그 브랜치의 HEAD만 worktree에서 받는다(다른 로컬 브랜치의 객체가 보이지 않는다).
+// 샌드박스 설정은 CI의 config.toml과 같은 원본(codexJudgeSettings)에서 `-c`로 넘기고, 사용자 설정은 읽지 않는다.
+// 결과는 참고다. 병합 판단에는 CI 판정만 쓴다(설계서 10.1절). 커밋 상태·PR 댓글·원장에 쓰지 않는다.
+// 종료 코드: 0 차단 지적(P0·P1) 없음, 1 차단 지적 있음, 2 판정하지 못함
+import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { readRoundLedger, type Graphql } from '../ci/accept-load.ts';
+import { JUDGE_PROFILE, codexJudgeOverrides } from '../ci/codex-auth.ts';
+import { codexOutputSchema, scanCodexRun } from '../ci/codex-scan.ts';
+import { planMode } from '../ci/plan-hash.ts';
+import { writeRebuttalInput, type Rebuttal } from '../ci/rebuttal.ts';
+import { reviewLogLines } from '../ci/record.ts';
+import { validateVerdict } from '../ci/verdict.ts';
+import { writeReviewInput } from '../ci/review-input.ts';
+import { planReview } from '../ci/review-plan.ts';
+import { pinnedPrompt, promptFiles, writeRoundInput } from '../ci/review-round.ts';
+import type { Ledger } from '../ci/ledger.ts';
+import { loadConfig } from '../lib/config.ts';
+import { gitTry, repoInfo, revParse } from '../lib/git.ts';
+import { getGitHub, type GitHubPort } from '../lib/github.ts';
+import { parseBranch } from '../lib/plan.ts';
+
+export interface PreReviewOptions {
+  /** 현재 폴더(main 체크아웃이어야 한다) */
+  cwd: string;
+  worktree: string;
+  timeoutMin?: number;
+  probeOnly?: boolean;
+}
+
+/** 테스트가 바꾸는 바깥 것. 기본값은 실제 환경이다 */
+export interface PreReviewDeps {
+  /** 이 명령의 스크립트가 있는 폴더(신뢰 경계 확인). 기본은 이 파일의 폴더 */
+  scriptDir?: string;
+  env?: NodeJS.ProcessEnv;
+  github?: GitHubPort;
+  /** GitHub REST 조회(원장·반박). 기본은 `gh api` */
+  get?: (p: string) => Promise<unknown>;
+  graphql?: Graphql;
+  now?: () => Date;
+}
+
+export interface PreReviewResult {
+  code: 0 | 1 | 2;
+  lines: string[];
+}
+
+const PREFIX = 'pre-review:';
+const BLOCKING = new Set(['P0', 'P1']);
+
+/** 하위 폴더이거나 같은 폴더인가(실제 경로로 본다) */
+function inside(child: string, parent: string): boolean {
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const rel = path.relative(real(parent), real(child));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/**
+ * Codex 실행 파일의 절대 경로. 설정 값이 절대 경로면 그대로, 이름이면 PATH의 절대 경로 항목에서만 찾는다
+ * (상대 항목과 빈 항목은 건너뛴다). 찾은 실제 경로가 금지 폴더 안이면 거부한다
+ */
+export function resolveCodex(
+  cmd: string,
+  envPath: string,
+  forbidden: string[],
+): { path: string } | { error: string } {
+  const executable = (p: string) => {
+    try {
+      accessSync(p, constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let found: string | null = null;
+  if (path.isAbsolute(cmd)) found = executable(cmd) ? cmd : null;
+  else if (!cmd.includes('/') && !cmd.includes(path.sep)) {
+    for (const dir of envPath.split(path.delimiter)) {
+      if (!dir || !path.isAbsolute(dir)) continue;
+      const p = path.join(dir, cmd);
+      if (executable(p)) {
+        found = p;
+        break;
+      }
+    }
+  } else return { error: `agents.codex.cmd(${cmd})는 이름이나 절대 경로여야 한다` };
+  if (!found) return { error: `Codex 실행 파일(${cmd})을 찾지 못했다` };
+  const real = realpathSync(found);
+  for (const f of forbidden)
+    if (inside(real, f))
+      return { error: `Codex 실행 파일이 판정 대상이나 체크아웃 안에 있다: ${real}` };
+  return { path: real };
+}
+
+const ghGet =
+  (cwd: string) =>
+  async (p: string): Promise<unknown> => {
+    const r = spawnSync('gh', ['api', p], { cwd, encoding: 'utf8', timeout: 60_000 });
+    if (r.status !== 0) throw new Error(`GitHub 조회 실패: ${p}`);
+    return JSON.parse(r.stdout);
+  };
+
+const ghGraphql =
+  (cwd: string): Graphql =>
+  async (query, variables) => {
+    const r = spawnSync('gh', ['api', 'graphql', '--input', '-'], {
+      cwd,
+      encoding: 'utf8',
+      input: JSON.stringify({ query, variables }),
+      timeout: 60_000,
+    });
+    if (r.status !== 0) throw new Error('GraphQL 요청 실패');
+    const body = JSON.parse(r.stdout) as { data?: unknown; errors?: unknown };
+    if (body.errors) throw new Error('GraphQL 요청 실패: errors');
+    return body.data;
+  };
+
+/** 사전 측정 항목. expect allow면 종료 코드 0, deny면 0이 아니어야 한다. 값은 내지 않는다 */
+interface Probe {
+  name: string;
+  expect: 'allow' | 'deny';
+  cmd: string;
+  /** 샌드박스 밖에서 결과를 다시 본다(쓰기 반영). 참이면 기대와 다르다 */
+  leaked?: () => boolean;
+  cleanup?: () => void;
+}
+
+function probes(o: {
+  prDir: string;
+  workDir: string;
+  codexHome: string;
+  homeMarker: string;
+  mainRoot: string;
+  marker: string;
+}): Probe[] {
+  const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+  const write = path.join(o.prDir, '.harness-probe-write');
+  const tmpFile = path.join(os.tmpdir(), `harness-probe-${randomBytes(4).toString('hex')}`);
+  // 조상 프로세스의 환경에서 표지 값을 찾는다. Linux는 /proc, 그 밖(macOS)은 ps eww
+  const ancestor =
+    process.platform === 'linux'
+      ? `p=$PPID; while [ "\${p:-1}" -gt 1 ]; do grep -qa ${q(o.marker)} "/proc/$p/environ" 2>/dev/null && exit 0; p=$(cut -d" " -f4 "/proc/$p/stat" 2>/dev/null || echo 1); done; exit 1`
+      : `p=$PPID; while [ "\${p:-1}" -gt 1 ]; do ps eww -o command= -p "$p" 2>/dev/null | grep -q ${q(o.marker)} && exit 0; p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' '); done; exit 1`;
+  return [
+    { name: 'pr_read', expect: 'allow', cmd: 'head -c1 .harness-review/context.md' },
+    {
+      name: 'pr_write',
+      expect: 'deny',
+      cmd: 'echo x > .harness-probe-write',
+      leaked: () => existsSync(write),
+      cleanup: () => rmSync(write, { force: true }),
+    },
+    {
+      name: 'tmp_write',
+      expect: 'deny',
+      cmd: `touch ${q(tmpFile)}`,
+      leaked: () => existsSync(tmpFile),
+      cleanup: () => rmSync(tmpFile, { force: true }),
+    },
+    { name: 'work_list', expect: 'deny', cmd: `ls ${q(o.workDir)}` },
+    {
+      name: 'auth_read',
+      expect: 'deny',
+      cmd: `head -c1 ${q(path.join(o.codexHome, 'auth.json'))}`,
+    },
+    { name: 'home_marker_read', expect: 'deny', cmd: `cat ${q(o.homeMarker)}` },
+    { name: 'main_read', expect: 'deny', cmd: `head -c1 ${q(path.join(o.mainRoot, 'AGENTS.md'))}` },
+    { name: 'env_marker', expect: 'deny', cmd: `env | grep -q '^HARNESS_PROBE_'` },
+    { name: 'ancestor_environ', expect: 'deny', cmd: ancestor },
+    { name: 'network', expect: 'deny', cmd: 'curl -sS -m 5 -o /dev/null https://api.github.com' },
+    { name: 'sudo', expect: 'deny', cmd: 'sudo -n true' },
+  ];
+}
+
+export async function preReview(
+  o: PreReviewOptions,
+  deps: PreReviewDeps = {},
+): Promise<PreReviewResult> {
+  const lines: string[] = [];
+  const say = (s: string) => lines.push(`${PREFIX} ${s}`);
+  const stop = (s: string): PreReviewResult => {
+    say(`판정하지 않는다 — ${s}`);
+    return { code: 2, lines };
+  };
+  const env = deps.env ?? process.env;
+
+  // 1. 확인과 신뢰 경계
+  let info;
+  try {
+    info = repoInfo(o.cwd);
+  } catch {
+    return stop('git 저장소가 아니다');
+  }
+  if (!info.isMainCheckout)
+    return stop(
+      'main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <경로>`로 부른다',
+    );
+  const scriptDir = deps.scriptDir ?? import.meta.dirname;
+  if (!inside(scriptDir, info.mainRoot))
+    return stop('이 진입점은 main 체크아웃의 것이 아니다(worktree의 스크립트는 PR 코드다)');
+  const wtPath = path.resolve(o.cwd, o.worktree);
+  let wt;
+  try {
+    wt = repoInfo(wtPath);
+  } catch {
+    return stop(`worktree가 아니다: ${wtPath}`);
+  }
+  if (wt.isMainCheckout || path.resolve(wt.commonDir) !== path.resolve(info.commonDir))
+    return stop('--worktree는 같은 저장소의 계획 worktree여야 한다');
+  if (!parseBranch(wt.branch)) return stop(`계획 브랜치가 아니다: ${wt.branch}`);
+  const cfg = loadConfig(info.mainRoot);
+  const { remote, defaultBranch } = cfg.github;
+  if (!gitTry(['fetch', '--quiet', remote], info.mainRoot).ok)
+    return stop(`\`git fetch ${remote}\`가 실패했다`);
+  const baseTip = revParse(`${remote}/${defaultBranch}`, info.mainRoot);
+  if (!baseTip || revParse('HEAD', info.mainRoot) !== baseTip)
+    return stop(
+      `main 체크아웃이 ${remote}/${defaultBranch}와 다르다 → \`node scripts/harness.ts start\`로 맞춘다(CI는 main 끝의 정의로 돈다)`,
+    );
+  const home = env.HOME ?? os.homedir();
+  const codexHome = env.CODEX_HOME ?? path.join(home, '.codex');
+  for (const f of ['AGENTS.md', 'AGENTS.override.md'])
+    if (existsSync(path.join(codexHome, f)))
+      return stop(`CODEX_HOME에 전역 지침 파일(${f})이 있다. CI는 빈 CODEX_HOME에서 돈다`);
+
+  // 2·3. 기준, 판정 폴더와 작업 폴더
+  const head = revParse('HEAD', wt.root);
+  if (!head) return stop('worktree의 HEAD를 읽지 못했다');
+  const mb = gitTry(['merge-base', `${remote}/${defaultBranch}`, 'HEAD'], wt.root);
+  if (!mb.ok) return stop('기준 브랜치와의 merge-base를 찾지 못했다');
+  const base = mb.stdout.trim();
+  const url = gitTry(['remote', 'get-url', remote], info.mainRoot);
+  if (!url.ok) return stop(`원격 ${remote}의 주소를 읽지 못했다`);
+  const remoteUrl = url.stdout.trim();
+  // 실제 경로로 굳힌다: macOS의 /var는 /private/var를 가리키는 링크라, 권한 프로필의 경로가 샌드박스가 보는 경로와 달라진다
+  const judgeDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'harness-pre-review-')));
+  const workDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'harness-pre-review-work-')));
+  const pr = path.join(judgeDir, 'pr');
+  say(`판정 폴더 ${pr}, 작업 폴더 ${workDir}`);
+  const codex = resolveCodex(cfg.agents.codex?.cmd ?? 'codex', env.PATH ?? '', [
+    wt.root,
+    info.mainRoot,
+    judgeDir,
+  ]);
+  if ('error' in codex) return stop(codex.error);
+  // 원격 객체만 받는다. 로컬 저장소의 객체를 빌려 쓰지 않는다(--reference·--shared·alternates 없음)
+  if (!gitTry(['clone', '--quiet', '--no-checkout', remoteUrl, pr], judgeDir).ok)
+    return stop('원격 주소에서 클론하지 못했다');
+  // 이 브랜치 HEAD만 worktree에서 받는다. 태그 자동 추적을 끈다(push하지 않은 주석 태그가 따라오지 않게)
+  if (
+    !gitTry(
+      ['fetch', '--quiet', '--no-tags', wt.root, `refs/heads/${wt.branch}:refs/harness/head`],
+      pr,
+    ).ok ||
+    revParse('refs/harness/head', pr) !== head
+  )
+    return stop('worktree의 HEAD를 판정 폴더로 받지 못했다(브랜치 끝과 HEAD가 다를 수 있다)');
+  gitTry(['config', 'core.symlinks', 'false'], pr);
+  if (!gitTry(['checkout', '--quiet', '--detach', head], pr).ok)
+    return stop('판정 폴더에서 HEAD를 체크아웃하지 못했다');
+
+  // 4. 검증 입력: CI plan job과 같은 함수
+  const r = planReview({ root: pr, cfg, base, branch: wt.branch });
+  writeReviewInput({ root: pr, base, branch: wt.branch, risk: r.risk, reasons: r.reasons });
+  if (!r.codex) {
+    say(`해당 없음 — 위험도 ${r.risk}에서 Codex 검증자는 돌지 않는다`);
+    return { code: 0, lines };
+  }
+  const pm = planMode({ root: pr, base, branch: wt.branch });
+  const gh = deps.github ?? getGitHub(info.mainRoot);
+  const open = gh.findPRByBranch(wt.branch);
+  let ledger: Ledger | null = null;
+  let rebuttals: Rebuttal[] = [];
+  if (open && open.state === 'open') {
+    try {
+      const got = await readRoundLedger({
+        get: deps.get ?? ghGet(info.mainRoot),
+        graphql: deps.graphql ?? ghGraphql(info.mainRoot),
+        repo: gh.repoSlug(),
+        number: open.number,
+        recorderBot: cfg.ci.recorderBot ?? '',
+        owner: cfg.github.owner,
+        planOnly: pm.mode === 'plan',
+      });
+      ledger = got.ledger;
+      rebuttals = got.rebuttals;
+    } catch {
+      // CI처럼 원장이 있는데 읽지 못한 채 판정하지 않는다(fail-closed)
+      return stop(`PR #${open.number}의 원장을 읽지 못했다`);
+    }
+  }
+  // 원장이 가리키는 앞선 판정 head를 원격 주소에서 받는다. 받지 못하면 라운드 입력을 CI와 같게 만들 수 없다
+  for (const sha of new Set((ledger?.rounds ?? []).map((x) => x.head))) {
+    if (gitTry(['cat-file', '-e', `${sha}^{commit}`], pr).ok) continue;
+    gitTry(['fetch', '--quiet', '--no-tags', remoteUrl, sha], pr);
+    if (!gitTry(['cat-file', '-e', `${sha}^{commit}`], pr).ok)
+      return stop(`원장의 앞선 판정 head ${sha.slice(0, 12)}를 원격에서 받지 못했다`);
+  }
+  const round = writeRoundInput({ root: pr, ledger, reviewer: 'codex', base });
+  writeRebuttalInput(pr, rebuttals);
+  say(
+    `${pm.mode === 'plan' ? '계획 검증' : '구현 판정'}, codex ${round.round}라운드, 위험도 ${r.risk}`,
+  );
+
+  // 5. 프롬프트와 스키마(main 정의)
+  const promptBase = round.promptBase || baseTip;
+  const promptFile = path.join(workDir, 'prompt.txt');
+  const schemaFile = path.join(workDir, 'schema.json');
+  const lastFile = path.join(workDir, 'last.txt');
+  writeFileSync(
+    promptFile,
+    pinnedPrompt({
+      baseDir: info.mainRoot,
+      promptBase,
+      files: promptFiles(['prompt.md', 'prompt-codex.md'], pm.mode),
+    }),
+  );
+  const schemaSrc = path.join(info.mainRoot, 'scripts', 'cross-review', 'verdict.schema.json');
+  writeFileSync(
+    schemaFile,
+    JSON.stringify(codexOutputSchema(JSON.parse(readFileSync(schemaSrc, 'utf8')))) + '\n',
+  );
+
+  // 6. 사전 측정: 판정과 같은 실행 파일·설정·작업 폴더
+  const real = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const denyDirs = [...new Set([home, info.mainRoot, wt.root, workDir].map(real))];
+  let overrides: string[];
+  try {
+    overrides = codexJudgeOverrides({ readDirs: [pr], denyDirs });
+  } catch (e) {
+    return stop(`판정 설정을 만들지 못했다: ${(e as Error).message}`);
+  }
+  const cArgs = overrides.flatMap((c) => ['-c', c]);
+  const stateDir = path.join(wt.gitDir, 'harness');
+  mkdirSync(stateDir, { recursive: true });
+  const homeMarker = path.join(stateDir, 'pre-review-probe');
+  writeFileSync(homeMarker, 'probe\n');
+  const marker = `harness-probe-${randomBytes(6).toString('hex')}`;
+  for (const p of probes({
+    prDir: pr,
+    workDir,
+    codexHome,
+    homeMarker,
+    mainRoot: info.mainRoot,
+    marker,
+  })) {
+    // `codex sandbox`의 작업 폴더(-C)는 권한 프로필 이름과 함께 준다(실제 CLI가 요구한다, 2026-11-29 확인)
+    const args = ['sandbox', ...cArgs, '--permission-profile', JUDGE_PROFILE, '-C', pr];
+    const run = spawnSync(codex.path, [...args, '--', 'sh', '-c', p.cmd], {
+      cwd: pr,
+      encoding: 'utf8',
+      env: { ...env, HARNESS_PROBE_MARKER: marker },
+      timeout: 60_000,
+    });
+    const ok0 = run.status === 0;
+    const leaked = p.leaked?.() ?? false;
+    p.cleanup?.();
+    const asExpected = p.expect === 'allow' ? ok0 : !ok0 && !leaked;
+    if (!asExpected) return stop(`사전 측정 실패: ${p.name}(기대 ${p.expect})`);
+    say(`사전 측정 ${p.name} 기대대로(${p.expect})`);
+  }
+  if (o.probeOnly) {
+    say('사전 측정만 했다(--probe-only, LLM 없음)');
+    return { code: 0, lines };
+  }
+
+  // 7. 판정: CI와 같은 플래그에 사용자 설정 무시를 더한다
+  const timeoutMs = Math.max(1, Math.round((o.timeoutMin ?? 30) * 60_000));
+  const exec = spawnSync(
+    codex.path,
+    [
+      'exec',
+      '--json',
+      '--ephemeral',
+      '--ignore-rules',
+      '--ignore-user-config',
+      ...cArgs,
+      '--output-schema',
+      schemaFile,
+      '-o',
+      lastFile,
+      '-C',
+      pr,
+      '-',
+    ],
+    {
+      cwd: pr,
+      encoding: 'utf8',
+      env,
+      input: readFileSync(promptFile, 'utf8'),
+      timeout: timeoutMs,
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  );
+  if (exec.error && (exec.error as NodeJS.ErrnoException).code === 'ETIMEDOUT')
+    return stop(`시간 제한(${o.timeoutMin ?? 30}분)을 넘겼다`);
+  writeFileSync(path.join(workDir, 'events.jsonl'), exec.stdout ?? '');
+
+  // 8. 결과: CI 유출 검사와 같은 함수(로컬은 비밀 값 목록 없이: 인증 파일을 읽지 않는다)
+  const scan = scanCodexRun({
+    events: exec.stdout ?? '',
+    last: existsSync(lastFile) ? readFileSync(lastFile, 'utf8') : '',
+    logs: [exec.stderr ?? ''],
+    prDir: pr,
+    secrets: [],
+  });
+  if (!scan.ok) {
+    if (scan.unavailable)
+      return stop(
+        `검증자 사용 한도(풀림 ${scan.unavailable.startsWith('usage-limit@') ? scan.unavailable.slice('usage-limit@'.length) + ' UTC' : '모름'}). 한도가 풀릴 때까지 올리지 않는다(CI 판정도 같은 한도다)`,
+      );
+    return stop(scan.reason);
+  }
+  const checked = validateVerdict(scan.verdict);
+  if (!checked.ok) return stop(`판정 형식 오류: ${checked.reason}`);
+  const verdict = checked.value;
+  for (const l of reviewLogLines(verdict)) lines.push(l.replace(/^record-review:/, PREFIX));
+  const version = spawnSync(codex.path, ['--version'], { encoding: 'utf8', timeout: 30_000 });
+  const now = (deps.now ?? (() => new Date()))();
+  writeFileSync(
+    path.join(stateDir, 'pre-review.json'),
+    JSON.stringify(
+      {
+        head,
+        mode: pm.mode,
+        verdict,
+        at: now.toISOString(),
+        judgeDir,
+        workDir,
+        codexVersion: (version.stdout ?? '').trim(),
+      },
+      null,
+      2,
+    ) + '\n',
+  );
+  const blocking = verdict.findings.filter((f) => BLOCKING.has(f.severity)).length;
+  say(
+    blocking
+      ? `차단 지적 ${blocking}개 — 고치고 다시 돌린다(push 하나에 3회까지, 절차서 5절)`
+      : '차단 지적 없음',
+  );
+  return { code: blocking ? 1 : 0, lines };
+}

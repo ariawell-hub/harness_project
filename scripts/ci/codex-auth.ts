@@ -124,10 +124,83 @@ const FEATURES_OFF = [
   'view_image',
 ];
 
+/** 판정 설정의 한 절. table이 null이면 맨 위 키다. 값은 TOML로 적은 글이다 */
+export interface JudgeSection {
+  table: string | null;
+  entries: [key: string, value: string][];
+}
+
 /**
- * 판정용 config.toml. 내장 read-only 샌드박스는 파일 시스템 전체를 읽으므로 쓰지 않고,
- * 권한 프로필에 읽기 거부 목록을 준다. PR 트리의 설정·지침·훅·스킬은 적용하지 않는다(10.4절).
+ * 판정 설정의 원본(Issue #278). CI의 config.toml(`writeCodexConfig`)과 로컬 사전 리뷰의 `codex exec -c` 인자
+ * (`codexJudgeOverrides`)가 여기서 나온다. 내장 read-only 샌드박스는 파일 시스템 전체를 읽으므로 쓰지 않고,
+ * 권한 프로필에 읽기 거부 목록을 준다. 판정 대상 트리의 설정·지침·훅·스킬은 적용하지 않는다(10.4절).
+ * 인증 저장 방식(`cli_auth_credentials_store`)은 CI만 쓰므로 넣지 않는다
  */
+export function codexJudgeSettings(o: { readDirs: string[]; denyDirs: string[] }): JudgeSection[] {
+  if (!o.readDirs.length) throw new Error('읽기 폴더가 없다');
+  if (!o.denyDirs.length) throw new Error('거부 폴더가 없다');
+  // 거부 폴더가 읽기 폴더의 조상이거나 그 자신이면 Linux에서 읽기까지 막힌다(Q20). 하위는 된다
+  for (const d of o.denyDirs)
+    for (const r of o.readDirs)
+      if (covers(d, r)) throw new Error(`거부 폴더가 읽기 폴더의 조상이거나 그 자신이다: ${d}`);
+  return [
+    {
+      table: null,
+      entries: [
+        ['approval_policy', '"never"'],
+        ['default_permissions', `"${JUDGE_PROFILE}"`],
+        ['web_search', '"disabled"'],
+        ['project_doc_max_bytes', '0'],
+      ],
+    },
+    { table: 'features', entries: FEATURES_OFF.map((f) => [f, 'false']) },
+    { table: 'skills.bundled', entries: [['enabled', 'false']] },
+    {
+      table: 'shell_environment_policy',
+      entries: [
+        ['inherit', '"core"'],
+        // KEY·SECRET·TOKEN이 든 변수를 빼는 기본 필터를 켠다
+        ['ignore_default_excludes', 'false'],
+      ],
+    },
+    {
+      table: `permissions.${JUDGE_PROFILE}.filesystem`,
+      entries: [
+        ['":minimal"', '"read"'],
+        ...o.readDirs.map((d): [string, string] => [q(d), '"read"']),
+        ...o.denyDirs.map((d): [string, string] => [q(d), '"deny"']),
+      ],
+    },
+    ...o.readDirs.map((d): JudgeSection => ({
+      table: `projects.${q(d)}`,
+      entries: [['trust_level', '"untrusted"']],
+    })),
+  ];
+}
+
+/**
+ * 판정 설정을 `codex exec -c <키>=<값>` 인자로 바꾼다(앞의 `-c`는 붙이지 않는다).
+ * 키에 따옴표가 있는 절(경로를 키로 쓰는 권한 목록, 프로젝트 신뢰)은 점 경로가 아니라 인라인 표로 넘긴다:
+ * 경로 안의 `.`이 점 경로를 끊지 않게 하기 위해서다
+ */
+export function codexJudgeOverrides(o: { readDirs: string[]; denyDirs: string[] }): string[] {
+  const out: string[] = [];
+  const inline = (entries: [string, string][]) =>
+    `{${entries.map(([k, v]) => `${k}=${v}`).join(',')}}`;
+  const projects: string[] = [];
+  for (const s of codexJudgeSettings(o)) {
+    if (s.table === null) for (const [k, v] of s.entries) out.push(`${k}=${v}`);
+    else if (s.table.startsWith('projects.'))
+      projects.push(`${s.table.slice('projects.'.length)}=${inline(s.entries)}`);
+    else if (s.entries.some(([k]) => k.startsWith('"')))
+      out.push(`${s.table}=${inline(s.entries)}`);
+    else for (const [k, v] of s.entries) out.push(`${s.table}.${k}=${v}`);
+  }
+  if (projects.length) out.push(`projects={${projects.join(',')}}`);
+  return out;
+}
+
+/** 판정용 config.toml. 설정은 `codexJudgeSettings`가 정하고, CI 인증 저장 방식 한 줄을 더한다 */
 export function writeCodexConfig(o: { home: string; prDir: string; denyDirs: string[] }): void {
   if (!o.denyDirs.length) throw new Error('거부 폴더가 없다');
   // 거부 폴더가 pr/의 조상이거나 pr/ 자신이면 Linux에서 pr/ 읽기까지 막힌다(Q20). pr/ 하위는 된다
@@ -137,32 +210,15 @@ export function writeCodexConfig(o: { home: string; prDir: string; denyDirs: str
     throw new Error('인증 폴더(CODEX_HOME)가 거부 목록에 들어 있지 않다');
   const lines = [
     '# base 스크립트(scripts/ci/codex-auth.ts)가 만든 판정 설정. 손으로 고치지 않는다',
-    'approval_policy = "never"',
-    `default_permissions = "${JUDGE_PROFILE}"`,
-    'web_search = "disabled"',
-    'cli_auth_credentials_store = "file"',
-    'project_doc_max_bytes = 0',
-    '',
-    '[features]',
-    ...FEATURES_OFF.map((f) => `${f} = false`),
-    '',
-    '[skills.bundled]',
-    'enabled = false',
-    '',
-    '[shell_environment_policy]',
-    'inherit = "core"',
-    // KEY·SECRET·TOKEN이 든 변수를 빼는 기본 필터를 켠다
-    'ignore_default_excludes = false',
-    '',
-    `[permissions.${JUDGE_PROFILE}.filesystem]`,
-    '":minimal" = "read"',
-    `${q(o.prDir)} = "read"`,
-    ...o.denyDirs.map((d) => `${q(d)} = "deny"`),
-    '',
-    `[projects.${q(o.prDir)}]`,
-    'trust_level = "untrusted"',
-    '',
   ];
+  for (const s of codexJudgeSettings({ readDirs: [o.prDir], denyDirs: o.denyDirs })) {
+    if (s.table !== null) lines.push(`[${s.table}]`);
+    for (const [k, v] of s.entries) {
+      lines.push(`${k} = ${v}`);
+      if (s.table === null && k === 'web_search') lines.push('cli_auth_credentials_store = "file"');
+    }
+    lines.push('');
+  }
   writeFileSync(path.join(o.home, 'config.toml'), lines.join('\n'));
 }
 

@@ -95,6 +95,13 @@ claimed_at: 2026-11-29T19:25:12+09:00 # new-task가 채운다
 
 ## 진행 로그
 
+- 2026-11-29 계획 검증 4라운드(head `ffec1ac`): 두 검증자 승인. F11은 반박이 받아들여져 `rejected`다. 원장에 계획 승인(해시 `d2b0010b7c34`)이 남았다.
+- 2026-11-29 step0 구현
+  - `codexJudgeSettings`를 떼어 냈다. `writeCodexConfig`의 출력이 떼기 전과 바이트 단위로 같은 것을 확인하고, 기대 글을 테스트에 고정했다.
+  - 판정 결과 검사는 CI의 `scanCodexRun`을 비밀 값 목록 없이 쓴다. 허용 밖 항목, 판정 폴더 밖 접근, 사용 한도 판별을 CI와 같은 함수로 본다. 사용자의 인증 파일은 읽지 않는다.
+  - 테스트 11개(가짜 Codex)와 `codex-auth` 테스트 10개가 통과했다.
+  - 변형 확인: worktree에서 받는 fetch의 `--no-tags`를 빼거나 판정 폴더를 worktree에서 클론하면, 로컬 전용 커밋·태그 테스트가 실패했다. 되돌렸다.
+  - 실제 로컬 Codex CLI(0.169.0, macOS)에서 사전 측정만 돌렸다(LLM 없음). 이 worktree의 함수를 main 체크아웃 기준으로 불렀다. 처음에는 `pr_read`가 실패했다. `codex sandbox`의 `-C`는 `--permission-profile <이름>`과 함께 줘야 했다. 붙인 뒤 11개 항목이 모두 기대대로였다.
 - 2026-11-29 계획 검증 3라운드(head `d8cec4d`): F2·F3·F4·F5·F9·F10은 `fixed`. `review/claude` 승인, `review/codex` 수정 요청(F6·F8 열림, 새 F11).
   - F6(문서 AC가 "종료 코드 1"만 찾아 고치고 다시 돌리는 대응을 빼도 통과한다): 종료 코드 1의 두 문장을 정하고 AC가 글자 그대로 찾게 했다.
   - F8(worktree에서 HEAD를 받는 fetch가 태그를 자동 추적해, push하지 않은 주석 태그가 들어올 수 있다): `--no-tags`를 정하고, 로컬 전용 주석 태그가 판정 폴더에 없음을 단언하는 테스트를 넣었다.
@@ -130,7 +137,8 @@ claimed_at: 2026-11-29T19:25:12+09:00 # new-task가 채운다
 
 ## 발견 사항
 
-없음.
+- 실제 Codex CLI(0.169.0)의 `codex sandbox`는 작업 폴더(`-C`)를 줄 때 `--permission-profile <이름>`을 함께 요구한다. 없으면 인자 오류(종료 코드 2)다. 가짜 Codex 테스트만으로는 알 수 없었다. → 처리: `scripts/commands/pre-review.ts`(사전 측정에 `--permission-profile judge`), 테스트가 그 인자를 단언한다
+- macOS의 임시 폴더(`os.tmpdir()`)는 `/var/folders/…`이고 `/var`는 `/private/var`를 가리키는 링크다. 권한 프로필에 링크 경로를 적으면 샌드박스가 보는 실제 경로와 달라진다. → 처리: `scripts/commands/pre-review.ts`(판정·작업·거부 폴더를 실제 경로로 굳힌다)
 
 ## 열린 질문
 
