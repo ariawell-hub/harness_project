@@ -376,8 +376,12 @@ export interface CostReport {
   heads: number;
   /** head가 있는 job의 청구 분 */
   headMinutes: number;
+  /** head가 있는 job의 금액(밀리달러 정수). `headMinutes`와 같은 job이다 */
+  headMilli: number;
   /** PR head 하나당 청구 분(push 한 번의 추정값). head가 없으면 null */
   perHead: number | null;
+  /** PR head 하나당 금액. 분자는 `headMinutes`와 같은 job(PR에 이어지고 head가 있는 job, 단가를 아는 러너)의 금액이다. 러너 단가가 다른 기간을 견줄 때 쓴다. head가 없으면 null */
+  perHeadUsd: number | null;
   monthlyMinutes: number;
   monthlyUsd: number;
   /** 단가를 모르는 러너와 self-hosted 러너에서 돈 분. 금액에 들지 않는다 */
@@ -426,6 +430,7 @@ export function actionsCost(jobs: JobRecord[], period: Period, known: KnownNames
   let rerunMinutes = 0;
   let linkedMinutes = 0;
   let headMinutes = 0;
+  let headMilli = 0;
   let unknownMinutes = 0;
   let selfHostedMinutes = 0;
 
@@ -474,7 +479,10 @@ export function actionsCost(jobs: JobRecord[], period: Period, known: KnownNames
     if (s.pr !== null) {
       at(byPr, s.pr);
       linkedMinutes += minutes;
-      if (s.head !== null) headMinutes += minutes;
+      if (s.head !== null) {
+        headMinutes += minutes;
+        headMilli += milli;
+      }
     } else add(s.offPr ? offPr : unlinked);
   }
 
@@ -505,7 +513,9 @@ export function actionsCost(jobs: JobRecord[], period: Period, known: KnownNames
     perPrUsd: byPr.size ? total.milli / byPr.size / 1000 : null,
     heads: heads.size,
     headMinutes,
+    headMilli,
     perHead: per(headMinutes, heads.size),
+    perHeadUsd: heads.size ? headMilli / heads.size / 1000 : null,
     monthlyMinutes: (total.minutes / days.length) * 30,
     monthlyUsd: ((total.milli / days.length) * 30) / 1000,
     unknownMinutes,
@@ -519,8 +529,11 @@ const NONE = '해당 없음';
 const one = (v: number | null) => (v === null ? NONE : v.toFixed(1));
 const usd = (v: number) => `$${v.toFixed(2)}`;
 const usd3 = (v: number | null) => (v === null ? NONE : `$${v.toFixed(3)}`);
+/** 판단에 쓰는 금액: 반올림한 값 뒤에 분자(밀리달러 정수)와 분모를 낸다. 분모가 0이면 해당 없음 */
+const usdOf = (milli: number, n: number, unit: string) =>
+  n ? `${usd3(milli / n / 1000)} (${milli}밀리달러 ÷ ${unit} ${n}개)` : NONE;
 
-/** 판단 절차 문서의 "기록" 표에 옮기는 칸 여섯: 기간, 청구 분, PR 하나당 청구 분(PR 밖 포함), PR 하나당 금액(PR 밖 포함), PR head 하나당 청구 분, 30일 환산 금액 */
+/** 판단 절차 문서의 "기록" 표에 옮기는 칸 일곱: 기간, 청구 분, PR 하나당 청구 분(PR 밖 포함), PR 하나당 금액(PR 밖 포함), PR head 하나당 청구 분, PR head 하나당 금액, 30일 환산 금액 */
 export function recordCells(report: CostReport, period: Period): string[] {
   return [
     `${period.since}~${period.until}`,
@@ -528,6 +541,7 @@ export function recordCells(report: CostReport, period: Period): string[] {
     one(report.perPrAll),
     usd3(report.perPrUsd),
     one(report.perHead),
+    usd3(report.perHeadUsd),
     usd(report.monthlyUsd),
   ];
 }
@@ -570,9 +584,10 @@ export function renderCost(report: CostReport, period: Period): string {
     ['PR', `${r.prs}개`],
     ['PR 하나당 청구 분(PR에 이어진 실행만)', one(r.perPrLinked)],
     ['PR 하나당 청구 분(PR 밖 포함)', one(r.perPrAll)],
-    ['PR 하나당 금액(PR 밖 포함)', usd3(r.perPrUsd)],
+    ['PR 하나당 금액(PR 밖 포함)', usdOf(r.usdMilli, r.prs, 'PR')],
     ['PR head', `${r.heads}개`],
     ['PR head 하나당 청구 분', one(r.perHead)],
+    ['PR head 하나당 금액', usdOf(r.headMilli, r.heads, 'head')],
     ['30일 환산 청구 분', String(Math.round(r.monthlyMinutes))],
     ['30일 환산 금액', usd(r.monthlyUsd)],
     ['단가를 모르는 러너의 분', String(r.unknownMinutes)],
@@ -584,7 +599,8 @@ export function renderCost(report: CostReport, period: Period): string {
       '- 청구 분은 job마다 돈 초를 분으로 올림한 값이다(최소 1분). 다시 실행한 시도는 따로 센다. 돌지 않은 job은 0분이다.',
       '- 금액은 job마다 러너 단가를 곱해 더한 값이다(2코어 Linux x64 분당 $0.006, 2코어 Linux arm64 분당 $0.005, 1코어 Linux 분당 $0.002). 단가를 모르는 러너와 self-hosted 러너의 분은 청구 분과 금액에 넣지 않고 따로 적는다.',
       '- "PR 하나당 청구 분(PR 밖 포함)"과 "PR 하나당 금액(PR 밖 포함)"은 전체 청구 분과 전체 금액을 PR 수로 나눈 값이다. 분자에 PR 밖 실행(main 등)과 PR을 찾지 못한 실행이 들어 있다. 예산과는 금액으로 견준다.',
-      '- "PR head 하나당 청구 분"은 push를 직접 세지 않고 PR head로 센 추정값이다. head가 있는 실행만 센다.',
+      '- "PR head 하나당 청구 분"과 "PR head 하나당 금액"은 push를 직접 세지 않고 PR head로 센 추정값이다. 둘 다 head가 있는 실행만 센다. 러너 단가가 다른 기간은 금액으로 견준다(청구 분은 단가를 세지 못한다).',
+      '- 판단에 쓰는 두 금액("PR 하나당 금액(PR 밖 포함)", "PR head 하나당 금액")은 괄호 안의 분자(밀리달러 정수)와 분모로 견준다. 앞의 값은 반올림했다.',
       '- 공개 리포에서는 실제 청구가 아니다. 검증자의 구독 사용량은 들어 있지 않다.',
     ].join('\n'),
     '**요약**',
@@ -597,6 +613,7 @@ export function renderCost(report: CostReport, period: Period): string {
         'PR 하나당 청구 분',
         'PR 하나당 금액',
         'PR head 하나당 청구 분',
+        'PR head 하나당 금액',
         '30일 환산 금액',
       ],
       [recordCells(r, period)],

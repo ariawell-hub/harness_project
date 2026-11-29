@@ -332,6 +332,43 @@ test('PR head 하나당 평균: 분자와 분모가 head가 있는 job이다', (
   assert.equal(cost([job({ pr: null, head: null, offPr: true })]).perHead, null);
 });
 
+test('PR head 하나당 금액: head가 있는 job의 금액 ÷ head 수이고 러너 단가를 센다', () => {
+  // 같은 2분이 x64(분당 6밀리달러)·arm64(5)·1코어(2) 러너에서 돌았다: 청구 분은 같고 금액만 다르다
+  const on = (labels: string[]) => cost([job({ seconds: 61, labels })]);
+  const x64 = on(['ubuntu-latest']);
+  const arm = on(['ubuntu-24.04-arm']);
+  const slim = on(['ubuntu-slim']);
+  assert.deepEqual([x64.perHead, arm.perHead, slim.perHead], [2, 2, 2]);
+  assert.deepEqual([x64.perHeadUsd, arm.perHeadUsd, slim.perHeadUsd], [0.012, 0.01, 0.004]);
+  // PR 밖 실행, PR을 찾지 못한 실행, PR에 이어졌지만 head가 없는 job의 금액은 분자에 들지 않는다
+  const linked = [
+    job({ seconds: 61, head: SHA_A }),
+    job({ seconds: 61, head: SHA_B, pr: 8, labels: ['ubuntu-slim'] }),
+  ];
+  const mixed = cost([
+    ...linked,
+    job({ seconds: 600, pr: null, head: null, offPr: true, event: 'push' }),
+    job({ seconds: 600, pr: null, head: null, offPr: false, event: 'workflow_run' }),
+    job({ seconds: 600, pr: 7, head: null }),
+  ]);
+  // (2분 × 6 + 2분 × 2) ÷ head 2개 = 8밀리달러. PR 7의 head 없는 10분(60밀리달러)은 PR에는 들고 분자에는 없다
+  assert.equal(mixed.byPr.find((x) => x.name === '#7')?.minutes, 12);
+  assert.equal(mixed.perHeadUsd, 0.008);
+  assert.equal(mixed.perHead, 2, '분의 값과 같은 job을 센다');
+  assert.equal(mixed.headMilli, 16, '분자는 head가 있는 job의 밀리달러 정수다');
+  // 다시 실행한 시도의 금액도 분자에 든다: (12 + 4 + 12) ÷ 2 = 14밀리달러
+  const rerun = cost([...linked, job({ seconds: 61, head: SHA_A, attempt: 2 })]);
+  assert.equal(rerun.perHeadUsd, 0.014);
+  assert.equal(rerun.headMilli, 28);
+  // 돌지 않은 job만 있는 head도 분모에 든다: 12 ÷ 2 = 6밀리달러
+  const idle = cost([job({ seconds: 61 }), job({ pr: 8, head: SHA_B, conclusion: 'skipped' })]);
+  assert.deepEqual([idle.heads, idle.perHeadUsd], [2, 0.006]);
+  // head가 없으면 없다
+  assert.equal(cost([job({ pr: null, head: null, offPr: true })]).perHeadUsd, null);
+  // 보존 기록을 거쳐도 같다
+  assert.equal(cost(fromSaved(toSaved(linked, KNOWN))).perHeadUsd, cost(linked).perHeadUsd);
+});
+
 test('PR 하나당 평균: PR에 이어진 실행만 센 값과 PR 밖 포함 값의 분모가 같다', () => {
   const linked = [job({ seconds: 61, pr: 7 }), job({ seconds: 61, pr: 8, head: SHA_B })];
   const base = cost(linked);
@@ -428,7 +465,7 @@ test('날짜별: 기간의 모든 날이 나오고 실행이 만들어진 날에
   );
 });
 
-test('기록 칸: 여섯 칸의 값과 렌더의 그 행이 같다', () => {
+test('기록 칸: 일곱 칸의 값과 렌더의 그 행이 같다', () => {
   const jobs = [
     job({ seconds: 61, pr: 7 }),
     job({ seconds: 61, pr: 8, head: SHA_B }),
@@ -436,9 +473,29 @@ test('기록 칸: 여섯 칸의 값과 렌더의 그 행이 같다', () => {
   ];
   const r = cost(jobs);
   const cells = recordCells(r, PERIOD);
-  // 청구 6분, PR 2개(PR 밖 포함 6 ÷ 2), head 2개(4 ÷ 2), 6분 × $0.006 ÷ 2일 × 30일
-  assert.deepEqual(cells, ['2026-11-17~2026-11-18', '6', '3.0', '$0.018', '2.0', '$0.54']);
-  assert.deepEqual(rowOf(renderCost(r, PERIOD), cells[0]), cells);
+  // 청구 6분, PR 2개(PR 밖 포함 6 ÷ 2), head 2개(4분 ÷ 2, 24밀리달러 ÷ 2), 6분 × $0.006 ÷ 2일 × 30일
+  assert.deepEqual(cells, [
+    '2026-11-17~2026-11-18',
+    '6',
+    '3.0',
+    '$0.018',
+    '2.0',
+    '$0.012',
+    '$0.54',
+  ]);
+  const text = renderCost(r, PERIOD);
+  assert.deepEqual(rowOf(text, cells[0]), cells);
+  // "기록 칸" 표의 머리 줄도 일곱 칸이다(요약 표의 첫 행도 "기간"이라 "기록 칸" 뒤에서 찾는다)
+  const record = text.slice(text.indexOf('**기록 칸**'));
+  assert.deepEqual(rowOf(record, '기간'), [
+    '기간',
+    '청구 분',
+    'PR 하나당 청구 분',
+    'PR 하나당 금액',
+    'PR head 하나당 청구 분',
+    'PR head 하나당 금액',
+    '30일 환산 금액',
+  ]);
   const none = cost([job({ pr: null, head: null, offPr: true, seconds: 61 })]);
   assert.deepEqual(recordCells(none, PERIOD), [
     '2026-11-17~2026-11-18',
@@ -446,8 +503,51 @@ test('기록 칸: 여섯 칸의 값과 렌더의 그 행이 같다', () => {
     '해당 없음',
     '해당 없음',
     '해당 없음',
+    '해당 없음',
     '$0.18',
   ]);
+});
+
+test('요약: PR head 하나당 금액이 PR head 하나당 청구 분 바로 다음 행이다', () => {
+  const text = render([job({ seconds: 61 }), job({ seconds: 61, labels: ['ubuntu-slim'] })]);
+  const lines = text.split('\n');
+  const at = (first: string) => lines.findIndex((l) => rowOf(l, first) !== null);
+  assert.ok(at('PR head 하나당 청구 분') > 0);
+  assert.equal(at('PR head 하나당 금액'), at('PR head 하나당 청구 분') + 1);
+  // head 하나, 2분 × 6 + 2분 × 2 = 16밀리달러
+  assert.deepEqual(rowOf(text, 'PR head 하나당 금액'), [
+    'PR head 하나당 금액',
+    '$0.016 (16밀리달러 ÷ head 1개)',
+  ]);
+  assert.deepEqual(rowOf(text, 'PR 하나당 금액(PR 밖 포함)'), [
+    'PR 하나당 금액(PR 밖 포함)',
+    '$0.016 (16밀리달러 ÷ PR 1개)',
+  ]);
+});
+
+test('요약: 판단에 쓰는 두 금액은 분자와 분모를 정수로 함께 내 반올림한 표시값이 같아도 가른다', () => {
+  // head(=PR) 10개에 x64 166분(996밀리달러)과 arm64 1분(5밀리달러): 1001밀리달러 ÷ 10 = $0.1001
+  const base = Array.from({ length: 10 }, (_, i) =>
+    job({ pr: i + 1, head: SHA_A, seconds: (i === 0 ? 13 : 17) * 60 }),
+  );
+  const before = [...base, job({ pr: 1, head: SHA_A, seconds: 60, labels: ['ubuntu-24.04-arm'] })];
+  // 1코어 1분(2밀리달러)이 더 돌았다: 1003밀리달러 ÷ 10 = $0.1003
+  const after = [...before, job({ pr: 1, head: SHA_A, seconds: 60, labels: ['ubuntu-slim'] })];
+  const b = cost(before);
+  const c = cost(after);
+  assert.deepEqual([b.headMilli, b.heads, c.headMilli, c.heads], [1001, 10, 1003, 10]);
+  const shown = (jobs: JobRecord[], first: string) => rowOf(render(jobs), first)?.[1];
+  // 기록 칸의 표시값은 둘 다 $0.100이다
+  assert.equal(recordCells(b, PERIOD)[5], '$0.100');
+  assert.equal(recordCells(c, PERIOD)[5], '$0.100');
+  assert.equal(shown(before, 'PR head 하나당 금액'), '$0.100 (1001밀리달러 ÷ head 10개)');
+  assert.equal(shown(after, 'PR head 하나당 금액'), '$0.100 (1003밀리달러 ÷ head 10개)');
+  assert.equal(shown(before, 'PR 하나당 금액(PR 밖 포함)'), '$0.100 (1001밀리달러 ÷ PR 10개)');
+  assert.equal(shown(after, 'PR 하나당 금액(PR 밖 포함)'), '$0.100 (1003밀리달러 ÷ PR 10개)');
+  // 분모가 0이면 견줄 수 없다
+  const none = [job({ pr: null, head: null, offPr: true, seconds: 61 })];
+  assert.equal(shown(none, 'PR head 하나당 금액'), '해당 없음');
+  assert.equal(shown(none, 'PR 하나당 금액(PR 밖 포함)'), '해당 없음');
 });
 
 test('렌더: 입력의 순서를 바꿔도 출력이 같다', () => {
