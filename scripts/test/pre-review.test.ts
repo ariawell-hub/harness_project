@@ -15,7 +15,12 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { emptyLedger, renderLedger, type Ledger } from '../ci/ledger.ts';
 import { pinnedPrompt, promptFiles } from '../ci/review-round.ts';
-import { preReview, resolveCodex, type PreReviewDeps } from '../commands/pre-review.ts';
+import {
+  parseTimeoutMin,
+  preReview,
+  resolveCodex,
+  type PreReviewDeps,
+} from '../commands/pre-review.ts';
 import { newTask } from '../commands/task.ts';
 import { repoInfo } from '../lib/git.ts';
 import { FakeGitHub, initFakeState } from '../lib/github-fake.ts';
@@ -415,6 +420,14 @@ test('pre-review: 신뢰 경계 — worktree 진입점, main 아닌 위치, 뒤�
   } finally {
     s.fx.cleanup();
   }
+});
+
+test('parseTimeoutMin: 유한한 양수이고 상한(24시간) 이하만 받는다', () => {
+  assert.equal(parseTimeoutMin(undefined), undefined);
+  assert.equal(parseTimeoutMin('30'), 30);
+  assert.equal(parseTimeoutMin('0.5'), 0.5);
+  for (const bad of ['0', '-1', 'Infinity', 'NaN', '1e9', '1441', 'abc', ''])
+    assert.equal(parseTimeoutMin(bad), null, bad);
 });
 
 test('resolveCodex: 이름은 PATH의 절대 경로 항목에서만 찾고, 금지 폴더 안이면 거부한다', () => {

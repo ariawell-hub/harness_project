@@ -36,6 +36,17 @@ import { gitTry, repoInfo, revParse } from '../lib/git.ts';
 import { getGitHub, type GitHubPort } from '../lib/github.ts';
 import { parseBranch } from '../lib/plan.ts';
 
+/** `--timeout-min`의 상한(분). spawnSync의 시간 제한으로 넘길 수 있는 유한한 값이어야 한다 */
+export const MAX_TIMEOUT_MIN = 24 * 60;
+
+/** `--timeout-min` 값. 유한한 양수이고 상한 이하가 아니면 null */
+export function parseTimeoutMin(raw: string | undefined): number | null | undefined {
+  if (raw === undefined) return undefined;
+  if (!/^\d+(?:\.\d+)?$/.test(raw)) return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 && n <= MAX_TIMEOUT_MIN ? n : null;
+}
+
 export interface PreReviewOptions {
   /** 현재 폴더(main 체크아웃이어야 한다) */
   cwd: string;
@@ -265,8 +276,9 @@ export async function preReview(
     judgeDir,
   ]);
   if ('error' in codex) return stop(codex.error);
-  // 원격 객체만 받는다. 로컬 저장소의 객체를 빌려 쓰지 않는다(--reference·--shared·alternates 없음)
-  if (!gitTry(['clone', '--quiet', '--no-checkout', remoteUrl, pr], judgeDir).ok)
+  // 원격 객체만 받는다. 로컬 저장소의 객체를 빌려 쓰지 않는다(--reference·--shared·alternates 없음).
+  // --no-local: 원격이 로컬 경로여도 객체 폴더를 통째로 복사하지 않고 전송 프로토콜로 ref에서 닿는 것만 받는다
+  if (!gitTry(['clone', '--quiet', '--no-local', '--no-checkout', remoteUrl, pr], judgeDir).ok)
     return stop('원격 주소에서 클론하지 못했다');
   // 이 브랜치 HEAD만 worktree에서 받는다. 태그 자동 추적을 끈다(push하지 않은 주석 태그가 따라오지 않게)
   if (

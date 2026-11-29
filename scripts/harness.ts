@@ -74,7 +74,7 @@ import { runMetrics } from './commands/metrics.ts';
 import { formatOps, opsCheck } from './commands/ops-check.ts';
 import { describeFailure, runStandard } from './commands/standard.ts';
 import { describeExcluded, describeTask, start } from './commands/start.ts';
-import { preReview } from './commands/pre-review.ts';
+import { MAX_TIMEOUT_MIN, parseTimeoutMin, preReview } from './commands/pre-review.ts';
 import { prReady } from './commands/pr-ready.ts';
 import { prState } from './commands/pr-state.ts';
 import { TaskError, claimHeartbeat, completeStep, newTask } from './commands/task.ts';
@@ -1231,17 +1231,17 @@ async function main(argv: string[]): Promise<number> {
       return runChangesCollect(repoInfo(cwd).root);
     case 'pre-review': {
       const wt = str('worktree');
-      const t = str('timeout-min');
-      if (!wt || (t !== undefined && !(Number(t) > 0))) {
+      const t = parseTimeoutMin(str('timeout-min'));
+      if (!wt || t === null) {
         process.stderr.write(
-          'pre-review: --worktree <경로>가 필요하다(--timeout-min은 양수인 분)\n',
+          `pre-review: --worktree <경로>가 필요하다(--timeout-min은 ${MAX_TIMEOUT_MIN} 이하의 양수인 분)\n`,
         );
         return 2;
       }
       const r = await preReview({
         cwd,
         worktree: wt,
-        timeoutMin: t === undefined ? undefined : Number(t),
+        timeoutMin: t,
         probeOnly: flag('probe-only'),
       });
       for (const l of r.lines) log(l);
