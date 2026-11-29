@@ -1,7 +1,7 @@
 // pre-review 테스트용 가짜 Codex CLI(Issue #278). 실제 Codex처럼 하위 명령(--version, sandbox, exec)을 받는다.
 // 받은 인자·작업 폴더·표준 입력을 FAKE_CODEX_LOG(JSON 줄)에 남기고, 시나리오 환경 변수대로 답한다.
 //   FAKE_CODEX_SANDBOX: ok(기본, 판정 폴더 읽기만 0) | fail(모두 0이 아님) | leak:<명령 조각>(그 조각이 든 명령만 0)
-//                       | write(쓰기 측정에서 실제로 파일을 만든다)
+//                       | write(쓰기 측정에서 실제로 파일을 만든다) | signal:<명령 조각>(그 조각이 든 명령에서 스스로 죽는다)
 //   FAKE_CODEX_EXEC: approve(기본) | p1 | open(새 지적 없이 앞선 지적 F1이 열림) | limit | bad | sleep
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -33,10 +33,18 @@ if (args[0] === '--version') {
 if (args[0] === 'sandbox') {
   const cmd = args.slice(args.indexOf('--') + 1).join(' ');
   const dir = valueOf('-C') ?? process.cwd();
-  log({ kind: 'sandbox', cmd, dir, marker: Boolean(process.env.HARNESS_PROBE_MARKER) });
+  log({
+    kind: 'sandbox',
+    cmd,
+    dir,
+    marker: Boolean(process.env.HARNESS_PROBE_MARKER),
+    codexHome: process.env.CODEX_HOME ?? '',
+  });
   const mode = process.env.FAKE_CODEX_SANDBOX ?? 'ok';
   const readsPr = cmd.includes('head -c1 .harness-review/');
   if (mode === 'fail') process.exit(1);
+  if (mode.startsWith('signal:') && cmd.includes(mode.slice(7)))
+    process.kill(process.pid, 'SIGKILL');
   if (mode.startsWith('leak:')) process.exit(readsPr || cmd.includes(mode.slice(5)) ? 0 : 1);
   const target = /\.harness-probe-write-[0-9a-f]+/.exec(cmd)?.[0];
   if (mode === 'write' && target) {

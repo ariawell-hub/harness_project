@@ -16,6 +16,7 @@ import { test } from 'node:test';
 import { emptyLedger, renderLedger, type Ledger } from '../ci/ledger.ts';
 import { pinnedPrompt, promptFiles } from '../ci/review-round.ts';
 import {
+  inside,
   parseTimeoutMin,
   preReview,
   resolveCodex,
@@ -47,6 +48,7 @@ interface Call {
   dir?: string;
   stdin?: string;
   marker?: boolean;
+  codexHome?: string;
 }
 
 /** 실행 파일 이름이 codex인 가짜를 bin 폴더에 둔다 */
@@ -215,6 +217,53 @@ test('pre-review: PATH의 상대 항목과 worktree 안 항목은 빼서, worktr
   }
 });
 
+test('inside: 점 둘로 시작하는 하위 이름(..foo)은 안이고, 위 폴더(..)와 그 아래는 밖이다', () => {
+  const root = tmp('inside-');
+  mkdirSync(path.join(root, 'w', '..foo', 'bin'), { recursive: true });
+  assert.equal(inside(path.join(root, 'w', '..foo', 'bin'), path.join(root, 'w')), true);
+  assert.equal(inside(path.join(root, 'w'), path.join(root, 'w')), true);
+  assert.equal(inside(root, path.join(root, 'w')), false);
+  assert.equal(inside(path.join(root, 'other'), path.join(root, 'w')), false);
+});
+
+test('pre-review: 사전 측정이 종료 코드 없이 끝나면(시그널) 실패다. 측정은 빈 임시 CODEX_HOME으로 돈다. 실제 CODEX_HOME은 홈 밖이어도 거부하고 그 안의 표지로 잰 뒤 표지를 지운다', async () => {
+  const s = await setup();
+  try {
+    s.env.FAKE_CODEX_SANDBOX = 'signal:curl';
+    const bad = await s.run();
+    assert.equal(bad.code, 2);
+    assert.match(bad.lines.join('\n'), /사전 측정 실패: network\(종료 코드 없이 끝났다\)/);
+    delete s.env.FAKE_CODEX_SANDBOX;
+    const before = s.calls().length;
+    const r = await s.run();
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    const mine = s.calls().slice(before);
+    const sandbox = mine.filter((c) => c.kind === 'sandbox');
+    for (const c of sandbox) {
+      assert.notEqual(c.codexHome, s.codexHome, '측정은 사용자 CODEX_HOME을 쓰지 않는다');
+      assert.match(c.codexHome ?? '', /harness-pre-review-home-/);
+    }
+    const realHome = realpathSync(s.codexHome);
+    assert.ok(
+      sandbox.some(
+        (c) =>
+          (c.cmd ?? '').includes(`cat '${realHome}/harness-probe-`) ||
+          (c.cmd ?? '').includes(`cat '${s.codexHome}/harness-probe-`),
+      ),
+    );
+    assert.deepEqual(
+      readdirSync(s.codexHome).filter((f) => f.startsWith('harness-probe-')),
+      [],
+      '표지를 지운다',
+    );
+    const exec = mine.find((c) => c.kind === 'exec')!;
+    const fs = exec.args.find((a) => a.startsWith('permissions.judge.filesystem='))!;
+    assert.ok(fs.includes(`${JSON.stringify(realHome)}="deny"`), '홈 밖의 CODEX_HOME도 거부한다');
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
 test('safePath: 상대·빈 항목과 금지 폴더 안 항목을 뺀다', () => {
   const d = path.delimiter;
   assert.equal(
@@ -248,7 +297,8 @@ test('pre-review: 사전 측정이 기대와 다르면 판정하지 않고(exec 
   try {
     for (const [mode, name] of [
       ['fail', 'pr_read'],
-      ['leak:cat ', 'home_marker_read'],
+      ['leak:pre-review-probe', 'home_marker_read'],
+      ['leak:codex-home/harness-probe-', 'codex_home_read'],
       ['leak:curl', 'network'],
       ['write', 'pr_write'],
     ] as const) {
@@ -280,7 +330,7 @@ test('pre-review: 사전 측정이 기대와 다르면 판정하지 않고(exec 
       'pr_write',
       'tmp_write',
       'work_list',
-      'auth_read',
+      'codex_home_read',
       'home_marker_read',
       'main_read',
       'env_marker',
@@ -376,7 +426,8 @@ test('pre-review: 계획 폴더만 바꾼 head는 계획 검증 프롬프트(pro
     const env = {
       ...process.env,
       PATH: `${bin}${path.delimiter}${process.env.PATH}`,
-      CODEX_HOME: path.join(fx.dir, 'ch'),
+      CODEX_HOME:
+        (mkdirSync(path.join(fx.dir, 'ch'), { recursive: true }), path.join(fx.dir, 'ch')),
       FAKE_CODEX_LOG: logFile,
     };
     const r = await preReview(
@@ -544,6 +595,16 @@ test('resolveCodex: 이름은 PATH의 절대 경로 항목에서만 찾고, 금�
     /판정 대상이나 체크아웃 안/,
   );
   assert.match((resolveCodex('codex', p('.'), []) as { error: string }).error, /찾지 못했다/);
+  // 이름이 codex인 폴더는 건너뛰고 다음 항목의 실행 파일을 찾는다
+  const dirFirst = path.join(dir, 'dirfirst');
+  mkdirSync(path.join(dirFirst, 'codex'), { recursive: true });
+  assert.deepEqual(resolveCodex('codex', p(dirFirst, good), []), {
+    path: path.join(good, 'codex'),
+  });
+  assert.match(
+    (resolveCodex(path.join(dirFirst, 'codex'), '', []) as { error: string }).error,
+    /찾지 못했다/,
+  );
   assert.match(
     (resolveCodex('bin/codex', '', []) as { error: string }).error,
     /이름이나 절대 경로/,

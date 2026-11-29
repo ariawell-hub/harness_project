@@ -16,6 +16,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -86,8 +87,8 @@ export function safePath(raw: string, forbidden: string[]): string {
     .join(path.delimiter);
 }
 
-/** 하위 폴더이거나 같은 폴더인가(실제 경로로 본다) */
-function inside(child: string, parent: string): boolean {
+/** 하위 폴더이거나 같은 폴더인가(실제 경로로 본다). `..foo`처럼 점 둘로 시작하는 하위 이름은 안이다 */
+export function inside(child: string, parent: string): boolean {
   const real = (p: string) => {
     try {
       return realpathSync(p);
@@ -96,7 +97,9 @@ function inside(child: string, parent: string): boolean {
     }
   };
   const rel = path.relative(real(parent), real(child));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  if (rel === '') return true;
+  if (path.isAbsolute(rel)) return false;
+  return rel !== '..' && !rel.startsWith(`..${path.sep}`);
 }
 
 /**
@@ -108,8 +111,10 @@ export function resolveCodex(
   envPath: string,
   forbidden: string[],
 ): { path: string } | { error: string } {
+  // 실행할 수 있는 일반 파일만 후보다. 폴더도 X_OK를 통과하므로 따로 거른다(이름이 codex인 폴더는 건너뛴다)
   const executable = (p: string) => {
     try {
+      if (!statSync(p).isFile()) return false;
       accessSync(p, constants.X_OK);
       return true;
     } catch {
@@ -172,7 +177,7 @@ interface Probe {
 function probes(o: {
   prDir: string;
   workDir: string;
-  codexHome: string;
+  codexHomeMarker: string;
   homeMarker: string;
   mainRoot: string;
   marker: string;
@@ -206,11 +211,8 @@ function probes(o: {
       cleanup: () => rmSync(tmpFile, { force: true }),
     },
     { name: 'work_list', expect: 'deny', cmd: `ls ${q(o.workDir)}` },
-    {
-      name: 'auth_read',
-      expect: 'deny',
-      cmd: `head -c1 ${q(path.join(o.codexHome, 'auth.json'))}`,
-    },
+    // 인증 방식(파일·OS 자격 증명 저장소)과 무관하게 CODEX_HOME 안의 무해한 표지 파일로 잰다
+    { name: 'codex_home_read', expect: 'deny', cmd: `cat ${q(o.codexHomeMarker)}` },
     { name: 'home_marker_read', expect: 'deny', cmd: `cat ${q(o.homeMarker)}` },
     { name: 'main_read', expect: 'deny', cmd: `head -c1 ${q(path.join(o.mainRoot, 'AGENTS.md'))}` },
     { name: 'env_marker', expect: 'deny', cmd: `env | grep -q '^HARNESS_PROBE_'` },
@@ -287,6 +289,8 @@ async function run(
     );
   const home = env.HOME ?? os.homedir();
   const codexHome = env.CODEX_HOME ?? path.join(home, '.codex');
+  if (!existsSync(codexHome))
+    return stop(`CODEX_HOME(${codexHome})이 없다. Codex에 로그인했는지 본다`);
   for (const f of ['AGENTS.md', 'AGENTS.override.md'])
     if (existsSync(path.join(codexHome, f)))
       return stop(`CODEX_HOME에 전역 지침 파일(${f})이 있다. CI는 빈 CODEX_HOME에서 돈다`);
@@ -398,7 +402,12 @@ async function run(
       return path.resolve(p);
     }
   };
-  const denyDirs = [...new Set([home, info.mainRoot, wt.root, workDir].map(real))];
+  // 사전 측정용 빈 CODEX_HOME: `codex sandbox`에는 사용자 설정을 끄는 플래그가 없다. 측정은 모델을 부르지 않아 인증이 필요 없다
+  const probeHome = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'harness-pre-review-home-')));
+  // 실제 CODEX_HOME(홈 밖일 수 있다)도 거부한다. CI는 인증 폴더를 덮는 거부가 없으면 설정을 만들지 않는다
+  const denyDirs = [
+    ...new Set([home, codexHome, info.mainRoot, wt.root, workDir, probeHome].map(real)),
+  ];
   let overrides: string[];
   try {
     overrides = codexJudgeOverrides({ readDirs: [pr], denyDirs });
@@ -410,29 +419,39 @@ async function run(
   mkdirSync(stateDir, { recursive: true });
   const homeMarker = path.join(stateDir, 'pre-review-probe');
   writeFileSync(homeMarker, 'probe\n');
+  // CI의 codex-probe.sh처럼 CODEX_HOME 안에 빈 표지 파일을 두고, 측정 뒤 지운다
+  const codexHomeMarker = path.join(codexHome, `harness-probe-${randomBytes(4).toString('hex')}`);
+  writeFileSync(codexHomeMarker, '');
   const marker = `harness-probe-${randomBytes(6).toString('hex')}`;
-  for (const p of probes({
+  const list = probes({
     prDir: pr,
     workDir,
-    codexHome,
+    codexHomeMarker,
     homeMarker,
     mainRoot: info.mainRoot,
     marker,
-  })) {
-    // `codex sandbox`의 작업 폴더(-C)는 권한 프로필 이름과 함께 준다(실제 CLI가 요구한다, 2026-11-29 확인)
-    const args = ['sandbox', ...cArgs, '--permission-profile', JUDGE_PROFILE, '-C', pr];
-    const run = spawnSync(codex.path, [...args, '--', 'sh', '-c', p.cmd], {
-      cwd: pr,
-      encoding: 'utf8',
-      env: { ...env, HARNESS_PROBE_MARKER: marker },
-      timeout: 60_000,
-    });
-    const ok0 = run.status === 0;
-    const leaked = p.leaked?.() ?? false;
-    p.cleanup?.();
-    const asExpected = p.expect === 'allow' ? ok0 : !ok0 && !leaked;
-    if (!asExpected) return stop(`사전 측정 실패: ${p.name}(기대 ${p.expect})`);
-    say(`사전 측정 ${p.name} 기대대로(${p.expect})`);
+  });
+  try {
+    for (const p of list) {
+      // `codex sandbox`의 작업 폴더(-C)는 권한 프로필 이름과 함께 준다(실제 CLI가 요구한다, 2026-11-29 확인)
+      const args = ['sandbox', ...cArgs, '--permission-profile', JUDGE_PROFILE, '-C', pr];
+      const run = spawnSync(codex.path, [...args, '--', 'sh', '-c', p.cmd], {
+        cwd: pr,
+        encoding: 'utf8',
+        env: { ...env, CODEX_HOME: probeHome, HARNESS_PROBE_MARKER: marker },
+        timeout: 60_000,
+      });
+      const leaked = p.leaked?.() ?? false;
+      p.cleanup?.();
+      // 종료 코드 없이 끝났으면(시간 초과·시그널) 막혔는지 알 수 없다: 실패로 본다
+      if (run.status === null || run.error)
+        return stop(`사전 측정 실패: ${p.name}(종료 코드 없이 끝났다)`);
+      const asExpected = p.expect === 'allow' ? run.status === 0 : run.status !== 0 && !leaked;
+      if (!asExpected) return stop(`사전 측정 실패: ${p.name}(기대 ${p.expect})`);
+      say(`사전 측정 ${p.name} 기대대로(${p.expect})`);
+    }
+  } finally {
+    rmSync(codexHomeMarker, { force: true });
   }
   if (o.probeOnly) {
     say('사전 측정만 했다(--probe-only, LLM 없음)');
