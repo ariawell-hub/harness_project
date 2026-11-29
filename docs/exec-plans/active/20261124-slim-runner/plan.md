@@ -145,6 +145,13 @@ ADR-0008에서 제작자가 묶음 "호스팅 유지"를 골랐다(순서 A6 →
 - step0의 AC: 구조 테스트, 패치와 워크플로 트리의 일치, 패치 밖 변경 없음, 스위치 식이 13줄뿐인지, 설계서·보안 문서, 변경 조각, `check`.
 - step0 병합 뒤: 새 정의로 만들어진 실행에서 8개 job이 `ubuntu-latest`로 성공한 것을 보고 Issue에 남긴다(수용 기준 2, step0 작업 8).
 - step1의 AC: 보존 기록과 기록 표의 행, 러너별 표, 문서 검사, 변경 조각, `check`.
+  - 결과(2026-11-29, 커밋 `13bd005`. `git fetch origin` 뒤 `origin/main`은 `f8055e7`로 이 브랜치의 조상이다): 블록 전체가 종료 코드 0으로 통과했다.
+    - 보존 기록 머리 줄의 기간이 2026-11-25~2026-11-28이고, 앞의 보존 기록 둘은 그대로다.
+    - 기록 표의 B2 행이 하나이고, 그 여섯 칸이 `--from` 출력의 기록 칸과 같다. 러너별 표에 `ubuntu-24.04-arm`이 있고 `ubuntu-slim`이 없다.
+    - `node lab/actions-cost/check-doc.ts`: `check-doc: 통과`. `node --test lab/actions-cost/test/check-doc.test.ts`: tests 89, pass 89, fail 0.
+    - 변경 조각에 `#240`이 있고, CHANGELOG는 그대로다.
+    - `check`: 통과(fmt, lint, test 240.1초, test-effect, doc-lint, bypass-scan, secret-scan). doc-lint의 R8 경고 7건은 이 PR이 바꾸지 않은 ADR·문서의 것이다.
+  - 이 결과를 적은 커밋은 계획의 이 절만 바꾸고, push 직전에 같은 블록을 다시 돌려 통과했다(코드 판정 1라운드 F1).
 - step1에서 변수를 켠 뒤: 최종 head의 확인 명령(step1 작업 5)이 `통과`를 내는지, 미룬 5개 job의 관찰을 PR 본문과 Issue에 적는다(수용 기준 5).
 
 ## 다음 할 일
