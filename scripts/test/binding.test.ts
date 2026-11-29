@@ -434,18 +434,34 @@ test('planCarry: 위험도 높음도 조건을 모두 만족하면 이어받고 
   // 위험도가 낮음·보통이면 그 말을 붙이지 않는다
   const normal = await planCarry(o);
   for (const n of normal.notes) assert.doesNotMatch(n, /위험도 높음/);
-  // 위험도 높음이어도 조건을 어기면 다시 검증한다: PR 파일과 겹치는 main 변경
-  const { o: o2 } = carryRepo();
+  // 위험도 높음이어도 조건을 어기면 다시 검증한다: patch는 같게 두고 PR 파일과 겹치는 main 변경.
+  // 앞선 승인의 patch를 지금 patch로 두어, patch 비교가 아니라 겹침 검사가 막는지 본다
+  const { o: o2, oldHead: old2 } = carryRepo();
   mainCommit(o2.root, 'a.txt', 'main이 PR 파일을 바꿨다\n');
   sh('git', ['merge', '-q', '--no-edit', '-X', 'ours', 'main'], o2.root);
+  const base2 = mergeBase(o2.root);
+  const patch2 = patchId(o2.root, base2);
+  const head2 = sh('git', ['rev-parse', 'HEAD'], o2.root);
   const overlap = await planCarry({
     ...o2,
     risk: 'high',
-    base: mergeBase(o2.root),
+    base: base2,
     baseSha: sh('git', ['rev-parse', 'main'], o2.root),
+    api: async (p: string) => {
+      if (p.includes('/pulls/7/commits')) return [{ sha: old2 }, { sha: head2 }];
+      if (p.includes(`${old2}/statuses`))
+        return [CTX, 'review/codex'].map((context) => ({
+          context,
+          state: 'success',
+          description: withPatch('승인 (지적 없음)', patch2),
+          creator: { login: BOT },
+        }));
+      return [];
+    },
   });
+  assert.equal(overlap.patch, patch2);
   assert.deepEqual([overlap.claude, overlap.codex], ['', '']);
-  assert.match(overlap.notes.join('\n'), /다시 검증/);
+  assert.equal(overlap.notes.filter((n) => /다시 검증 — .*겹친다/.test(n)).length, 2);
 });
 
 test('planCarry: 봇 설정 없음은 API를 부르지 않고, 조회 실패는 patch만 남긴다', async () => {

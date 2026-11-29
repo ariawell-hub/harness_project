@@ -1,6 +1,6 @@
 // 승인 결속(10.3절). 코드 검증(review/*)의 승인은 merge-base 대비 diff의 `git patch-id --stable`에 묶는다.
-// main 병합으로 갱신한 뒤 patch-id가 같고, 위험도가 낮음·보통이고, 그사이 main에서 바뀐 파일이 PR이 바꾼 파일과
-// 겹치지 않으면 LLM 없이 새 head로 승인을 옮긴다. patch-id는 승인 상태의 description 끝에 적어 두고,
+// main 병합으로 갱신한 뒤 patch-id가 같고, 그사이 main에서 바뀐 파일이 PR이 바꾼 파일과 겹치지 않고, PR이 바꾼 파일의
+// 내용이 옛 head와 바이트 단위로 같으면 LLM 없이 새 head로 승인을 옮긴다. 위험도는 보지 않는다(ADR-0008 F4). patch-id는 승인 상태의 description 끝에 적어 두고,
 // 이어받을 때는 그 상태를 검증 App 봇이 썼는지 확인한다(봇 PAT도 같은 이름의 상태를 쓸 수 있다, ADR-0003).
 // patch-id는 PR ref가 아니라 체크아웃한 이벤트 head에서 잰다(push 직후 PR ref는 옛 head일 수 있다, Q20).
 import { changedFiles, type Risk } from '../gates/risk-gate.ts';
