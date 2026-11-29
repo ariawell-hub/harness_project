@@ -1,0 +1,15 @@
+{
+  "plan": "20261129-update-turn",
+  "steps": [
+    {
+      "step": 0,
+      "name": "approval-first",
+      "status": "pending"
+    },
+    {
+      "step": 1,
+      "name": "update-turn",
+      "status": "pending"
+    }
+  ]
+}

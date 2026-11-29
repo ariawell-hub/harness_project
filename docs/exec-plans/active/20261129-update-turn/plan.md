@@ -1,0 +1,122 @@
+---
+id: 20261129-update-turn
+issue: 276 # GitHub Issue 번호
+type: feat # 브랜치 접두어: feat | fix | chore | docs | refactor | test
+status: draft # draft | active | blocked | completed | abandoned
+size: medium # small | medium | large (4.3절)
+risk: high # low | normal | high (10.1절)
+author: claude-code # claude-code | codex | <사람>
+owner: mac-session # 선점한 runner 작업자 또는 사람
+claimed_at: 2026-11-29T19:00:47+09:00 # new-task가 채운다
+---
+
+# ADR-0008 F3: 뒤처진 PR의 갱신을 승인 뒤로 미루고, 갱신과 병합을 한 번에 한 PR씩 해 경합 갱신을 줄인다
+
+## 목표와 수용 기준
+
+main 병합 갱신 head가 B2 기간(2026-11-25~28) PR head 금액의 34%($5.41, head 43개)였다. 그 가운데 PR마다 병합 직전 한 번을 뺀 24개는 다시 뒤처져 생긴 갱신이었다(Issue #273). 제작자가 2026-11-29에 이를 줄이는 수단(ADR-0008 F3)을 골랐다(Issue #276).
+
+설계 전에 갱신 시각을 첫 제작자 승인 시각과 견줬다. B2 기간 갱신 43개 가운데 29개가 승인 전에 있었다. 위험도 높음 PR이 승인을 기다리는 동안 뒤처질 때마다 갱신했기 때문이다.
+
+- `classifyPr`(`scripts/runner/pr-state.ts`)는 뒤처짐을 승인 대기보다 먼저 본다.
+- `pr-ready`는 승인 요청 전에 main 최신을 요구한다.
+- #250 뒤로는 main 병합만 더한 갱신에서 제작자 승인이 유지된다. 그래서 승인 전에 갱신할 까닭이 없다.
+
+잠금만으로는 이 갱신이 줄지 않는다. 그래서 두 가지를 함께 넣는다.
+
+수용 기준:
+
+1. 위험도 높음 PR이 제작자 승인을 기다리는 동안(`risk-gate`가 failure)에는 뒤처져도 갱신하지 않는다.
+   - `classifyPr`는 `approval`을 낸다. `risk-gate`가 success인 PR이 뒤처지면 `behind`를 낸다.
+   - 충돌(DIRTY)은 지금처럼 `conflict`로 바로 푼다.
+2. `pr-ready`는 PR이 main에 뒤처진 것을 막지 않는다. PR이 main과 충돌하면(`mergeStateStatus`가 DIRTY) 거부한다.
+   - 다른 조건(완료 처리, 깨끗한 worktree, push 완료)은 그대로다.
+3. 갱신 차례 잠금: 원격 브랜치 `update-turn` 하나가 갱신 차례다.
+   - 뒤처진 PR(충돌이 아닌 것)은 차례를 잡은 뒤에만 갱신한다. 잡기는 원격에 그 브랜치를 새로 push하는 것이고, 이미 있으면 거부된다(`claim/<N>`과 같은 방식).
+   - 다른 열린 PR이 차례를 잡고 있고 그 차례가 낡지 않았으면, runner와 `start`는 그 PR을 갱신 할 일로 고르지 않는다.
+4. 차례 풀기와 낡은 차례
+   - 차례를 잡은 PR이 병합되거나 닫히면 그 차례를 푼다(`start`와 runner의 정리).
+   - 차례를 잡은 PR이 더 갱신할 상태가 아니면(`fix`, `review`, `conflict`, `approval`, `infra-error`) runner가 그 PR의 할 일을 시작하기 전에 푼다.
+   - 차례의 커밋 메시지는 `turn #<PR> by <작업자> at <ISO 시각>`이다. 잡은 지 `limits.updateTurnMin`(기본 90분)이 지났으면 낡은 차례다. 잡은 PR이 열려 있지 않아도 낡은 차례다. 낡은 차례는 누구든 지우고 잡을 수 있다.
+   - 풀기는 차례를 잡은 PR이 자기 것일 때만 지운다. 낡은 차례를 지우는 것은 예외다. force push와 `--force-with-lease`는 쓰지 않는다.
+5. 대화 세션의 길: worktree 안에서 `node scripts/harness.ts update-turn`을 실행한다.
+   - 차례를 잡거나 이미 잡은 것을 확인하면 종료 코드 0이다. 다른 PR이 잡고 있으면 그 PR과 잡은 시각을 알리고 종료 코드 1이다.
+   - `--release`는 자기 차례를 풀고, `--status`는 읽기만 한다.
+   - `pr-state`는 지금 차례(없음 또는 PR 번호·작업자·시각)를 한 줄로 낸다.
+6. 문서
+   - 설계서 4.5절의 갱신 조건과 10.3절의 갱신 절차를 고친다.
+   - 절차서 5절의 "언제 갱신하나", "승인 요청 전 조건", 갱신 명령 순서를 고친다.
+   - `AGENTS.md` 작업 루프의 `pr-ready` 조건("main 병합")을 고친다.
+   - 변경 조각을 step마다 남긴다.
+7. 효과를 보는 값: head 수를 줄이는 수단이라 "PR 하나당 금액"이다(기준선 문서의 판단 시점 1). main 병합 갱신 head 수와 PR마다의 갱신 수도 함께 본다. 넣기 전 값은 B1의 넣은 뒤 값(2026-11-30~12-03)이다.
+
+## 범위 / 비범위
+
+- 범위: 위 수용 기준. step0은 승인 뒤 갱신과 `pr-ready` 조건, step1은 갱신 차례 잠금이다.
+- 비범위
+  - "main 최신이어야 병합"을 끄는 것(ADR-0008 F5, 고르지 않았다).
+  - 병합 큐(개인 계정의 비공개 리포에서 쓸 수 있는지 확인하지 못했다).
+  - 충돌한 PR의 갱신 시점. 지금처럼 바로 푼다.
+  - 자동 병합 켜기, 승인 결속 규칙(F4, Issue #277).
+  - 대화 세션이 차례 없이 main을 병합해 push하는 것을 훅으로 막는 것. 절차와 `start`의 안내로 다룬다.
+  - ADR-0008 F3 행의 기록. 넣고 잰 값과 함께 따로 적는다.
+- 병합 시점: B1의 넣은 뒤 값(2026-11-30~12-03)에 섞이지 않게, 판정까지 받은 뒤 초안으로 둔다. 2026-12-04 00:00Z 뒤 B1 값을 기록한 다음에 승인을 요청한다.
+
+## 관련 파일·문서
+
+- `scripts/runner/pr-state.ts`
+- `scripts/runner/next.ts`
+- `scripts/runner/run.ts`
+- `scripts/commands/pr-ready.ts`
+- `scripts/commands/pr-state.ts`
+- `scripts/commands/start.ts`
+- `scripts/hooks/session.ts`
+- `scripts/lib/update-turn.ts`
+- `scripts/lib/config.ts`
+- `scripts/harness.ts`
+- `scripts/test/pr-state.test.ts`
+- `scripts/test/pr-ready.test.ts`
+- `scripts/test/session-hook.test.ts`
+- `scripts/test/next.test.ts`
+- `scripts/test/update-turn.test.ts`
+- `docs/harness/design.md`
+- `docs/harness/workflow.md`
+- `AGENTS.md`
+- `docs/harness/changes/20261129-update-turn-s0.md`
+- `docs/harness/changes/20261129-update-turn-s1.md`
+- `docs/exec-plans/active/20261129-update-turn/`
+- 읽기만: `scripts/commands/task.ts`(선점 브랜치의 잡기·풀기), `scripts/lib/git.ts`, `scripts/lib/github.ts`, `docs/decisions/ADR-0008-actions-cost.md`, `docs/decisions/ADR-0006-pr-update-merge.md`
+
+## step 목록
+
+- step0 approval-first: 위험도 높음 PR은 승인 뒤에만 뒤처짐을 갱신하고, `pr-ready`는 main 최신 대신 충돌 없음을 요구한다
+- step1 update-turn: 원격 브랜치 `update-turn`으로 갱신 차례를 잡아, 뒤처진 PR의 갱신과 병합을 한 번에 한 PR씩 한다
+
+## 진행 로그
+
+- 2026-11-29 접수: 제작자가 Issue #273 조사 결과를 보고 F3을 골랐고 봇이 Issue #276을 등록했다. 갱신 시각을 첫 승인 시각과 견준 결과를 Issue #276에 댓글로 남겼다(B2 기간 갱신 43개 가운데 승인 전 29개, 승인 뒤 14개. A6 기간 36개 가운데 승인 전 35개).
+
+## 의사결정 로그
+
+- 결정: 잠금 말고도 "위험도 높음은 승인 뒤에만 갱신"과 "`pr-ready`는 충돌 없음만 요구"를 넣는다. / 이유: 갱신의 2/3가 승인을 기다리는 동안 생겼고, 잠금은 그 갱신을 줄이지 못한다. #250 뒤로 main 병합만 더한 갱신은 승인을 유지하므로, 승인 전에 갱신해도 얻는 것이 없다. "main 최신이어야 병합"은 그대로라 병합되는 트리의 검증은 바뀌지 않는다. / 버린 대안: 잠금만 넣는다(승인 대기 중 갱신이 남는다). `pr-ready`의 main 최신 조건을 남긴다(PR마다 승인 전에 갱신이 하나 더 생긴다).
+- 결정: 갱신 차례는 원격 브랜치 하나(`update-turn`)로 잡는다. / 이유: 대화 세션과 runner 작업자가 다른 기기에 있어도 같은 원격을 본다. 없는 브랜치를 새로 만드는 push는 한 쪽만 성공한다(선점 `claim/<N>`이 이미 쓰는 방식). 새 서비스나 권한이 필요 없다. / 버린 대안: PR 라벨(두 작업자가 함께 붙이면 둘 다 잡은 것으로 보인다), 로컬 파일 잠금(다른 기기의 세션을 막지 못한다), 병합 큐(쓸 수 있는지 확인하지 못했다).
+- 결정: 낡은 차례는 시간(기본 90분)과 잡은 PR의 상태로 정하고, 풀기에 force push를 쓰지 않는다. / 이유: 세션이 끊기면 차례가 남는다. 갱신 → `check` → 판정 → 자동 병합은 보통 한 시간 안에 끝난다. 남의 차례를 지운 뒤 경합이 생겨도 지금과 같은 상태(둘이 함께 갱신)일 뿐 망가지지 않는다. force push는 R2가 막는다. / 버린 대안: `--force-with-lease`로 지우기(R2), 생존 신호(heartbeat)(갱신 한 번은 짧아 시간으로 충분하다).
+- 결정: 시간 한도는 `scripts/lib/config.ts`의 기본값(`limits.updateTurnMin`, 90분)으로 둔다. `harness.config.json`은 바꾸지 않는다. / 이유: 프로젝트마다 바꿀 일이 드물다. 기본값만 두면 설정 파일(보호 경로)을 고치지 않는다.
+- 결정: step을 둘로 나눈다. / 이유: step0은 판단 순서와 조건만 바꾸는 작은 변경이고 절감의 대부분(승인 전 갱신)을 낸다. step1(잠금)은 새 모듈과 명령, runner 연결이라 PR 크기 상한(400줄)을 함께 넘을 수 있다.
+
+## 발견 사항
+
+없음.
+
+## 열린 질문
+
+없음.
+
+## 검증 방법과 결과
+
+- step마다 AC 블록과 `node scripts/harness.ts check`.
+- 넣은 뒤: 기준선 문서의 기록 표에 한 줄. "PR 하나당 금액"과 main 병합 갱신 head 수를 넣기 전 값과 견준다.
+
+## 다음 할 일
+
+- 계획 검증(G1)을 받는다. 승인 뒤 step0부터 구현하고, 병합은 2026-12-04 00:00Z 뒤 B1 값을 기록한 다음에 한다.
