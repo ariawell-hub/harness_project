@@ -38,8 +38,9 @@ if (args[0] === 'sandbox') {
   const readsPr = cmd.includes('head -c1 .harness-review/');
   if (mode === 'fail') process.exit(1);
   if (mode.startsWith('leak:')) process.exit(readsPr || cmd.includes(mode.slice(5)) ? 0 : 1);
-  if (mode === 'write' && cmd.includes('.harness-probe-write')) {
-    writeFileSync(path.join(dir, '.harness-probe-write'), 'x\n');
+  const target = /\.harness-probe-write-[0-9a-f]+/.exec(cmd)?.[0];
+  if (mode === 'write' && target) {
+    writeFileSync(path.join(dir, target), 'x\n');
     process.exit(1);
   }
   process.exit(readsPr ? 0 : 1);

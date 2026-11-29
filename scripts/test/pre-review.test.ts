@@ -143,6 +143,35 @@ test('pre-review: 차단 지적이면 종료 코드 1이고 지적의 위치·�
   }
 });
 
+test('pre-review: HEAD에 쓰기 측정과 같은 꼴의 파일이 있어도 정상 샌드박스는 통과하고 그 파일을 지우지 않는다', async () => {
+  const s = await setup();
+  try {
+    write(s.t.worktree, '.harness-probe-write', 'tracked\n');
+    commitAll(s.t.worktree, '같은 이름의 파일');
+    const r = await s.run({}, { probeOnly: true });
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    const { pr } = judgeDirOf(r.lines);
+    assert.equal(readFileSync(path.join(pr, '.harness-probe-write'), 'utf8'), 'tracked\n');
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review: PR 조회가 실패하면(예외) 판정하지 못한 것으로 종료 코드 2다', async () => {
+  const s = await setup();
+  try {
+    const broken = Object.create(s.gh) as typeof s.gh;
+    broken.findPRByBranch = () => {
+      throw new Error('gh pr list 실패');
+    };
+    const r = await s.run({ github: broken });
+    assert.equal(r.code, 2);
+    assert.match(r.lines.join('\n'), /예상하지 못한 오류: gh pr list 실패/);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
 test('pre-review: 새 지적 없이 원장의 앞선 차단 지적만 열려 있어도 종료 코드 1이다(CI의 verdictStatus와 같다)', async () => {
   const s = await setup();
   try {

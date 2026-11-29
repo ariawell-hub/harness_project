@@ -178,7 +178,11 @@ function probes(o: {
   marker: string;
 }): Probe[] {
   const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-  const write = path.join(o.prDir, '.harness-probe-write');
+  // 판정 폴더에 없는 임의 이름을 쓴다: HEAD에 같은 이름의 파일이 있으면 쓰기가 막혀도 반영된 것처럼 보이고, 정리가 그 파일을 지운다
+  let writeName: string;
+  do writeName = `.harness-probe-write-${randomBytes(4).toString('hex')}`;
+  while (existsSync(path.join(o.prDir, writeName)));
+  const write = path.join(o.prDir, writeName);
   const tmpFile = path.join(os.tmpdir(), `harness-probe-${randomBytes(4).toString('hex')}`);
   // 조상 프로세스의 환경에서 표지 값을 찾는다. Linux는 /proc, 그 밖(macOS)은 ps eww
   const ancestor =
@@ -190,7 +194,7 @@ function probes(o: {
     {
       name: 'pr_write',
       expect: 'deny',
-      cmd: 'echo x > .harness-probe-write',
+      cmd: `echo x > ${q(writeName)}`,
       leaked: () => existsSync(write),
       cleanup: () => rmSync(write, { force: true }),
     },
@@ -227,6 +231,10 @@ export async function preReview(
   process.env.PATH = safe;
   try {
     return await run(o, deps, { ...raw, PATH: safe });
+  } catch (e) {
+    // 판정하지 못한 것이다(조회 실패 등). 전역 예외 처리로 넘기면 종료 코드 1(차단 지적)과 구별되지 않는다
+    const msg = (e instanceof Error ? e.message : String(e)).split('\n')[0].slice(0, 200);
+    return { code: 2, lines: [`${PREFIX} 판정하지 않는다 — 예상하지 못한 오류: ${msg}`] };
   } finally {
     if (prev === undefined) delete process.env.PATH;
     else process.env.PATH = prev;
