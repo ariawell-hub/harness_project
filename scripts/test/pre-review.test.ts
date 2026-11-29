@@ -287,6 +287,25 @@ test('pre-review: 상대 경로 CODEX_HOME은 절대 실제 경로로 굳혀 표
   }
 });
 
+test('pre-review: CODEX_HOME이 판정 대상 worktree나 main 체크아웃 안이면 표지를 쓰기 전에 종료 코드 2다', async () => {
+  const s = await setup();
+  try {
+    for (const root of [s.t.worktree, s.fx.root]) {
+      const inTree = path.join(root, '.codex-home');
+      mkdirSync(inTree, { recursive: true });
+      s.env.CODEX_HOME = inTree;
+      const r = await s.run({}, { probeOnly: true });
+      assert.equal(r.code, 2, root);
+      assert.match(r.lines.join('\n'), /CODEX_HOME이 판정 대상 worktree나 main 체크아웃 안에 있다/);
+      assert.deepEqual(readdirSync(inTree), [], '표지를 쓰지 않는다');
+      rmSync(inTree, { recursive: true });
+    }
+    assert.equal(s.calls().length, 0, 'Codex를 부르지 않는다');
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
 test('safePath: 상대·빈 항목과 금지 폴더 안 항목을 뺀다', () => {
   const d = path.delimiter;
   assert.equal(

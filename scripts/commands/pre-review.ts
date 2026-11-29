@@ -293,6 +293,9 @@ async function run(
   const rawHome = path.resolve(o.cwd, env.CODEX_HOME ?? path.join(home, '.codex'));
   if (!existsSync(rawHome)) return stop(`CODEX_HOME(${rawHome})이 없다. Codex에 로그인했는지 본다`);
   const codexHome = realpathSync(rawHome);
+  // 표지 파일을 그 안에 쓰므로, 판정 대상 worktree나 main 체크아웃 안이면 거부한다(그 트리를 바꾸지 않는다)
+  if (inside(codexHome, wt.root) || inside(codexHome, info.mainRoot))
+    return stop('CODEX_HOME이 판정 대상 worktree나 main 체크아웃 안에 있다');
   for (const f of ['AGENTS.md', 'AGENTS.override.md'])
     if (existsSync(path.join(codexHome, f)))
       return stop(`CODEX_HOME에 전역 지침 파일(${f})이 있다. CI는 빈 CODEX_HOME에서 돈다`);
