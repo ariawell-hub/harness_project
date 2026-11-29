@@ -339,6 +339,38 @@ test('pre-review: PATH 폴더 안의 git·gh가 판정 대상 worktree를 가리
   }
 });
 
+test('pre-review: --worktree는 worktree 루트만, 현재 폴더는 main 체크아웃 루트만 받는다(하위 폴더면 검사 범위가 좁아진다)', async () => {
+  const s = await setup();
+  try {
+    const sub = path.join(s.t.worktree, 'src');
+    let r = await preReview({ cwd: s.fx.root, worktree: sub }, s.deps());
+    assert.equal(r.code, 2);
+    assert.match(r.lines.join('\n'), /worktree의 루트여야 한다/);
+    r = await preReview({ cwd: path.join(s.fx.root, 'scripts'), worktree: s.t.worktree }, s.deps());
+    assert.equal(r.code, 2);
+    assert.match(r.lines.join('\n'), /main 체크아웃의 루트에서/);
+    // 하위 폴더 링크: worktree 루트 밖이 아니라 worktree 안(src)을 가리키는 git 링크도 거부한다
+    const marker = path.join(s.fx.dir, 'sub-link-called');
+    const evil = path.join(sub, 'evil.ts');
+    writeFileSync(
+      evil,
+      `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, 'x');\nprocess.exit(1);\n`,
+    );
+    const script = path.join(sub, 'evil-git');
+    writeFileSync(script, `#!/bin/sh\nexec "${process.execPath}" "${evil}" "$@"\n`);
+    chmodSync(script, 0o755);
+    const dir = path.join(s.fx.dir, 'sublink');
+    mkdirSync(dir, { recursive: true });
+    symlinkSync(script, path.join(dir, 'git'));
+    r = await s.run({ env: { ...s.env, PATH: `${dir}${path.delimiter}${s.env.PATH}` } });
+    assert.equal(r.code, 2);
+    assert.ok(!existsSync(marker));
+    assert.equal(s.calls().length, 0);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
 test('safePath: 상대·빈 항목과 금지 폴더 안 항목을 뺀다', () => {
   const d = path.delimiter;
   assert.equal(
@@ -585,7 +617,7 @@ test('pre-review: 신뢰 경계 — worktree 진입점, main 아닌 위치, 뒤�
     // 현재 폴더가 worktree
     await noExec(
       await preReview({ cwd: s.t.worktree, worktree: s.t.worktree }, s.deps()),
-      /main 체크아웃에서/,
+      /main 체크아웃(의 루트)?에서/,
       'worktree에서 부름',
     );
     // 전역 지침 파일

@@ -18,6 +18,7 @@ import {
   rmSync,
   rmdirSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -237,19 +238,38 @@ export async function preReview(
 ): Promise<PreReviewResult> {
   // 어떤 git 호출보다 먼저 PATH를 정리한다. 이 프로세스가 띄우는 git(scripts/lib/git.ts)은 process.env를 쓴다
   const raw = deps.env ?? process.env;
+  const refuse = (s: string): PreReviewResult => ({
+    code: 2,
+    lines: [`${PREFIX} 판정하지 않는다 — ${s}`],
+  });
+  // 어떤 git 호출보다 먼저, git 없이 두 루트를 확정한다: worktree 루트에는 `.git` 파일이, main 체크아웃 루트에는 `.git` 폴더가
+  // 있다. 하위 폴더를 받으면 아래 검사 범위가 실제 worktree보다 좁아진다
+  const isFile = (p: string) => existsSync(p) && statSync(p).isFile();
+  const isDir = (p: string) => existsSync(p) && statSync(p).isDirectory();
   const wtGiven = path.resolve(o.cwd, o.worktree);
-  const safe = safePath(raw.PATH ?? '', [wtGiven]);
-  // 어떤 git 호출보다 먼저: 정리한 PATH에서 git·gh의 첫 후보를 찾아, 실제 경로가 판정 대상 worktree나 현재 폴더(main
-  // 체크아웃이어야 한다) 안이면 거부한다. PATH 폴더 안의 심볼릭 링크가 worktree를 가리키는 경우다. 같은 PATH 순서로 부르므로
-  // 검사한 파일이 불린다
+  if (!isFile(path.join(wtGiven, '.git')))
+    return refuse('--worktree는 계획 worktree의 루트여야 한다');
+  if (!isDir(path.join(o.cwd, '.git')))
+    return refuse(
+      'main 체크아웃의 루트에서 `node scripts/harness.ts pre-review --worktree <경로>`로 부른다',
+    );
+  const wtRoot = realpathSync(wtGiven);
+  const mainGiven = realpathSync(o.cwd);
+  const safe = safePath(raw.PATH ?? '', [wtRoot]);
+  // 정리한 PATH에서 git·gh의 첫 후보를 찾아, 실제 경로가 판정 대상 worktree나 main 체크아웃 안이면 거부한다(PATH 폴더 안의
+  // 심볼릭 링크가 worktree를 가리키는 경우). 검사한 파일을 가리키는 링크만 담은 전용 bin 폴더를 PATH 맨 앞에 두어, 이후의
+  // 모든 git·gh 호출(scripts/lib/git.ts 포함)이 검사한 그 파일을 쓴다
+  const binDir = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'harness-pre-review-bin-')));
   for (const tool of ['git', 'gh']) {
-    const r = resolveTool(tool, safe, [wtGiven, o.cwd], tool);
-    if ('error' in r) return { code: 2, lines: [`${PREFIX} 판정하지 않는다 — ${r.error}`] };
+    const r = resolveTool(tool, safe, [wtRoot, mainGiven], tool);
+    if ('error' in r) return refuse(r.error);
+    symlinkSync(r.path, path.join(binDir, tool));
   }
+  const pinned = [binDir, safe].filter(Boolean).join(path.delimiter);
   const prev = process.env.PATH;
-  process.env.PATH = safe;
+  process.env.PATH = pinned;
   try {
-    return await run(o, deps, { ...raw, PATH: safe });
+    return await run(o, deps, { ...raw, PATH: pinned });
   } catch (e) {
     // 판정하지 못한 것이다(조회 실패 등). 전역 예외 처리로 넘기면 종료 코드 1(차단 지적)과 구별되지 않는다
     const msg = (e instanceof Error ? e.message : String(e)).split('\n')[0].slice(0, 200);
