@@ -143,8 +143,8 @@ claimed_at: 2026-11-29T19:25:12+09:00 # new-task가 채운다
 
 ## 발견 사항
 
-- 실제 Codex CLI(0.169.0)의 `codex sandbox`는 작업 폴더(`-C`)를 줄 때 `--permission-profile <이름>`을 함께 요구한다. 없으면 인자 오류(종료 코드 2)다. 가짜 Codex 테스트만으로는 알 수 없었다. → 처리: `scripts/commands/pre-review.ts`(사전 측정에 `--permission-profile judge`), 테스트가 그 인자를 단언한다
-- macOS의 임시 폴더(`os.tmpdir()`)는 `/var/folders/…`이고 `/var`는 `/private/var`를 가리키는 링크다. 권한 프로필에 링크 경로를 적으면 샌드박스가 보는 실제 경로와 달라진다. → 처리: `scripts/commands/pre-review.ts`(판정·작업·거부 폴더를 실제 경로로 굳힌다)
+- 실제 Codex CLI(0.169.0)의 `codex sandbox`는 작업 폴더(`-C`)를 줄 때 `--permission-profile <이름>`을 함께 요구한다. 없으면 인자 오류(종료 코드 2)다. 가짜 Codex 테스트만으로는 알 수 없었다. 사전 측정에 `--permission-profile judge`를 주고, 테스트가 그 인자를 단언한다. → 처리: [scripts/commands/pre-review.ts](../../../../scripts/commands/pre-review.ts)
+- macOS의 임시 폴더(`os.tmpdir()`)는 `/var/folders/…`이고 `/var`는 `/private/var`를 가리키는 링크다. 권한 프로필에 링크 경로를 적으면 샌드박스가 보는 실제 경로와 달라진다. 판정·작업·거부 폴더를 실제 경로로 굳힌다. → 처리: [scripts/commands/pre-review.ts](../../../../scripts/commands/pre-review.ts)
 
 ## 열린 질문
 
