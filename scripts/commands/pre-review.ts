@@ -16,6 +16,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  rmdirSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -188,7 +189,10 @@ function probes(o: {
   do writeName = `.harness-probe-write-${randomBytes(4).toString('hex')}`;
   while (existsSync(path.join(o.prDir, writeName)));
   const write = path.join(o.prDir, writeName);
-  const tmpFile = path.join(os.tmpdir(), `harness-probe-${randomBytes(4).toString('hex')}`);
+  // 이미 있는 이름은 피한다: 측정 뒤 정리가 그 파일을 지우기 때문이다
+  let tmpFile: string;
+  do tmpFile = path.join(os.tmpdir(), `harness-probe-${randomBytes(8).toString('hex')}`);
+  while (existsSync(tmpFile));
   // 조상 프로세스의 환경에서 표지 값을 찾는다. Linux는 /proc, 그 밖(macOS)은 ps eww
   const ancestor =
     process.platform === 'linux'
@@ -424,9 +428,10 @@ async function run(
   mkdirSync(stateDir, { recursive: true });
   const homeMarker = path.join(stateDir, 'pre-review-probe');
   writeFileSync(homeMarker, 'probe\n');
-  // CI의 codex-probe.sh처럼 CODEX_HOME 안에 빈 표지 파일을 두고, 측정 뒤 지운다
-  const codexHomeMarker = path.join(codexHome, `harness-probe-${randomBytes(4).toString('hex')}`);
-  writeFileSync(codexHomeMarker, '');
+  // CI의 codex-probe.sh처럼 CODEX_HOME 안에 빈 표지 파일을 두고, 측정 뒤 지운다. 기존 파일과 겹치지 않게 이번 실행 전용
+  // 폴더를 만들어 그 안에 둔다(wx: 있으면 실패). 정리는 그 파일과 그 폴더만 지운다(재귀 삭제 없음)
+  const markerDir = mkdtempSync(path.join(codexHome, 'harness-probe-'));
+  const codexHomeMarker = path.join(markerDir, 'marker');
   const marker = `harness-probe-${randomBytes(6).toString('hex')}`;
   const list = probes({
     prDir: pr,
@@ -437,6 +442,7 @@ async function run(
     marker,
   });
   try {
+    writeFileSync(codexHomeMarker, '', { flag: 'wx' });
     for (const p of list) {
       // `codex sandbox`의 작업 폴더(-C)는 권한 프로필 이름과 함께 준다(실제 CLI가 요구한다, 2026-11-29 확인)
       const args = ['sandbox', ...cArgs, '--permission-profile', JUDGE_PROFILE, '-C', pr];
@@ -457,6 +463,7 @@ async function run(
     }
   } finally {
     rmSync(codexHomeMarker, { force: true });
+    rmdirSync(markerDir);
   }
   if (o.probeOnly) {
     say('사전 측정만 했다(--probe-only, LLM 없음)');

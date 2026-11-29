@@ -229,6 +229,8 @@ test('inside: 점 둘로 시작하는 하위 이름(..foo)은 안이고, 위 폴
 test('pre-review: 사전 측정이 종료 코드 없이 끝나면(시그널) 실패다. 측정은 빈 임시 CODEX_HOME으로 돈다. 실제 CODEX_HOME은 홈 밖이어도 거부하고 그 안의 표지로 잰 뒤 표지를 지운다', async () => {
   const s = await setup();
   try {
+    // 표지와 같은 꼴의 이름을 가진 원래 파일: 덮어쓰거나 지우지 않아야 한다
+    writeFileSync(path.join(s.codexHome, 'harness-probe-keep'), '원래 파일\n');
     s.env.FAKE_CODEX_SANDBOX = 'signal:curl';
     const bad = await s.run();
     assert.equal(bad.code, 2);
@@ -253,9 +255,10 @@ test('pre-review: 사전 측정이 종료 코드 없이 끝나면(시그널) 실
     );
     assert.deepEqual(
       readdirSync(s.codexHome).filter((f) => f.startsWith('harness-probe-')),
-      [],
-      '표지를 지운다',
+      ['harness-probe-keep'],
+      '이번 실행의 표지 폴더만 지우고, 원래 있던 같은 꼴의 파일은 그대로 둔다',
     );
+    assert.equal(readFileSync(path.join(s.codexHome, 'harness-probe-keep'), 'utf8'), '원래 파일\n');
     const exec = mine.find((c) => c.kind === 'exec')!;
     const fs = exec.args.find((a) => a.startsWith('permissions.judge.filesystem='))!;
     assert.ok(fs.includes(`${JSON.stringify(realHome)}="deny"`), '홈 밖의 CODEX_HOME도 거부한다');
