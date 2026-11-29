@@ -101,7 +101,6 @@ const ok = (over: Partial<Candidate['statuses'][number]> = {}) => ({
 function carry(over: Partial<Parameters<typeof carryOver>[0]> = {}) {
   return carryOver({
     patch: PATCH,
-    risk: 'normal',
     prFiles: ['a.txt'],
     candidates: [{ sha: '1'.repeat(40), statuses: [ok()] }],
     changedOnBaseSince: () => ['b.txt'],
@@ -112,9 +111,8 @@ function carry(over: Partial<Parameters<typeof carryOver>[0]> = {}) {
   });
 }
 
-test('carryOver: patch가 같고 위험도 보통 이하, main 변경과 겹치지 않으면 이어받는다', () => {
+test('carryOver: patch가 같고 main 변경과 겹치지 않으면 이어받는다(위험도는 보지 않는다)', () => {
   assert.deepEqual(carry(), { from: '1'.repeat(40) });
-  assert.deepEqual(carry({ risk: 'low' }), { from: '1'.repeat(40) });
   // 이어받은 상태에서 다시 이어받을 수 있다
   const chained = carry({
     candidates: [
@@ -127,9 +125,8 @@ test('carryOver: patch가 같고 위험도 보통 이하, main 변경과 겹치�
   assert.deepEqual(chained, { from: '2'.repeat(40) });
 });
 
-test('carryOver: 위험도 높음, patch 없음·다름, 겹침, 조회 실패는 이어받지 않는다', () => {
+test('carryOver: patch 없음·다름, 겹침, 조회 실패는 이어받지 않는다', () => {
   const no = (r: ReturnType<typeof carry>) => ('no' in r ? r.no : '');
-  assert.match(no(carry({ risk: 'high' })), /높음/);
   assert.match(no(carry({ patch: '' })), /patch/);
   assert.match(no(carry({ patch: 'deadbeef'.repeat(5) })), /patch/);
   // 앞 16자만 같은 patch는 다른 변경이다
@@ -426,10 +423,33 @@ test('planCarry: main 병합 갱신 뒤 두 검증자의 승인을 이어받는�
   assert.deepEqual([one.claude, one.codex], ['', oldHead]);
 });
 
-test('planCarry: 위험도 높음·봇 설정 없음은 API를 부르지 않고, 조회 실패는 patch만 남긴다', async () => {
-  const { o, patch, calls } = carryRepo();
+test('planCarry: 위험도 높음도 조건을 모두 만족하면 이어받고 로그 줄에 적는다(ADR-0008 F4)', async () => {
+  const { o, oldHead, patch, calls } = carryRepo();
   const high = await planCarry({ ...o, risk: 'high' });
-  assert.deepEqual([high.patch, high.claude, high.codex], [patch, '', '']);
+  assert.deepEqual([high.patch, high.claude, high.codex], [patch, oldHead, oldHead]);
+  assert.ok(calls.length > 0);
+  assert.equal(high.notes.length, 2);
+  for (const n of high.notes)
+    assert.match(n, /이어받음 ← .*위험도 높음도 조건을 모두 만족해 이어받았다/);
+  // 위험도가 낮음·보통이면 그 말을 붙이지 않는다
+  const normal = await planCarry(o);
+  for (const n of normal.notes) assert.doesNotMatch(n, /위험도 높음/);
+  // 위험도 높음이어도 조건을 어기면 다시 검증한다: PR 파일과 겹치는 main 변경
+  const { o: o2 } = carryRepo();
+  mainCommit(o2.root, 'a.txt', 'main이 PR 파일을 바꿨다\n');
+  sh('git', ['merge', '-q', '--no-edit', '-X', 'ours', 'main'], o2.root);
+  const overlap = await planCarry({
+    ...o2,
+    risk: 'high',
+    base: mergeBase(o2.root),
+    baseSha: sh('git', ['rev-parse', 'main'], o2.root),
+  });
+  assert.deepEqual([overlap.claude, overlap.codex], ['', '']);
+  assert.match(overlap.notes.join('\n'), /다시 검증/);
+});
+
+test('planCarry: 봇 설정 없음은 API를 부르지 않고, 조회 실패는 patch만 남긴다', async () => {
+  const { o, patch, calls } = carryRepo();
   const noBot = await planCarry({ ...o, recorderBot: '' });
   assert.deepEqual([noBot.claude, noBot.codex], ['', '']);
   assert.equal(calls.length, 0);

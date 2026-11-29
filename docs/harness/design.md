@@ -997,7 +997,7 @@ pnpm test src/auth/login-guard.spec.ts
 
 | 대상 | 묶는 기준 | 재검증 없이 이어받는 경우 |
 |---|---|---|
-| 코드 검증(`review/*`) | merge-base 대비 diff의 `git patch-id --stable` | main 병합으로 갱신한 뒤 다음을 모두 만족하면 기록 job이 새 head로 승인을 옮기고 `check`만 다시 실행: patch-id가 같다, 위험도가 낮음·보통이다, 이전 base 이후 main에서 바뀐 파일이 PR이 바꾼 파일과 겹치지 않는다, PR이 바꾼 파일의 내용이 옛 head와 바이트 단위로 같다. 위험도 높음은 patch-id가 같아도 다시 검증 |
+| 코드 검증(`review/*`) | merge-base 대비 diff의 `git patch-id --stable` | main 병합으로 갱신한 뒤 다음을 모두 만족하면 기록 job이 새 head로 승인을 옮기고 `check`만 다시 실행: patch-id가 같다, 이전 base 이후 main에서 바뀐 파일이 PR이 바꾼 파일과 겹치지 않는다, PR이 바꾼 파일의 내용이 옛 head와 바이트 단위로 같다. 위험도는 보지 않는다: 위험도 높음도 이 조건을 모두 만족하면 이어받는다(ADR-0008 F4). PR 파일과 겹치지 않는 main 변경과의 상호작용은 LLM이 다시 보지 않고 `check`의 테스트가 본다 |
 | 계획 전용 커밋 | — | 진행 로그·상태·위치만 바뀌었으면 LLM 재검증 없이 `plan-gate`만 실행 |
 | 계획 검증(G1) | 목표·수용 기준·범위·관련 파일 섹션과 모든 step 파일의 작업·AC·금지사항 섹션의 해시 | 이 중 하나라도 바뀌면 계획을 다시 검증 |
 | 제작자 승인(위험도 높음) | head SHA + GitHub의 오래된 승인 철회 규칙 세트(0.2절, `risk-gate`가 PR base 브랜치의 규칙을 확인) | 충돌 없이 `origin/main` 병합만 더한 갱신(PR 변경분이 그대로)은 GitHub이 승인을 유지하고 리뷰의 커밋을 새 head로 옮긴다(실측, `lab/approval-binding`, #253). 충돌을 풀며 PR 변경분이 바뀐 병합과 그 밖의 새 커밋은 GitHub이 승인을 철회할 수 있고(`DISMISSED`, 충돌 해결 병합은 재지 않았다), 철회되면 `risk-gate`가 실패하므로 현재 head를 다시 승인한다. 전환 시각(`github.dismissStaleSince`)보다 엄격히 뒤(초 단위)의 승인만 센다 |
