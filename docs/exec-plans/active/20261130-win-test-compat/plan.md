@@ -1,0 +1,78 @@
+---
+id: 20261130-win-test-compat
+issue: 286 # GitHub Issue 번호
+type: fix # 브랜치 접두어: feat | fix | chore | docs | refactor | test
+status: active # draft | active | blocked | completed | abandoned
+size: medium # small | medium | large (4.3절)
+risk: normal # low | normal | high (10.1절)
+author: claude-code # claude-code | codex | <사람>
+owner: session # 선점한 runner 작업자 또는 사람
+claimed_at: 2026-11-30T11:09:22+09:00 # new-task가 채운다
+---
+
+# Windows 네이티브에서 하네스 테스트 4건이 실패한다 (긴 경로, 명령줄 길이, ESM 절대 경로)
+
+## 목표와 수용 기준
+
+2026-11-30 제작자 Windows PC 실측(Issue #283)에서 main `b6a665b`의 `node --test "scripts/test/*.test.ts"`가 4건 실패했다(1507건 중 통과 1444, 실패 4, 건너뜀 59). 모두 테스트 코드가 POSIX를 가정한 탓이고 CI는 Linux만 돌려(TD-15) 잡지 못했다. 이 PC에서 `check`가 통과하지 않아 어떤 PR도 push할 수 없다(#283, #284가 막혀 있다).
+
+수용 기준:
+
+1. 아래 네 테스트가 제작자 Windows PC에서 통과한다. 고친 뒤에도 같은 값과 같은 단언을 검증한다(`.skip`, 단언 삭제, 값 줄이기, 새 건너뛰기 조건을 쓰지 않는다).
+   - `scripts/test/changes-collect.test.ts` "changes-collect #257 (타): 255바이트 이름의 조각도 끝까지 모은다": Windows에서 본문(`if (longRoot)` 안)까지 돈다. 본문을 건너뛰면 테스트가 진단 줄(`t.diagnostic`)을 남기고, step0 AC가 그 줄이 없음을 본다.
+   - `scripts/test/record.test.ts` "record-review(Issue #262): 예전 배열 꼴로 100,000자이던 목록은 …(계획 검증 F7)"과 "… 100,000자인 목록을 나눈 값도 범위 구분이 남는다 …(계획 검증 F9)": 100,000자 넘는 `--round-changed` 값을 그대로 `record-review`에 준다.
+   - `scripts/test/selftest.test.ts` "runSelfTest: 결과를 쓰고 스스로 끝난 자식의 손자가 stdout·stderr를 쥐고 있어도 실행기 프로세스는 보고서를 낸 뒤 끝난다".
+2. Linux(CI의 `check`)에서도 네 테스트가 지금처럼 통과하고, `record.test.ts`는 Linux에서 지금처럼 인자를 명령줄로 넘긴다(바뀌는 것은 Windows에서 명령줄 상한을 넘을 때뿐이다). 그 판정은 `record.test.ts`의 `needsArgvFile(platform, args)` 하나에 두고 단위 테스트로 확인한다(`linux`·`darwin`은 100,000자에도 거짓, `win32`는 30,000자를 넘을 때만 참).
+3. 제작자 Windows PC에서 `node scripts/harness.ts check`가 통과한다.
+4. 제품 코드(`scripts/` 아래 테스트 밖)는 바꾸지 않는다.
+
+## 범위 / 비범위
+
+- 범위: 위 세 테스트 파일, 변경 조각, 계획 폴더.
+- 비범위:
+  - CI에 Windows 러너 행렬을 더하기(TD-15). 이유: 비용 결정(Q16)이고 제작자가 정할 일이다.
+  - 제품의 긴 경로 지원(`changes-collect`가 부르는 git에 `core.longpaths`를 거는 일 등). 이유: 실측한 실패는 시험용 리포의 `git add`였다. 실제 리포에서 255바이트 조각 이름을 Windows로 다룰 일은 제작자 PC 설정(`git config core.longpaths true`)의 문제다.
+  - `record-review`가 값을 파일로 받는 옵션. 이유: 이 명령은 Linux CI에서만 돌고 거기서는 명령줄로 넘길 수 있다. 제품 동작을 바꾸지 않는다.
+  - #99에서 찾은 2건(`check` 로그가 끝부분만 담는다, 훅의 `/c/…` 경로). 이유: 테스트 실패가 아니다(TD-14에 남아 있다).
+
+## 관련 파일·문서
+
+- `scripts/test/changes-collect.test.ts`
+- `scripts/test/record.test.ts`
+- `scripts/test/selftest.test.ts`
+- `docs/harness/changes/20261130-win-test-compat-s0.md`
+- `docs/exec-plans/active/20261130-win-test-compat/`
+- 읽기만: `scripts/test/helpers.ts`, `scripts/harness.ts`(끝의 `main(process.argv.slice(2))`), `scripts/commands/changes.ts`, `scripts/selftest/run.ts`, `docs/harness/workflow.md` 3절(test-effect 예외)
+
+## step 목록
+
+- step0 win-tests: 세 테스트 파일을 Windows 네이티브에서도 같은 것을 검증하며 통과하게 고친다
+
+## 진행 로그
+
+- 2026-11-30 접수: Issue #283의 실측 중 main 체크아웃의 전체 `check`가 test 단계에서 실패했다(1285초). `check` 로그는 끝부분만 담아(TD-14의 #99 발견) 전체 목록을 TAP으로 따로 받았다: 실패 4건(위 수용 기준 1). 제작자에게 물었고(에이전트가 찾은 일) "Issue 등록 후 바로 고친다"를 골랐다. 봇이 Issue #286을 등록했다.
+- 2026-11-30 사전 실험(리포 밖, 스크래치 폴더의 로컬 클론. 리포 파일은 고치지 않았다): 아래 "의사결정 로그"의 세 방법을 넣고 이 PC에서 네 테스트만 골라 돌려 모두 통과했다. 255바이트 테스트는 사본에 `assert.ok(longRoot)`를 더해 본문이 도는 것도 봤고, 고치기 전 원본은 실패했다. 빈 리포에서 237자 이름 파일의 `git add`가 `Filename too long`(종료 코드 128)으로 실패하고 `core.longpaths=true`를 켜면 커밋까지 되는 것도 봤다.
+
+## 의사결정 로그
+
+- 결정: 255바이트 테스트는 그 파일의 시험용 리포 도우미 `repo()`가 `gitInit` 직후 리포 로컬 설정 `core.longpaths=true`를 켠다. / 이유: Windows에서 Node는 긴 경로의 파일을 만들지만 Git for Windows는 이 설정 없이 MAX_PATH(260)를 넘는 경로를 색인하지 못한다. 리포 로컬 설정이라 그 리포에서 도는 제품의 git 호출에도 같게 걸리고, POSIX에서는 효과가 없다. / 버린 대안: git 실패를 "만들 수 없는 환경"으로 보고 건너뛰기(Windows에서 검증이 사라진다), 테스트 임시 폴더를 짧은 경로로 옮기기(255바이트 이름 하나만으로도 MAX_PATH에 가깝다).
+- 결정: `record.test.ts`의 자식 실행 도우미 `run()`은 `process.platform`이 `win32`이고 인자를 공백으로 이은 길이가 30,000자를 넘을 때만, 인자를 임시 JSON 파일에 쓰고 작은 시작 스크립트를 띄운다. 시작 스크립트는 `process.argv`를 `[node, harness.ts, ...인자]`로 채운 뒤 `harness.ts`를 `pathToFileURL`로 불러온다. 그 밖에서는 지금처럼 `[harness.ts, ...인자]`를 명령줄로 넘긴다. / 이유: Windows의 명령줄 상한(32,767자)은 OS의 제약이라 명령줄로는 넘길 수 없다. `harness.ts`는 불러올 때 `main(process.argv.slice(2))`를 돌리므로 같은 인자로 같은 코드가 돈다. Linux CI는 실제 판정 워크플로처럼 명령줄로 넘기는 길을 그대로 검증한다. / 버린 대안: 값 줄이기(100,000자 경계를 검증하는 테스트의 뜻이 사라진다), `record-review`에 파일 옵션 더하기(비범위), 모든 OS에서 시작 스크립트 쓰기(Linux의 명령줄 길이 검증이 사라진다).
+- 결정: `selftest.test.ts`가 만드는 스크립트의 import 경로를 `pathToFileURL(…).href`로 쓴다. / 이유: Windows 절대 경로(`C:\…`)는 ESM 지정자로 쓸 수 없다. 같은 꼴의 다른 테스트(`standard-signal.test.ts`, `verify-playwright.test.ts`)가 이미 이렇게 쓴다.
+- 결정: 위험도 normal, step 하나. / 이유: 테스트 코드만 바꾸고 검사·권한을 바꾸지 않는다. 세 파일 모두 작은 변경이다.
+- 결정: R5 `test-effect`는 이 변경의 세 파일을 변경 전 코드에서 돌리면 Linux에서 통과한다(제품 코드를 바꾸지 않으므로). 구현 때 `test-effect`가 낸 예외 줄을 그대로 이 로그에 붙이고 사유를 적는다. / 이유: 절차서 3절의 "테스트만 리팩터했다면 예외 줄" 경우다. 실효성은 Windows PC에서 고치기 전 실패·고친 뒤 통과로 확인해 진행 로그에 적는다.
+
+## 발견 사항
+
+- `node --test`로 돈 `check`의 test 실패가 여러 파일에 흩어지면 `check` 로그(끝부분만)로는 4건 가운데 2건만 보였다. TD-14의 #99 발견과 같다. → 처리: TD-14(Issue #283에서 그대로임을 기록)
+
+## 열린 질문
+
+## 검증 방법과 결과
+
+- step0 AC(네 테스트만 골라 실행, 그리고 세 파일 전체).
+- 제작자 Windows PC: 고치기 전 네 테스트 실패와 고친 뒤 통과(진행 로그), `node scripts/harness.ts check` 통과.
+- Linux: CI의 `check`.
+
+## 다음 할 일
+
+- 계획만 담은 커밋을 push하고 초안 PR을 열어 계획 검증(G1)을 받는다. 승인 뒤 step0을 구현한다.

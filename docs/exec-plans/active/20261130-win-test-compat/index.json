@@ -1,0 +1,10 @@
+{
+  "plan": "20261130-win-test-compat",
+  "steps": [
+    {
+      "step": 0,
+      "name": "win-tests",
+      "status": "pending"
+    }
+  ]
+}
