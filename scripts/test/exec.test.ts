@@ -170,3 +170,96 @@ test('resolveAgentCommand: runner가 고른 도구의 실행 파일을 확인한
   const none = resolveAgentCommand('codex', { agents: {} } as unknown as HarnessConfig, win);
   assert.ok('error' in none);
 });
+
+test('resolveAgentCommand(Issue #284): 머신별 환경 변수 HARNESS_<도구>_CMD가 설정값보다 먼저다', () => {
+  const cfg = {
+    agents: { claude: { cmd: 'claude', args: [] }, codex: { cmd: 'codex', args: [] } },
+  } as unknown as HarnessConfig;
+  const exe = 'C:\\tools\\codex.exe';
+  // PATH에는 npm 래퍼만 있다(제작자 Windows PC와 같은 꼴)
+  const win = (env: Record<string, string>) => ({
+    platform: 'win32' as const,
+    env: { Path: 'C:\\npm', ...env },
+    exists: existsIn('C:\\npm\\codex.cmd', 'C:\\npm\\claude.exe', exe),
+  });
+  assert.deepEqual(resolveAgentCommand('codex', cfg, win({ HARNESS_CODEX_CMD: exe })), {
+    path: exe,
+  });
+  // Windows는 환경 변수 이름의 대소문자를 가리지 않는다
+  assert.deepEqual(resolveAgentCommand('codex', cfg, win({ harness_codex_cmd: exe })), {
+    path: exe,
+  });
+  // 앞뒤 공백을 뗀 값을 쓴다
+  assert.deepEqual(resolveAgentCommand('codex', cfg, win({ HARNESS_CODEX_CMD: `  ${exe}  ` })), {
+    path: exe,
+  });
+  // 지정한 값도 셸 래퍼면 거부하고, 오류에 그 환경 변수 이름이 있다
+  const wrapper = resolveAgentCommand(
+    'codex',
+    cfg,
+    win({ HARNESS_CODEX_CMD: 'C:\\npm\\codex.cmd' }),
+  );
+  assert.ok(
+    'error' in wrapper && wrapper.error.includes('HARNESS_CODEX_CMD'),
+    JSON.stringify(wrapper),
+  );
+  // 이름만 주어 PATH에서 .cmd가 먼저 걸려도 거부한다
+  const byName = resolveAgentCommand('codex', cfg, win({ HARNESS_CODEX_CMD: 'codex' }));
+  assert.ok(
+    'error' in byName && byName.error.includes('HARNESS_CODEX_CMD'),
+    JSON.stringify(byName),
+  );
+  // 공백뿐이면 없는 것으로 보고 설정값을 쓴다(설정값 오류의 고치는 법에 두 길이 모두 있다)
+  const blank = resolveAgentCommand('codex', cfg, win({ HARNESS_CODEX_CMD: '   ' }));
+  assert.ok(
+    'error' in blank &&
+      blank.error.includes('agents.codex.cmd') &&
+      blank.error.includes('HARNESS_CODEX_CMD'),
+    JSON.stringify(blank),
+  );
+  // 도구마다 자기 환경 변수만 본다
+  assert.deepEqual(resolveAgentCommand('claude', cfg, win({ HARNESS_CODEX_CMD: exe })), {
+    path: 'C:\\npm\\claude.exe',
+  });
+  assert.deepEqual(
+    resolveAgentCommand('claude', cfg, win({ HARNESS_CLAUDE_CMD: 'D:\\ai\\claude.exe' })),
+    { path: 'D:\\ai\\claude.exe' },
+  );
+  const codexOnClaudeVar = resolveAgentCommand('codex', cfg, win({ HARNESS_CLAUDE_CMD: exe }));
+  assert.ok('error' in codexOnClaudeVar, JSON.stringify(codexOnClaudeVar));
+  // fake는 환경 변수를 보지 않는다
+  assert.deepEqual(resolveAgentCommand('fake', cfg, win({ HARNESS_FAKE_CMD: exe })), {
+    path: process.execPath,
+  });
+  // 설정에 도구가 없으면 환경 변수가 있어도 오류다(인자는 설정에만 있다)
+  const none = resolveAgentCommand(
+    'codex',
+    { agents: {} } as unknown as HarnessConfig,
+    win({ HARNESS_CODEX_CMD: exe }),
+  );
+  assert.ok('error' in none, JSON.stringify(none));
+});
+
+test('resolveAgentCommand(Issue #284): macOS·Linux도 환경 변수를 쓰고, 이름은 그대로만 읽는다', () => {
+  const cfg = {
+    agents: { claude: { cmd: 'claude', args: [] }, codex: { cmd: 'codex', args: [] } },
+  } as unknown as HarnessConfig;
+  for (const platform of ['darwin', 'linux'] as const) {
+    const probe = (env: Record<string, string>) => ({ platform, env, exists: () => true });
+    assert.deepEqual(
+      resolveAgentCommand('codex', cfg, probe({ HARNESS_CODEX_CMD: '/opt/x/codex' })),
+      { path: '/opt/x/codex' },
+      platform,
+    );
+    assert.deepEqual(resolveAgentCommand('codex', cfg, probe({})), { path: 'codex' }, platform);
+  }
+  // Windows 밖에서는 대소문자가 다른 이름을 쓰지 않는다
+  assert.deepEqual(
+    resolveAgentCommand('codex', cfg, {
+      platform: 'darwin',
+      env: { harness_codex_cmd: '/opt/x/codex' },
+      exists: () => true,
+    }),
+    { path: 'codex' },
+  );
+});

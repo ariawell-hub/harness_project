@@ -61,6 +61,9 @@ claimed_at: 2026-11-30T10:31:42+09:00 # new-task가 채운다
   - F2(P1, step0 AC가 문서 변경을 확인하지 않는다): 수용 기준 7을 줄 단위로 정하고(README `- 에이전트 CLI:` 줄, ADR-0005 `**Windows 전제 조건**` 줄, 변경 조각) step0 AC에 `grep`·`awk`·`doc-lint`를 더했다. 지금 문서에서 실패하고, 기준을 만족하는 임시 문서에서 통과하고, 설정 키가 앞에 오면 실패하는 것을 봤다.
   - F3(P1, 공백 제거와 Linux 동작을 잡는 입력이 없다): 양끝 공백을 붙인 `.exe` 경로가 공백 없는 경로로 나오는 테스트와, `darwin`·`linux` 각각의 환경 변수 경로 테스트를 step0에 적었다.
 - 2026-11-30 계획 검증 2라운드(head `fb01c30`): `review/claude` 승인, `review/codex` 수정 요청(F3 해결, F2 남음). F2의 남은 근거를 받아들였다: AC 블록은 줄마다 따로 실행되어(`scripts/lib/plan.ts`의 `extractCommands`) 여러 줄 루프는 맞는 문서에서도 구문 오류로 실패하고, `awk`가 두 변수 중 앞선 것만 견줘 설정 키가 두 변수 사이에 있어도 통과했다. 파일마다 한 줄짜리 `awk`로 바꾸고 뒤에 나오는 변수까지 견주게 했다. 임시 사본에서 지금 문서(실패), 기준을 만족하는 문서(통과), 설정 키가 두 변수 사이(실패), 변수 하나만(실패), 줄 없음(실패)을 확인했고, `extractCommands`가 AC 블록을 명령 5개로 나누는 것을 봤다.
+- 2026-11-30 계획 검증 3라운드(head `5abab36`): 두 검증자 승인(G1 해시 `1fee2279cd3f`). F1(P2)은 수용 기준 1에 반영해 두었다.
+- 2026-11-30 step0 구현(Windows PC). 테스트 2개(`resolveAgentCommand(Issue #284)` 두 건)를 먼저 써서 구현 전에 둘 다 실패하는 것을 봤다(`# pass 5 # fail 2`, 지정한 `.exe` 대신 `codex.cmd` 오류가 나왔다). `envGet`을 내보내고 `resolveAgentCommand`를 고친 뒤 7개 모두 통과했다. ADR-0005·README·변경 조각을 고쳤다. step0 AC 5줄을 `extractCommands`로 뽑아 줄마다 실행해 모두 종료 코드 0이었다.
+- 2026-11-30 전체 `check`는 이 PC에서 test 단계가 main에 이미 있는 Windows 전용 실패(`record.test.ts`의 `spawn ENAMETOOLONG`, `selftest.test.ts`의 `ERR_UNSUPPORTED_ESM_URL_SCHEME` 등. 이 변경과 무관)로 통과하지 못한다(Issue #283에 기록). push는 그 실패가 풀린 뒤 `check`를 다시 통과시키고 한다.
 
 ## 의사결정 로그
 
@@ -77,7 +80,8 @@ claimed_at: 2026-11-30T10:31:42+09:00 # new-task가 채운다
 - AC: step0의 AC 블록. `node --test scripts/test/exec.test.ts`(수용 기준 1~6), README·ADR-0005 줄의 `grep`·`awk`와 변경 조각의 `grep`, `node scripts/harness.ts doc-lint`(수용 기준 7).
 - `node scripts/harness.ts check`.
 - 제작자 PC 손 확인: `HARNESS_CODEX_CMD`에 npm 패키지 안 `codex.exe`를 주고 `resolveAgentCommand('codex', loadConfig(<리포>))`의 결과를 본다. 결과는 이 절에 적는다.
+  - 결과(2026-11-30, 제작자 Windows PC): 지정하지 않으면 `…\npm\codex.cmd는 셸 래퍼…` 오류, `HARNESS_CODEX_CMD=%APPDATA%\npm\node_modules\@openai\codex\node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe`를 주면 `{ path: <그 경로> }`. 그 파일의 `--version`은 `codex-cli 0.167.2`.
 
 ## 다음 할 일
 
-- 계획만 담은 커밋을 push하고 초안 PR을 열어 계획 검증(G1)을 받는다. 승인 뒤 step0을 구현한다.
+- 이 PC의 Windows 전용 test 실패가 풀리면 `origin/main`을 병합하고 `check` → `complete-step` → push. 판정 뒤 초안을 해제한다.
