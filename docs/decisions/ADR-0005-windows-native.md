@@ -47,6 +47,7 @@ review_cycle: on-change
 ## 남은 위험과 확인 항목
 
 - 이 결정을 만든 세션은 macOS에서만 검증했다. Windows 분기는 플랫폼·환경을 주입한 단위 테스트로만 확인했다. Windows 머신에서 처음 작업하기 전에 실측한다(TD-14): 훅이 실제로 실행되고 종료 코드 2로 막는지(`PowerShell` 도구 matcher, `$CLAUDE_PROJECT_DIR` 확장), runner가 Git Bash로 AC를 실행하는지, 하드 링크 대체, `.gitattributes` 아래 `fmt --check`.
+  - 2026-11-30 제작자 Windows PC에서 실측했다(Issue #283, 결과는 TD-14): 훅 프로세스의 PowerShell·cmd·POSIX 방언 차단, Claude Code의 Bash·Write 도구 차단(`$CLAUDE_PROJECT_DIR` 확장), Git Bash 실행, 하드 링크 대체, `fmt --check`가 통과했다. 남은 것은 `PowerShell` 도구 matcher와 Codex 훅이다. npm으로 설치한 Codex는 PATH에서 `codex.cmd`가 먼저 걸려 runner가 띄우지 못한다(Issue #284).
 - **Windows에서 훅 자체가 실행되지 못하면 막지 못한다.** 예를 들어 훅 명령의 셸이 `node`를 못 찾으면 종료 코드가 2가 아니라서 Claude Code는 경고만 하고 도구를 실행한다. 이 경우 R20은 E5로만 지켜진다.
 - Codex의 Windows 훅 지원과 셸 도구 페이로드 형식은 확인 전이다(TD-8과 함께 확인).
 - L0(샌드박스)의 Windows 지원은 4단계 전에 확인한다(Q4).
