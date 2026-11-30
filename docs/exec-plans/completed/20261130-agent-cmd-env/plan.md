@@ -65,6 +65,8 @@ claimed_at: 2026-11-30T10:31:42+09:00 # new-task가 채운다
 - 2026-11-30 step0 구현(Windows PC). 테스트 2개(`resolveAgentCommand(Issue #284)` 두 건)를 먼저 써서 구현 전에 둘 다 실패하는 것을 봤다(`# pass 5 # fail 2`, 지정한 `.exe` 대신 `codex.cmd` 오류가 나왔다). `envGet`을 내보내고 `resolveAgentCommand`를 고친 뒤 7개 모두 통과했다. ADR-0005·README·변경 조각을 고쳤다. step0 AC 5줄을 `extractCommands`로 뽑아 줄마다 실행해 모두 종료 코드 0이었다.
 - 2026-11-30 전체 `check`는 이 PC에서 test 단계가 main에 이미 있는 Windows 전용 실패(`record.test.ts`의 `spawn ENAMETOOLONG`, `selftest.test.ts`의 `ERR_UNSUPPORTED_ESM_URL_SCHEME` 등. 이 변경과 무관)로 통과하지 못한다(Issue #283에 기록). push는 그 실패가 풀린 뒤 `check`를 다시 통과시키고 한다.
 - 2026-11-30 그 실패를 고친 PR #287(Issue #286)이 병합되어(`d015d14`) `origin/main`을 병합했다(`b01cb87`). 충돌 없음. step0 AC 5줄을 다시 줄마다 실행해 모두 종료 코드 0이었다.
+- 2026-11-30 완료 처리(`bc78a7d`) 뒤 이 PC에서 `check` 통과, push. 구현 판정 1라운드(head `bc78a7d`): `review/claude` 승인, `review/codex` 수정 요청(P1 1), `risk-gate`는 보호 경로 변경이라 위험도 높음(제작자 head 승인 필요).
+  - F4(P1, codex. 환경 변수로 준 셸 래퍼의 거부를 충분히 검증하지 못한다: 설정값과 환경 변수가 모두 `codex`라 환경 변수를 무시하고 설정값으로 돌아가는 회귀도 같은 `codex.cmd` 오류로 통과하고, `.bat`가 없다): 받아들였다. 설정값은 정상 `.exe`로 두고, 환경 변수에 경로로 준 `.cmd`·`.bat`와 이름만 주어 PATH에서 걸리는 `.cmd`·`.bat`를 넣어, 오류가 그 래퍼 경로로 시작하고 환경 변수 전용 고치는 법이 있으며 `agents.codex.cmd`가 없는지 단언하게 고쳤다. 구현을 잠시 바꿔 환경 변수를 통째로 무시하는 회귀와 이름만 준 값을 무시하는 회귀에서 이 테스트가 실패하는 것을 보고 되돌렸다. 계획의 수용 기준·step은 바꾸지 않았다(테스트 입력만 바뀜).
 
 ## 의사결정 로그
 
@@ -85,4 +87,4 @@ claimed_at: 2026-11-30T10:31:42+09:00 # new-task가 채운다
 
 ## 다음 할 일
 
-- 완료 처리 뒤 `check`를 통과시키고 push한다. 판정 뒤 `pr-ready`로 초안을 해제한다.
+- F4 대응을 `check` 뒤 push한다. 판정이 통과하면 `pr-ready`로 초안을 풀고 제작자 head 승인을 요청한다.

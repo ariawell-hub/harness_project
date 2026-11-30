@@ -193,22 +193,31 @@ test('resolveAgentCommand(Issue #284): 머신별 환경 변수 HARNESS_<도구>_
   assert.deepEqual(resolveAgentCommand('codex', cfg, win({ HARNESS_CODEX_CMD: `  ${exe}  ` })), {
     path: exe,
   });
-  // 지정한 값도 셸 래퍼면 거부하고, 오류에 그 환경 변수 이름이 있다
-  const wrapper = resolveAgentCommand(
-    'codex',
-    cfg,
-    win({ HARNESS_CODEX_CMD: 'C:\\npm\\codex.cmd' }),
-  );
-  assert.ok(
-    'error' in wrapper && wrapper.error.includes('HARNESS_CODEX_CMD'),
-    JSON.stringify(wrapper),
-  );
-  // 이름만 주어 PATH에서 .cmd가 먼저 걸려도 거부한다
-  const byName = resolveAgentCommand('codex', cfg, win({ HARNESS_CODEX_CMD: 'codex' }));
-  assert.ok(
-    'error' in byName && byName.error.includes('HARNESS_CODEX_CMD'),
-    JSON.stringify(byName),
-  );
+  // 지정한 값도 셸 래퍼(.cmd·.bat)면 거부한다. 설정값은 정상 .exe로 두어, 환경 변수를 무시하고
+  // 설정값으로 돌아가는 회귀는 오류 대신 설정값 경로가 나와 잡힌다
+  const exeCfg = { agents: { codex: { cmd: exe, args: [] } } } as unknown as HarnessConfig;
+  const wrapped = (value: string) => ({
+    platform: 'win32' as const,
+    env: { Path: 'C:\\npm;C:\\w', HARNESS_CODEX_CMD: value },
+    exists: existsIn(exe, 'C:\\w\\wcmd.cmd', 'C:\\w\\wbat.bat'),
+  });
+  assert.deepEqual(resolveAgentCommand('codex', exeCfg, wrapped('')), { path: exe });
+  const rejects = (value: string, found: string) => {
+    const r = resolveAgentCommand('codex', exeCfg, wrapped(value));
+    assert.ok(
+      'error' in r &&
+        r.error.startsWith(`${found}는 셸 래퍼`) &&
+        r.error.includes('환경 변수 HARNESS_CODEX_CMD에 .exe 경로를 지정하라') &&
+        !r.error.includes('agents.codex.cmd'),
+      `${value}: ${JSON.stringify(r)}`,
+    );
+  };
+  // 경로로 준 래퍼
+  rejects('C:\\w\\codex.cmd', 'C:\\w\\codex.cmd');
+  rejects('C:\\w\\codex.bat', 'C:\\w\\codex.bat');
+  // 이름만 주어 PATH에서 래퍼가 먼저 걸리면 그 래퍼의 경로로 거부한다
+  rejects('wcmd', 'C:\\w\\wcmd.cmd');
+  rejects('wbat', 'C:\\w\\wbat.bat');
   // 공백뿐이면 없는 것으로 보고 설정값을 쓴다(설정값 오류의 고치는 법에 두 길이 모두 있다)
   const blank = resolveAgentCommand('codex', cfg, win({ HARNESS_CODEX_CMD: '   ' }));
   assert.ok(
