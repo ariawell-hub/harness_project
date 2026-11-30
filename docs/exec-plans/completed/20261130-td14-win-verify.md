@@ -43,6 +43,7 @@ claimed_at: 2026-11-30T10:28:00+09:00
 - 2026-11-30 완료 처리(`85e94bd`) 뒤 `check` 통과, push, PR #288. 판정 1라운드(head `85e94bd`): `review/claude`는 해당 없음(위험도 low), `review/codex` 수정 요청(P1 2). 모두 받아들였다.
   - F1(TD-14 상태 칸에 실측 환경이 없다): "환경은 그 계획"을 Windows 빌드와 Node·Git·Claude Code·codex 버전으로 바꿨다. 칸 너비를 넘지 않아 표의 diff는 여전히 TD-14 한 줄이다.
   - F2(완료 계획에 PR head의 `check` 결과가 없고 예고만 있다): "검증 결과"에 `check`를 돌린 커밋과 단계별 결과를 적었다.
+- 2026-11-30 판정 2라운드(head `5293b53`): `review/codex` 수정 요청(F1 해결, F2 남음: 지금 head의 `check` 결과가 커밋과 이어지지 않는다). 받아들였다. 결과를 적는 커밋은 head를 바꾸므로, `check`가 통과한 커밋(`5293b53`)을 적고 그 뒤에는 이 계획 파일만 바뀌는지 보는 `git diff --quiet` 명령을 "검증 결과"에 함께 적었다(PR #287의 Windows 확인 줄과 같은 방식).
 
 ## 의사결정 로그
 
@@ -62,4 +63,7 @@ claimed_at: 2026-11-30T10:28:00+09:00
 
 - `grep -n '2026-11-30' …`: TD-14 행(`tech-debt-tracker.md` 20줄)과 ADR-0005 "남은 위험과 확인 항목"(50줄)에 나온다. TD-14 행에 `PowerShell`이 있다.
 - `node scripts/harness.ts fmt --check`·`doc-lint` 통과. 표 칸 너비를 넘지 않게 줄여 `tech-debt-tracker.md`의 diff가 TD-14 한 줄이다.
-- `node scripts/harness.ts check`(이 PC, Windows): 첫 push head `85e94bd`(#287 병합 뒤 main 포함)에서 통과했다. fmt·lint·test(1248초)·test-effect·doc-lint·bypass-scan·secret-scan 모두 통과. 판정 1라운드 대응 커밋(TD-14 상태 칸 한 줄과 이 계획만 바뀜)도 push 직전에 같은 `check`를 `&&`로 이어 돌려 통과한 뒤에만 push했다. 그 head와 결과는 PR 본문에 적는다.
+- `node scripts/harness.ts check`(이 PC, Windows. 모두 깨끗한 작업 트리):
+  - `85e94bd`(첫 push head, #287 병합 뒤 main 포함): 통과. fmt·lint·test(1248초)·test-effect·doc-lint·bypass-scan·secret-scan.
+  - `5293b53`(판정 1라운드 대응 head. TD-14 상태 칸에 환경을 더함): 통과. 같은 단계, test 1246초.
+  - 이 결과를 적은 뒤의 커밋은 이 계획 파일만 바꾼다. 문서 쪽 결과가 head에도 그대로인지는 `git diff --quiet 5293b53 HEAD -- . ':(exclude)docs/exec-plans/completed/20261130-td14-win-verify.md'`(종료 코드 0)로 본다. push 직전에도 `check`를 `&&`로 이어 돌린다.
