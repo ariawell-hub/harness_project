@@ -64,6 +64,7 @@ claimed_at: 2026-11-30T10:31:42+09:00 # new-task가 채운다
 - 2026-11-30 계획 검증 3라운드(head `5abab36`): 두 검증자 승인(G1 해시 `1fee2279cd3f`). F1(P2)은 수용 기준 1에 반영해 두었다.
 - 2026-11-30 step0 구현(Windows PC). 테스트 2개(`resolveAgentCommand(Issue #284)` 두 건)를 먼저 써서 구현 전에 둘 다 실패하는 것을 봤다(`# pass 5 # fail 2`, 지정한 `.exe` 대신 `codex.cmd` 오류가 나왔다). `envGet`을 내보내고 `resolveAgentCommand`를 고친 뒤 7개 모두 통과했다. ADR-0005·README·변경 조각을 고쳤다. step0 AC 5줄을 `extractCommands`로 뽑아 줄마다 실행해 모두 종료 코드 0이었다.
 - 2026-11-30 전체 `check`는 이 PC에서 test 단계가 main에 이미 있는 Windows 전용 실패(`record.test.ts`의 `spawn ENAMETOOLONG`, `selftest.test.ts`의 `ERR_UNSUPPORTED_ESM_URL_SCHEME` 등. 이 변경과 무관)로 통과하지 못한다(Issue #283에 기록). push는 그 실패가 풀린 뒤 `check`를 다시 통과시키고 한다.
+- 2026-11-30 그 실패를 고친 PR #287(Issue #286)이 병합되어(`d015d14`) `origin/main`을 병합했다(`b01cb87`). 충돌 없음. step0 AC 5줄을 다시 줄마다 실행해 모두 종료 코드 0이었다.
 
 ## 의사결정 로그
 
@@ -84,4 +85,4 @@ claimed_at: 2026-11-30T10:31:42+09:00 # new-task가 채운다
 
 ## 다음 할 일
 
-- 이 PC의 Windows 전용 test 실패가 풀리면 `origin/main`을 병합하고 `check` → `complete-step` → push. 판정 뒤 초안을 해제한다.
+- 완료 처리 뒤 `check`를 통과시키고 push한다. 판정 뒤 `pr-ready`로 초안을 해제한다.
