@@ -1,0 +1,10 @@
+{
+  "plan": "20261130-agent-cmd-env",
+  "steps": [
+    {
+      "step": 0,
+      "name": "agent-cmd-env",
+      "status": "pending"
+    }
+  ]
+}
