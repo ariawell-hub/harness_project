@@ -39,6 +39,7 @@ claimed_at: 2026-11-30T10:28:00+09:00
   - #99에서 찾은 2건: `rules.ts`의 `gitWorkDir`는 여전히 `path.resolve`로 풀어 `/c/Users/…`가 `C:\c\Users\…`가 된다(이 PC의 Node로 확인). `check.ts`는 실패한 단계 출력의 끝부분(80줄, 결과 파일은 40줄)만 담는다.
   - 전체 `check`(main 체크아웃, `b6a665b`): fmt·lint·test-effect·doc-lint·bypass-scan·secret-scan은 통과, test는 1285초에 실패했다. `check` 로그에는 실패 2건만 보여 `node --test --test-reporter=tap --test-concurrency=8 "scripts/test/*.test.ts"`를 파일로 따로 받았다: 1507건 중 통과 1444, 실패 4, 건너뜀 59. 실패: `changes-collect.test.ts` 255바이트 조각(시험용 리포의 `git add`가 `Filename too long`), `record.test.ts` Issue #262의 100,000자 테스트 2건(`spawn ENAMETOOLONG`), `selftest.test.ts` 손자 프로세스 테스트(`ERR_UNSUPPORTED_ESM_URL_SCHEME`).
 - 2026-11-30 이 실패 때문에 이 PC에서 `check`가 통과하지 않아 이 계획을 push할 수 없다. 제작자에게 물었고 "Issue 등록 후 바로 고친다"를 골랐다. 봇이 Issue #286을 등록했고 PR #287에서 고친다. #287이 병합되면 `origin/main`을 병합하고 `check`를 다시 통과시킨 뒤 push한다.
+- 2026-11-30 PR #287이 병합되어(`d015d14`) `origin/main`을 병합했다(`6e74017`, 충돌 없음). 제작자에게 `PowerShell` 도구와 Codex 훅의 확인 절차(같은 시험 명령 `git clean -f -- td14-nonexistent-probe`. 없는 경로라 막히지 않아도 지워지는 것이 없다)를 알렸다. 결과는 받는 대로 TD-14에 따로 적는다(TD-14는 열린 채로 둔다).
 
 ## 의사결정 로그
 
@@ -55,3 +56,7 @@ claimed_at: 2026-11-30T10:28:00+09:00
 - 이 PC의 대화 세션은 `HARNESS_WORKER`가 없어 작업자 이름이 기본값 `session`이다. macOS 쪽 계획은 `mac-session`을 쓴다(예: `20261129-a4-drop`). 절차서 1절은 머신마다 고유한 이름을 권한다. → 처리: 해당 없음(환경 변수는 제작자 PC 설정이다. 제작자에게 알린다)
 
 ## 검증 결과
+
+- `grep -n '2026-11-30' …`: TD-14 행(`tech-debt-tracker.md` 20줄)과 ADR-0005 "남은 위험과 확인 항목"(50줄)에 나온다. TD-14 행에 `PowerShell`이 있다.
+- `node scripts/harness.ts fmt --check`·`doc-lint` 통과. 표 칸 너비를 넘지 않게 줄여 `tech-debt-tracker.md`의 diff가 TD-14 한 줄이다.
+- `node scripts/harness.ts check`: push 직전에 이 PC에서 돌리고, 통과해야 push한다(`&&`).
