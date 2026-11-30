@@ -16,15 +16,15 @@ claimed_at: 2026-11-30T10:31:42+09:00 # new-task가 채운다
 
 제작자 Windows PC에서 Codex CLI가 npm으로 설치돼 PATH에서 `codex.cmd`(npm 래퍼)가 먼저 걸리고, runner가 `--tool codex`로 시작하지 못한다(2026-11-30 실측, Issue #283). `harness.config.json`은 모든 머신이 함께 쓰므로 Windows 경로를 적으면 macOS가 깨진다. 제작자가 고른 길(2026-11-30 대화): 리포 설정을 바꾸지 않고 머신마다 실행 파일을 지정하는 수단을 하네스에 더한다.
 
-수용 기준(모두 `scripts/test/exec.test.ts`의 단위 테스트로 확인한다. 플랫폼·환경·파일 존재는 주입한다):
+수용 기준(1~6은 `scripts/test/exec.test.ts`의 단위 테스트로 확인한다. 플랫폼·환경·파일 존재는 주입한다. 7은 step0 AC의 문서 확인 명령으로 본다):
 
-1. `resolveAgentCommand(tool, cfg, probe)`는 `tool`이 `claude`면 `HARNESS_CLAUDE_CMD`, `codex`면 `HARNESS_CODEX_CMD`를 `probe.env`에서 읽는다. 값의 앞뒤 공백을 뗀 것이 비어 있지 않으면 `agents.<tool>.cmd` 대신 그 값을 `resolveExecutable`에 넘긴다. Windows에서는 환경 변수 이름의 대소문자를 가리지 않는다(PATH 읽기와 같다).
+1. `resolveAgentCommand(tool, cfg, probe)`는 `tool`이 `claude`면 `HARNESS_CLAUDE_CMD`, `codex`면 `HARNESS_CODEX_CMD`를 `probe.env`에서 읽는다. 값의 앞뒤 공백을 뗀 것이 비어 있지 않으면 `agents.<tool>.cmd` 대신 **앞뒤 공백을 뗀 그 값**을 `resolveExecutable`에 넘긴다(양끝에 공백을 붙인 `.exe` 경로를 주면 공백 없는 경로가 나온다). 환경 변수 이름은 `probe.platform`이 `win32`일 때만 대소문자를 가리지 않고(PATH 읽기와 같다), 그 밖에서는 이름 그대로만 읽는다(macOS에서 `harness_codex_cmd`는 쓰이지 않는다).
 2. 지정한 값이 `.cmd`·`.bat`이면(확장자로, 또는 이름만 주어 PATH에서 먼저 걸린 것이) 지금처럼 오류를 돌려준다. 오류 글에 그 환경 변수 이름이 있다.
 3. 지정하지 않았거나 공백뿐이면 결과가 지금과 같다. `agents.<tool>.cmd`가 셸 래퍼라 나는 오류의 고치는 법에 `HARNESS_<TOOL>_CMD`를 함께 적는다(`agents.<tool>.cmd`도 그대로 적는다).
 4. `fake` 도구는 환경 변수를 보지 않는다(지금처럼 `process.execPath`).
 5. `agents.<tool>`이 설정에 없으면 환경 변수가 있어도 오류다(인자 `args`가 설정에만 있다).
-6. macOS·Linux에서도 같은 환경 변수가 쓰인다(`/opt/x/codex` 같은 경로를 그대로 돌려준다).
-7. 문서: ADR-0005 "Windows 전제 조건"과 `README.md`의 에이전트 CLI 줄이 환경 변수를 첫 길로 적는다. 변경 조각에 한 줄.
+6. macOS·Linux에서도 같은 환경 변수가 쓰인다(`platform`이 `darwin`일 때와 `linux`일 때 각각 `/opt/x/codex` 같은 경로를 그대로 돌려준다).
+7. 문서: ADR-0005 "Windows 전제 조건" 줄과 `README.md`의 `- 에이전트 CLI:` 줄이 `HARNESS_CLAUDE_CMD`·`HARNESS_CODEX_CMD`를 적고, 그 줄에서 환경 변수가 `agents.` 설정 키보다 먼저 나온다(설정 키를 적지 않아도 된다). 변경 조각 `docs/harness/changes/20261130-agent-cmd-env-s0.md`에 환경 변수 이름이 든 항목이 한 줄 이상 있고 `doc-lint`가 통과한다. 이 기준은 단위 테스트가 아니라 step0 AC의 `grep`·`awk`·`doc-lint` 명령으로 확인한다.
 
 제작자 PC에서 손으로 확인한다(AC 밖, "검증 방법과 결과"에 적는다): `HARNESS_CODEX_CMD`에 npm 패키지 안의 `codex.exe` 경로를 주면 `resolveAgentCommand('codex', …)`가 그 경로를 돌려준다.
 
@@ -56,6 +56,10 @@ claimed_at: 2026-11-30T10:31:42+09:00 # new-task가 채운다
 ## 진행 로그
 
 - 2026-11-30 접수: 제작자 Windows PC 실측(Issue #283)에서 npm 설치 Codex의 `codex.cmd` 때문에 `resolveAgentCommand('codex')`가 오류였다. 제작자에게 물었고(환경 결정) "하네스에 머신별 경로 수단 추가"를 골랐다. 봇이 Issue #284를 등록했다.
+- 2026-11-30 계획 검증 1라운드(head `d2a87fc`): `review/claude` 승인(P2 1), `review/codex` 수정 요청(P1 2). 모두 받아들였다.
+  - F1(P2, `envGet`은 Windows 밖에서도 대소문자를 가리지 않는다): 수용 기준 1을 "`win32`에서만 대소문자 무시, 그 밖은 이름 그대로"로 고치고 step0에 macOS 소문자 이름 테스트를 더했다.
+  - F2(P1, step0 AC가 문서 변경을 확인하지 않는다): 수용 기준 7을 줄 단위로 정하고(README `- 에이전트 CLI:` 줄, ADR-0005 `**Windows 전제 조건**` 줄, 변경 조각) step0 AC에 `grep`·`awk`·`doc-lint`를 더했다. 지금 문서에서 실패하고, 기준을 만족하는 임시 문서에서 통과하고, 설정 키가 앞에 오면 실패하는 것을 봤다.
+  - F3(P1, 공백 제거와 Linux 동작을 잡는 입력이 없다): 양끝 공백을 붙인 `.exe` 경로가 공백 없는 경로로 나오는 테스트와, `darwin`·`linux` 각각의 환경 변수 경로 테스트를 step0에 적었다.
 
 ## 의사결정 로그
 
@@ -69,7 +73,7 @@ claimed_at: 2026-11-30T10:31:42+09:00 # new-task가 채운다
 
 ## 검증 방법과 결과
 
-- AC: `node --test scripts/test/exec.test.ts`(수용 기준 1~6).
+- AC: step0의 AC 블록. `node --test scripts/test/exec.test.ts`(수용 기준 1~6), README·ADR-0005 줄의 `grep`·`awk`와 변경 조각의 `grep`, `node scripts/harness.ts doc-lint`(수용 기준 7).
 - `node scripts/harness.ts check`.
 - 제작자 PC 손 확인: `HARNESS_CODEX_CMD`에 npm 패키지 안 `codex.exe`를 주고 `resolveAgentCommand('codex', loadConfig(<리포>))`의 결과를 본다. 결과는 이 절에 적는다.
 

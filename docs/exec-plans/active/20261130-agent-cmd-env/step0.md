@@ -16,16 +16,16 @@
 테스트를 먼저 쓰고, 구현 전에 실패하는 것을 확인해 계획의 진행 로그에 적는다(R5).
 
 1. **테스트**: `scripts/test/exec.test.ts`에 계획 수용 기준 1~6을 단언하는 테스트를 더한다. 플랫폼·환경·파일 존재는 `ExecutableProbe`로 주입한다. 실제 `process.env`를 읽거나 바꾸지 않는다.
-   - Windows: `HARNESS_CODEX_CMD`가 `.exe` 절대 경로면 그 경로, 이름이 소문자(`harness_codex_cmd`)여도 같다, `.cmd` 경로면 오류이고 오류 글에 `HARNESS_CODEX_CMD`가 있다, 이름만 주었고 PATH에서 `.cmd`가 먼저 걸리면 오류, 공백뿐이면 설정값(`agents.codex.cmd`)을 쓴다.
+   - Windows: `HARNESS_CODEX_CMD`가 `.exe` 절대 경로면 그 경로, 이름이 소문자(`harness_codex_cmd`)여도 같다, 양끝에 공백을 붙인 `.exe` 절대 경로(`'  C:\\tools\\codex.exe  '`)면 공백 없는 경로(`'C:\\tools\\codex.exe'`)와 정확히 같다(`deepEqual`), `.cmd` 경로면 오류이고 오류 글에 `HARNESS_CODEX_CMD`가 있다, 이름만 주었고 PATH에서 `.cmd`가 먼저 걸리면 오류, 공백뿐이면 설정값(`agents.codex.cmd`)을 쓴다.
    - `HARNESS_CLAUDE_CMD`는 claude에만, `HARNESS_CODEX_CMD`는 codex에만 쓰인다.
    - 설정값이 셸 래퍼일 때의 오류 글에 `agents.codex.cmd`와 `HARNESS_CODEX_CMD`가 모두 있다.
    - `fake`는 환경 변수가 있어도 `process.execPath`, `agents.codex`가 없으면 환경 변수가 있어도 오류.
-   - macOS(`platform: 'darwin'`): `HARNESS_CODEX_CMD=/opt/x/codex`면 `{ path: '/opt/x/codex' }`.
+   - POSIX: `platform`이 `'darwin'`일 때와 `'linux'`일 때 각각 `HARNESS_CODEX_CMD=/opt/x/codex`면 `{ path: '/opt/x/codex' }`(설정값 `codex`가 아니다). `'darwin'`에서 이름이 소문자(`harness_codex_cmd`)면 쓰이지 않고 `{ path: 'codex' }`다.
    - 기존 `resolveAgentCommand` 테스트는 그대로 통과해야 한다.
 2. **구현**: `scripts/runner/agents.ts`의 `resolveAgentCommand(tool, cfg, probe)`
    - 시그니처는 그대로 둔다. 환경 변수 이름은 도구에서 만든다(`HARNESS_${tool.toUpperCase()}_CMD`). claude와 codex만 본다.
-   - 값은 `probe.env`에서 읽는다. Windows 대소문자 무시는 `scripts/lib/exec.ts`의 `envGet`을 내보내 쓴다(같은 규칙을 두 벌 두지 않는다). 내보낼 때 이름과 동작은 바꾸지 않는다.
-   - 쓸 값(환경 변수 또는 `agents.<tool>.cmd`)을 `resolveExecutable`에 넘긴다. 오류면 어느 값에서 왔는지에 맞춰 고치는 법을 적는다: 환경 변수에서 왔으면 그 변수에 `.exe` 경로를 지정하라, 설정값에서 왔으면 `HARNESS_<TOOL>_CMD`에 `.exe` 경로를 지정하라(머신별) 또는 `harness.config.json agents.<tool>.cmd`. 둘 다 ADR-0005를 가리킨다.
+   - 값은 `probe.env`에서 읽는다. `probe.platform`이 `win32`면 `scripts/lib/exec.ts`의 `envGet`(대소문자 무시)을 내보내 쓰고(같은 규칙을 두 벌 두지 않는다), 그 밖이면 `probe.env[이름]`만 읽는다. `envGet`을 내보낼 때 이름과 동작은 바꾸지 않는다.
+   - 앞뒤 공백을 뗀 값이 비어 있지 않으면 **뗀 값**을 쓴다. 쓸 값(환경 변수 또는 `agents.<tool>.cmd`)을 `resolveExecutable`에 넘긴다. 오류면 어느 값에서 왔는지에 맞춰 고치는 법을 적는다: 환경 변수에서 왔으면 그 변수에 `.exe` 경로를 지정하라, 설정값에서 왔으면 `HARNESS_<TOOL>_CMD`에 `.exe` 경로를 지정하라(머신별) 또는 `harness.config.json agents.<tool>.cmd`. 둘 다 ADR-0005를 가리킨다.
    - 함수 위 주석에 환경 변수가 설정값보다 먼저라는 것과 그 이유(설정은 모든 머신이 함께 쓴다)를 적는다.
 3. **문서**
    - `docs/decisions/ADR-0005-windows-native.md` "결정"의 "Windows 전제 조건": 에이전트 CLI를 `.exe`로 두는 방법의 첫 길을 머신별 환경 변수 `HARNESS_CLAUDE_CMD`·`HARNESS_CODEX_CMD`로 적는다. `harness.config.json`에 Windows 경로를 적으면 다른 머신이 깨진다는 것을 한 문장으로 적는다. "검토 기록"에 이 변경(날짜, Issue #284)을 한 줄 더한다.
@@ -37,6 +37,15 @@
 
 ```bash
 node --test scripts/test/exec.test.ts
+# 수용 기준 7: README·ADR-0005의 해당 줄에 두 환경 변수가 있고, 환경 변수가 agents. 설정 키보다 먼저 나온다
+for spec in 'README.md|- 에이전트 CLI:' 'docs/decisions/ADR-0005-windows-native.md|**Windows 전제 조건**'; do
+  f=${spec%%|*}; key=${spec#*|}
+  line=$(grep -F -- "$key" "$f" | head -n 1)
+  [ -n "$line" ] || { echo "줄 없음: $f"; exit 1; }
+  awk -v s="$line" 'BEGIN { a = index(s, "HARNESS_CLAUDE_CMD"); b = index(s, "HARNESS_CODEX_CMD"); c = index(s, "agents."); e = (a < b) ? a : b; exit !(a > 0 && b > 0 && (c == 0 || e < c)) }' || { echo "환경 변수 안내가 없거나 설정 키보다 뒤: $f"; exit 1; }
+done
+grep -qE '^- .*HARNESS_(CLAUDE|CODEX)_CMD' docs/harness/changes/20261130-agent-cmd-env-s0.md
+node scripts/harness.ts doc-lint
 ```
 
 ## 금지사항
