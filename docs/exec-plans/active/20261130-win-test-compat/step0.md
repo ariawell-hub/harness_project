@@ -28,7 +28,7 @@ Windows PC면 고치기 전에 네 테스트가 실패하는 것을 먼저 보�
 4. **변경 조각** `docs/harness/changes/20261130-win-test-compat-s0.md`(`## CHANGELOG`에 한 줄. 설계서는 고치지 않는다).
 5. **test-effect**: `node scripts/harness.ts test-effect`를 돌려, 세 파일이 변경 전 코드에서도 통과한다는 판정이 나오면 출력의 "고치는 법"에 나온 예외 줄을 계획의 의사결정 로그에 그대로 붙이고 사유를 적는다(사유: 제품 코드를 바꾸지 않고 테스트를 Windows 네이티브에서도 돌게 고쳤다. 고치기 전 Windows 실패와 고친 뒤 통과를 진행 로그에 적었다). 테스트 파일을 다시 고치면 새 줄로 바꾼다.
 6. **확인**: AC와 `node scripts/harness.ts check`.
-7. **Windows PC 확인(완료 조건)**: 구현한 환경과 관계없이, 완료 처리 전에 구현한 head를 제작자 Windows PC에서 체크아웃해 네 테스트(AC 1~3줄)와 `node scripts/harness.ts check`를 돌린다. 둘 다 통과하면 계획 진행 로그에 ``- <날짜> Windows PC 확인(head `<커밋 앞 7자 이상>`): 네 테스트 통과, `check` 통과``를 한 줄로 적는다. `<커밋>`은 Windows에서 돌린 그 커밋이다. AC 마지막 줄은 진행 로그의 마지막 확인 줄의 커밋이 있고, 그 커밋과 지금 head의 세 테스트 파일이 같은지 본다(확인 뒤 진행 로그·계획만 바꾼 커밋은 되고, 테스트 파일을 다시 고치면 Windows에서 다시 확인하고 새 줄을 적어야 한다). Windows PC가 아니면 완료 처리하지 말고 진행 로그에 Windows PC 확인 대기로 적은 뒤 멈춘다.
+7. **Windows PC 확인(완료 조건)**: 구현한 환경과 관계없이, 완료 처리 전에 구현한 head를 제작자 Windows PC에서 체크아웃해 네 테스트(AC 1~3줄)와 `node scripts/harness.ts check`를 돌린다. 둘 다 통과하면 계획 진행 로그에 ``- <날짜> Windows PC 확인(head `<커밋 앞 7자 이상>`): 네 테스트 통과, `check` 통과``를 한 줄로 적는다. `<커밋>`은 Windows에서 돌린 그 커밋이다. AC 마지막 줄은 진행 로그의 마지막 확인 줄의 커밋이 있고, 그 커밋과 지금 head 사이에 계획 폴더(`docs/exec-plans/active/20261130-win-test-compat/`) 밖의 변경이 없는지 본다(확인 뒤 진행 로그·완료 처리만 바꾼 커밋은 되고, 테스트 파일·공용 도우미·main 병합 등 계획 폴더 밖이 바뀌면 Windows에서 다시 확인하고 새 줄을 적어야 한다). Windows PC가 아니면 완료 처리하지 말고 진행 로그에 Windows PC 확인 대기로 적은 뒤 멈춘다.
 
 ## Acceptance Criteria
 
@@ -39,7 +39,7 @@ node --test --test-name-pattern='손자가 stdout' scripts/test/selftest.test.ts
 node --test scripts/test/changes-collect.test.ts scripts/test/record.test.ts scripts/test/selftest.test.ts
 grep -qE '^- ' docs/harness/changes/20261130-win-test-compat-s0.md
 node scripts/harness.ts doc-lint
-sha=$(grep -oE 'Windows PC 확인\(head `[0-9a-f]{7,}`\): 네 테스트 통과, `check` 통과' docs/exec-plans/active/20261130-win-test-compat/plan.md | tail -n 1 | grep -oE '[0-9a-f]{7,}' | head -n 1) && [ -n "$sha" ] && git cat-file -e "$sha^{commit}" && git diff --quiet "$sha" HEAD -- scripts/test/changes-collect.test.ts scripts/test/record.test.ts scripts/test/selftest.test.ts
+sha=$(grep -oE 'Windows PC 확인\(head `[0-9a-f]{7,}`\): 네 테스트 통과, `check` 통과' docs/exec-plans/active/20261130-win-test-compat/plan.md | tail -n 1 | grep -oE '[0-9a-f]{7,}' | head -n 1) && [ -n "$sha" ] && git cat-file -e "$sha^{commit}" && git diff --quiet "$sha" HEAD -- . ':(exclude)docs/exec-plans/active/20261130-win-test-compat/'
 ```
 
 ## 금지사항
