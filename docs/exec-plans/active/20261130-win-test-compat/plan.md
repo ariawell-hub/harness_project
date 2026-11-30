@@ -59,6 +59,8 @@ claimed_at: 2026-11-30T11:09:22+09:00 # new-task가 채운다
 - 2026-11-30 계획 검증 3라운드(head `5fb4ff8`): `review/claude` 승인, `review/codex` 수정 요청(F3 남음: 세 파일만 견주면 main 병합으로 공용 도우미 `scripts/test/helpers.ts`가 바뀌어도 통과한다). 받아들였다. 확인한 커밋과 head 사이에 계획 폴더 밖 변경이 하나도 없을 때만 통과하게 좁혔다(`git diff --quiet "$sha" HEAD -- . ':(exclude)<계획 폴더>/'`). 임시 리포에서 계획 폴더만 바뀜(통과), 공용 도우미 바뀜(실패)을 확인했다.
 - 2026-11-30 계획 검증 4라운드(head `2f766ce`): 두 검증자 승인(G1 해시 `465e8fca883e`).
 - 2026-11-30 step0 구현(제작자 Windows PC). 고치기 전 worktree(`2f766ce`)에서 네 테스트를 골라 돌려 모두 실패했다(changes-collect 1건, record 2건, selftest 1건). 세 파일을 고친 뒤(`37206cf`) 이 PC에서 AC 1~6줄이 모두 종료 코드 0이었다. `test-effect`는 세 파일 모두 "base에서도 통과"(제품 코드를 바꾸지 않아서)라 예외 줄 세 개를 의사결정 로그에 붙였다.
+- 2026-11-30 Windows PC 확인(head `f6e0416`): 네 테스트 통과, `check` 통과
+  - 전체 `check`: fmt·lint·test(1301초)·test-effect·doc-lint·bypass-scan·secret-scan 모두 통과. 네 테스트는 AC 1~3줄로 따로 돌려 통과했다(`37206cf`, 그 뒤 `f6e0416`까지 바뀐 것은 계획 파일뿐이다).
 
 ## 의사결정 로그
 
