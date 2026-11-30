@@ -9,7 +9,7 @@
 - Node 22.18 이상, pnpm 10, git, gh, gitleaks
   - macOS: `brew install gitleaks`
   - Windows(네이티브, WSL 아님): **Git for Windows(Git Bash) 필수**. 하네스가 step AC와 표준 명령을 Git Bash로 실행한다. gitleaks는 `winget install Gitleaks.Gitleaks` 또는 [릴리스](https://github.com/gitleaks/gitleaks/releases) 바이너리
-- 에이전트 CLI: Claude Code(`claude`), 선택적으로 Codex(`codex`). Windows에서 runner로 돌릴 도구는 셸 없이 실행되는 `.exe`가 필요하다. npm 설치본(`.cmd`)뿐이면 `harness.config.json`의 `agents.<도구>.cmd`에 `.exe` 경로를 적는다([ADR-0005](docs/decisions/ADR-0005-windows-native.md))
+- 에이전트 CLI: Claude Code(`claude`), 선택적으로 Codex(`codex`). Windows에서 runner로 돌릴 도구는 셸 없이 실행되는 `.exe`가 필요하다. npm 설치본(`.cmd`)뿐이면 머신별 환경 변수 `HARNESS_CLAUDE_CMD`·`HARNESS_CODEX_CMD`에 `.exe` 경로(예: npm 패키지 안의 `codex.exe`)를 지정한다. `harness.config.json`의 `agents.<도구>.cmd`는 모든 머신이 함께 쓴다([ADR-0005](docs/decisions/ADR-0005-windows-native.md))
 - Mac과 Windows를 함께 쓰면 머신마다 작업자 이름을 다르게 정한다: 대화 세션은 `HARNESS_WORKER`, runner는 `--worker`(예: `mac-runner-1`, `win-runner-1`)
 
 ## 새 프로젝트에 적용하기
