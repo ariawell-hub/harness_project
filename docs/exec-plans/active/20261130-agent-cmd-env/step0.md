@@ -37,13 +37,9 @@
 
 ```bash
 node --test scripts/test/exec.test.ts
-# 수용 기준 7: README·ADR-0005의 해당 줄에 두 환경 변수가 있고, 환경 변수가 agents. 설정 키보다 먼저 나온다
-for spec in 'README.md|- 에이전트 CLI:' 'docs/decisions/ADR-0005-windows-native.md|**Windows 전제 조건**'; do
-  f=${spec%%|*}; key=${spec#*|}
-  line=$(grep -F -- "$key" "$f" | head -n 1)
-  [ -n "$line" ] || { echo "줄 없음: $f"; exit 1; }
-  awk -v s="$line" 'BEGIN { a = index(s, "HARNESS_CLAUDE_CMD"); b = index(s, "HARNESS_CODEX_CMD"); c = index(s, "agents."); e = (a < b) ? a : b; exit !(a > 0 && b > 0 && (c == 0 || e < c)) }' || { echo "환경 변수 안내가 없거나 설정 키보다 뒤: $f"; exit 1; }
-done
+# 수용 기준 7(명령은 줄마다 따로 실행된다): 그 줄이 있고, 두 환경 변수가 모두 있고, 뒤에 나오는 것까지 agents. 설정 키보다 앞선다
+awk 'index($0, "- 에이전트 CLI:") == 1 { a = index($0, "HARNESS_CLAUDE_CMD"); b = index($0, "HARNESS_CODEX_CMD"); c = index($0, "agents."); m = (a > b) ? a : b; ok = (a > 0 && b > 0 && (c == 0 || m < c)); found = 1; exit } END { exit !(found && ok) }' README.md
+awk 'index($0, "- **Windows 전제 조건**") == 1 { a = index($0, "HARNESS_CLAUDE_CMD"); b = index($0, "HARNESS_CODEX_CMD"); c = index($0, "agents."); m = (a > b) ? a : b; ok = (a > 0 && b > 0 && (c == 0 || m < c)); found = 1; exit } END { exit !(found && ok) }' docs/decisions/ADR-0005-windows-native.md
 grep -qE '^- .*HARNESS_(CLAUDE|CODEX)_CMD' docs/harness/changes/20261130-agent-cmd-env-s0.md
 node scripts/harness.ts doc-lint
 ```

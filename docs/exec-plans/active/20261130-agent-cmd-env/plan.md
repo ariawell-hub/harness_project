@@ -24,7 +24,7 @@ claimed_at: 2026-11-30T10:31:42+09:00 # new-task가 채운다
 4. `fake` 도구는 환경 변수를 보지 않는다(지금처럼 `process.execPath`).
 5. `agents.<tool>`이 설정에 없으면 환경 변수가 있어도 오류다(인자 `args`가 설정에만 있다).
 6. macOS·Linux에서도 같은 환경 변수가 쓰인다(`platform`이 `darwin`일 때와 `linux`일 때 각각 `/opt/x/codex` 같은 경로를 그대로 돌려준다).
-7. 문서: ADR-0005 "Windows 전제 조건" 줄과 `README.md`의 `- 에이전트 CLI:` 줄이 `HARNESS_CLAUDE_CMD`·`HARNESS_CODEX_CMD`를 적고, 그 줄에서 환경 변수가 `agents.` 설정 키보다 먼저 나온다(설정 키를 적지 않아도 된다). 변경 조각 `docs/harness/changes/20261130-agent-cmd-env-s0.md`에 환경 변수 이름이 든 항목이 한 줄 이상 있고 `doc-lint`가 통과한다. 이 기준은 단위 테스트가 아니라 step0 AC의 `grep`·`awk`·`doc-lint` 명령으로 확인한다.
+7. 문서: ADR-0005 "Windows 전제 조건" 줄과 `README.md`의 `- 에이전트 CLI:` 줄이 `HARNESS_CLAUDE_CMD`·`HARNESS_CODEX_CMD`를 모두 적고, 그 줄에서 두 환경 변수가 모두 `agents.` 설정 키보다 먼저 나온다(설정 키를 적지 않아도 된다). 변경 조각 `docs/harness/changes/20261130-agent-cmd-env-s0.md`에 환경 변수 이름이 든 항목이 한 줄 이상 있고 `doc-lint`가 통과한다. 이 기준은 단위 테스트가 아니라 step0 AC의 `grep`·`awk`·`doc-lint` 명령으로 확인한다.
 
 제작자 PC에서 손으로 확인한다(AC 밖, "검증 방법과 결과"에 적는다): `HARNESS_CODEX_CMD`에 npm 패키지 안의 `codex.exe` 경로를 주면 `resolveAgentCommand('codex', …)`가 그 경로를 돌려준다.
 
@@ -60,6 +60,7 @@ claimed_at: 2026-11-30T10:31:42+09:00 # new-task가 채운다
   - F1(P2, `envGet`은 Windows 밖에서도 대소문자를 가리지 않는다): 수용 기준 1을 "`win32`에서만 대소문자 무시, 그 밖은 이름 그대로"로 고치고 step0에 macOS 소문자 이름 테스트를 더했다.
   - F2(P1, step0 AC가 문서 변경을 확인하지 않는다): 수용 기준 7을 줄 단위로 정하고(README `- 에이전트 CLI:` 줄, ADR-0005 `**Windows 전제 조건**` 줄, 변경 조각) step0 AC에 `grep`·`awk`·`doc-lint`를 더했다. 지금 문서에서 실패하고, 기준을 만족하는 임시 문서에서 통과하고, 설정 키가 앞에 오면 실패하는 것을 봤다.
   - F3(P1, 공백 제거와 Linux 동작을 잡는 입력이 없다): 양끝 공백을 붙인 `.exe` 경로가 공백 없는 경로로 나오는 테스트와, `darwin`·`linux` 각각의 환경 변수 경로 테스트를 step0에 적었다.
+- 2026-11-30 계획 검증 2라운드(head `fb01c30`): `review/claude` 승인, `review/codex` 수정 요청(F3 해결, F2 남음). F2의 남은 근거를 받아들였다: AC 블록은 줄마다 따로 실행되어(`scripts/lib/plan.ts`의 `extractCommands`) 여러 줄 루프는 맞는 문서에서도 구문 오류로 실패하고, `awk`가 두 변수 중 앞선 것만 견줘 설정 키가 두 변수 사이에 있어도 통과했다. 파일마다 한 줄짜리 `awk`로 바꾸고 뒤에 나오는 변수까지 견주게 했다. 임시 사본에서 지금 문서(실패), 기준을 만족하는 문서(통과), 설정 키가 두 변수 사이(실패), 변수 하나만(실패), 줄 없음(실패)을 확인했고, `extractCommands`가 AC 블록을 명령 5개로 나누는 것을 봤다.
 
 ## 의사결정 로그
 
