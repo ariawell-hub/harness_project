@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { cpSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { pathToFileURL } from 'node:url';
 import { validateSelfTest } from '../ci/selftest-result.ts';
 import { runSync } from '../lib/exec.ts';
 import { runLive } from '../selftest/live.ts';
@@ -1081,7 +1080,7 @@ g.unref();`;
     const script = path.join(tmp('harness-selftest-runner-'), 'run-it.ts');
     writeFileSync(
       script,
-      `import { runSelfTest } from ${JSON.stringify(pathToFileURL(path.join(HARNESS_ROOT, 'scripts/selftest/run.ts')).href)};
+      `import { runSelfTest } from ${JSON.stringify(path.join(HARNESS_ROOT, 'scripts/selftest/run.ts'))};
 const r = await runSelfTest({ harness: ${JSON.stringify(echoHarness())}, scenarioDir: ${JSON.stringify(dir)}, jobs: 2 });
 console.log(JSON.stringify(r.results.map((x) => [x.id, x.state])));
 `,

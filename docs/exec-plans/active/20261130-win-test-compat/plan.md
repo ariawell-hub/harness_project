@@ -2,7 +2,7 @@
 id: 20261130-win-test-compat
 issue: 286 # GitHub Issue 번호
 type: fix # 브랜치 접두어: feat | fix | chore | docs | refactor | test
-status: completed # draft | active | blocked | completed | abandoned
+status: active # draft | active | blocked | completed | abandoned
 size: medium # small | medium | large (4.3절)
 risk: normal # low | normal | high (10.1절)
 author: claude-code # claude-code | codex | <사람>
@@ -61,6 +61,9 @@ claimed_at: 2026-11-30T11:09:22+09:00 # new-task가 채운다
 - 2026-11-30 step0 구현(제작자 Windows PC). 고치기 전 worktree(`2f766ce`)에서 네 테스트를 골라 돌려 모두 실패했다(changes-collect 1건, record 2건, selftest 1건). 세 파일을 고친 뒤(`37206cf`) 이 PC에서 AC 1~6줄이 모두 종료 코드 0이었다. `test-effect`는 세 파일 모두 "base에서도 통과"(제품 코드를 바꾸지 않아서)라 예외 줄 세 개를 의사결정 로그에 붙였다.
 - 2026-11-30 Windows PC 확인(head `f6e0416`): 네 테스트 통과, `check` 통과
   - 전체 `check`: fmt·lint·test(1301초)·test-effect·doc-lint·bypass-scan·secret-scan 모두 통과. 네 테스트는 AC 1~3줄로 따로 돌려 통과했다(`37206cf`, 그 뒤 `f6e0416`까지 바뀐 것은 계획 파일뿐이다).
+- 2026-11-30 완료 처리(`489c9df`) 뒤 push. 구현 판정 1라운드(head `489c9df`): `review/claude` 승인(P2 1), `review/codex` 수정 요청(P1 1), `risk-gate`는 운영 단계의 보호 경로 변경이라 위험도 높음(제작자 head 승인 필요).
+  - F5(P1, codex)·F4(P2, claude): 완료 처리가 계획 폴더를 `completed/`로 옮겨 AC 마지막 줄이 없는 `active/` 경로를 읽어 실패한다. 받아들였다(같은 꼴의 선례 `20261121-owner-accept-p1`·`20261125-selftest-parallel`은 AC가 두 위치를 모두 받는다). AC 마지막 줄이 계획 파일을 있는 쪽(`active/`, 없으면 `completed/`)에서 읽고 두 폴더를 모두 비교에서 빼게 고쳤다. 임시 리포에서 완료 전(통과), 완료 뒤(통과), 완료 뒤 테스트 바뀜(실패)을 확인했다.
+  - AC는 계획 검증 승인에 묶여 있어 절차서 2절 "코드를 이미 올린 PR"대로 완료 처리와 코드 커밋을 되돌리는 커밋으로 PR을 계획만 남겨 다시 검증받는다. 승인 뒤 코드(`37206cf`와 같은 내용)를 다시 올리고, 이 PC에서 `check`를 다시 돌려 새 확인 줄을 적은 뒤 완료 처리한다.
 
 ## 의사결정 로그
 
