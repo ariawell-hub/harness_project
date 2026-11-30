@@ -44,6 +44,8 @@ claimed_at: 2026-11-30T10:28:00+09:00
   - F1(TD-14 상태 칸에 실측 환경이 없다): "환경은 그 계획"을 Windows 빌드와 Node·Git·Claude Code·codex 버전으로 바꿨다. 칸 너비를 넘지 않아 표의 diff는 여전히 TD-14 한 줄이다.
   - F2(완료 계획에 PR head의 `check` 결과가 없고 예고만 있다): "검증 결과"에 `check`를 돌린 커밋과 단계별 결과를 적었다.
 - 2026-11-30 판정 2라운드(head `5293b53`): `review/codex` 수정 요청(F1 해결, F2 남음: 지금 head의 `check` 결과가 커밋과 이어지지 않는다). 받아들였다. 결과를 적는 커밋은 head를 바꾸므로, `check`가 통과한 커밋(`5293b53`)을 적고 그 뒤에는 이 계획 파일만 바뀌는지 보는 `git diff --quiet` 명령을 "검증 결과"에 함께 적었다(PR #287의 Windows 확인 줄과 같은 방식).
+- 2026-11-30 판정 3라운드(head `da9facc`): `review/codex` 수정 요청(F2 남음: 이 계획 파일도 문서 검사 대상이라 계획 파일을 뺀 diff로는 지금 head의 `check` 통과를 알 수 없다). 결과를 적는 커밋이 head를 바꿔 같은 지적이 되풀이되므로 고치지 않고 반박했다(절차서 8절 형식, 근거는 head `da9facc`의 CI `check` 실행). 판정을 다시 돌렸고(4번째 판정) 검증자는 F2를 유지했다(지금 head의 CI 결과는 파일에서 확인할 수 없다). `pr-state`에 오래 열린 지적으로 나와 제작자에게 물었고, 제작자는 "남은 위험을 받아들인다"를 골랐다(PR 댓글로 승인).
+- 2026-11-30 PR #285가 병합되어(`b9560d7`) PR #288이 main보다 뒤처졌다. `origin/main`을 병합했다(`f3da027`, ADR-0005는 자동 병합, 충돌 없음).
 
 ## 의사결정 로그
 
@@ -66,4 +68,5 @@ claimed_at: 2026-11-30T10:28:00+09:00
 - `node scripts/harness.ts check`(이 PC, Windows. 모두 깨끗한 작업 트리):
   - `85e94bd`(첫 push head, #287 병합 뒤 main 포함): 통과. fmt·lint·test(1248초)·test-effect·doc-lint·bypass-scan·secret-scan.
   - `5293b53`(판정 1라운드 대응 head. TD-14 상태 칸에 환경을 더함): 통과. 같은 단계, test 1246초.
-  - 이 결과를 적은 뒤의 커밋은 이 계획 파일만 바꾼다. 문서 쪽 결과가 head에도 그대로인지는 `git diff --quiet 5293b53 HEAD -- . ':(exclude)docs/exec-plans/completed/20261130-td14-win-verify.md'`(종료 코드 0)로 본다. push 직전에도 `check`를 `&&`로 이어 돌린다.
+  - `da9facc`(판정 2라운드 대응 head. `5293b53`과 이 계획 파일만 다름): 통과. 같은 단계, test 1252초. 같은 head에서 CI 필수 체크 `check`도 통과했다.
+  - 그 뒤의 커밋(main 병합 `f3da027`과 이 줄들)도 push 직전에 같은 `check`를 `&&`로 이어 돌린다. 지금 head의 결과는 head에 묶인 CI `check` 상태로 본다(F2. 위 진행 로그의 경위).
