@@ -26,7 +26,7 @@ review_cycle: on-change
 ## 결정
 
 - **지원 OS**: 에이전트가 실행되는 머신은 macOS와 Windows 네이티브다. CI 러너는 Linux다.
-- **Windows 전제 조건**: Git for Windows(Git Bash 포함), Node 22.18 이상. 에이전트 CLI는 셸 없이 실행할 수 있는 네이티브 실행 파일(`.exe`)로 설치하거나 `harness.config.json`의 `agents.<도구>.cmd`에 `.exe` 경로를 적는다.
+- **Windows 전제 조건**: Git for Windows(Git Bash 포함), Node 22.18 이상. 에이전트 CLI는 셸 없이 실행할 수 있는 네이티브 실행 파일(`.exe`)로 설치하거나, 머신별 환경 변수 `HARNESS_CLAUDE_CMD`·`HARNESS_CODEX_CMD`에 `.exe` 경로를 지정한다(runner가 설정값보다 먼저 쓴다). `harness.config.json`의 `agents.<도구>.cmd`는 모든 머신이 함께 쓰므로, 한 머신의 Windows 경로를 적으면 다른 머신이 깨진다(Issue #284).
 - **명령 문자열의 셸**: step AC와 프로파일 표준 명령은 POSIX `sh` 문법 하나로 쓴다. macOS·Linux는 `/bin/sh`, Windows는 Git Bash로 실행한다. Git Bash를 찾지 못하면 실행하지 않는다(cmd.exe로 대신 실행하지 않는다). WSL의 `bash.exe`는 Windows 네이티브가 아니므로 쓰지 않는다.
 - **줄바꿈**: 텍스트 파일은 LF로 고정한다(`.gitattributes`의 `* text=auto eol=lf`). `.gitattributes`는 보호 경로다.
 - **L1 훅의 셸 방언**: 훅은 POSIX, PowerShell, cmd 방언을 해석한다. `powershell -Command`, `pwsh -c`, `-EncodedCommand`, `cmd /c` 안의 명령도 재귀로 본다. 명령 이름은 대소문자와 `.exe` 등 확장자를 무시하고 비교한다. Claude Code `PowerShell` 도구는 PowerShell로, Windows에서 그 밖의 셸 도구(Codex)는 형식을 실측하기 전이므로 POSIX와 PowerShell 두 방식으로 모두 판정해 하나라도 걸리면 막는다. runner의 Claude 세션은 Windows에서도 `Bash` 도구(Git Bash)만 쓴다.
@@ -56,3 +56,4 @@ review_cycle: on-change
 ## 검토 기록
 
 - 2026-11-12 (Issue #37): R8 검토. Git Bash 실행·WSL bash 거부(`lib/exec.ts`), `.cmd` 래퍼 거부(`runner/agents.ts`), PowerShell·cmd 방언과 Windows 규칙(`hooks/`), `.env` 하드 링크 대체(`commands/task.ts`), runner 권한 프로필의 `PowerShell` 거부가 그대로다. ADR 뒤 변경(#14~#34)은 Windows 결정과 무관하다. 결정 유효, 본문 수정 없음. Windows 실측은 여전히 TD-14.
+- 2026-11-30 (Issue #284): "Windows 전제 조건"에 머신별 환경 변수 `HARNESS_CLAUDE_CMD`·`HARNESS_CODEX_CMD`를 더했다(`runner/agents.ts`의 `resolveAgentCommand`, `lib/exec.ts`의 `envGet` 내보내기). 제작자 Windows PC에서 npm으로 설치한 Codex의 `codex.cmd`가 PATH에서 먼저 걸려 runner가 `--tool codex`로 시작하지 못했다(Issue #283 실측). `.cmd` 래퍼 거부는 그대로다.
