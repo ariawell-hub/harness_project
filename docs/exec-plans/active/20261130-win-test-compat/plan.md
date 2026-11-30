@@ -19,11 +19,11 @@ claimed_at: 2026-11-30T11:09:22+09:00 # new-task가 채운다
 수용 기준:
 
 1. 아래 네 테스트가 제작자 Windows PC에서 통과한다. 고친 뒤에도 같은 값과 같은 단언을 검증한다(`.skip`, 단언 삭제, 값 줄이기, 새 건너뛰기 조건을 쓰지 않는다).
-   - `scripts/test/changes-collect.test.ts` "changes-collect #257 (타): 255바이트 이름의 조각도 끝까지 모은다": Windows에서 본문(`if (longRoot)` 안)까지 돈다. 본문을 건너뛰면 테스트가 진단 줄(`t.diagnostic`)을 남기고, step0 AC가 그 줄이 없음을 본다.
+   - `scripts/test/changes-collect.test.ts` "changes-collect #257 (타): 255바이트 이름의 조각도 끝까지 모은다": Windows에서 본문(`if (longRoot)` 안)까지 돈다. 본문의 단언을 모두 마친 뒤에만 테스트가 진단 줄(`t.diagnostic`)을 남기고, step0 AC가 그 줄이 반드시 있는지 본다(건너뛰거나 이름 패턴이 어긋나 테스트가 돌지 않으면 실패한다).
    - `scripts/test/record.test.ts` "record-review(Issue #262): 예전 배열 꼴로 100,000자이던 목록은 …(계획 검증 F7)"과 "… 100,000자인 목록을 나눈 값도 범위 구분이 남는다 …(계획 검증 F9)": 100,000자 넘는 `--round-changed` 값을 그대로 `record-review`에 준다.
    - `scripts/test/selftest.test.ts` "runSelfTest: 결과를 쓰고 스스로 끝난 자식의 손자가 stdout·stderr를 쥐고 있어도 실행기 프로세스는 보고서를 낸 뒤 끝난다".
 2. Linux(CI의 `check`)에서도 네 테스트가 지금처럼 통과하고, `record.test.ts`는 Linux에서 지금처럼 인자를 명령줄로 넘긴다(바뀌는 것은 Windows에서 명령줄 상한을 넘을 때뿐이다). 그 판정은 `record.test.ts`의 `needsArgvFile(platform, args)` 하나에 두고 단위 테스트로 확인한다(`linux`·`darwin`은 100,000자에도 거짓, `win32`는 30,000자를 넘을 때만 참).
-3. 제작자 Windows PC에서 `node scripts/harness.ts check`가 통과한다.
+3. 제작자 Windows PC에서 `node scripts/harness.ts check`가 통과한다. 1과 3은 구현한 환경과 관계없이 구현한 head를 제작자 Windows PC에서 돌려 확인하고, 그 결과 줄이 진행 로그에 있어야 step을 완료한다(step0 작업 7과 AC 마지막 줄).
 4. 제품 코드(`scripts/` 아래 테스트 밖)는 바꾸지 않는다.
 
 ## 범위 / 비범위
@@ -52,6 +52,9 @@ claimed_at: 2026-11-30T11:09:22+09:00 # new-task가 채운다
 
 - 2026-11-30 접수: Issue #283의 실측 중 main 체크아웃의 전체 `check`가 test 단계에서 실패했다(1285초). `check` 로그는 끝부분만 담아(TD-14의 #99 발견) 전체 목록을 TAP으로 따로 받았다: 실패 4건(위 수용 기준 1). 제작자에게 물었고(에이전트가 찾은 일) "Issue 등록 후 바로 고친다"를 골랐다. 봇이 Issue #286을 등록했다.
 - 2026-11-30 사전 실험(리포 밖, 스크래치 폴더의 로컬 클론. 리포 파일은 고치지 않았다): 아래 "의사결정 로그"의 세 방법을 넣고 이 PC에서 네 테스트만 골라 돌려 모두 통과했다. 255바이트 테스트는 사본에 `assert.ok(longRoot)`를 더해 본문이 도는 것도 봤고, 고치기 전 원본은 실패했다. 빈 리포에서 237자 이름 파일의 `git add`가 `Filename too long`(종료 코드 128)으로 실패하고 `core.longpaths=true`를 켜면 커밋까지 되는 것도 봤다.
+- 2026-11-30 계획 검증 1라운드(head `4403041`): `review/claude` 승인, `review/codex` 수정 요청(P1 2). 모두 받아들였다.
+  - F1(P1, Windows 검증이 step 완료 조건이 아니다. Linux에서 구현해도 AC가 모두 통과한다): step0에 작업 7(구현한 head를 제작자 Windows PC에서 확인하고 정한 꼴의 줄을 진행 로그에 적는다)과 그 줄을 보는 AC, 금지사항을 더했다. 수용 기준 3에 같은 조건을 적었다.
+  - F2(P1, 이름 패턴이 어긋나거나 본문을 건너뛰어도 AC가 통과한다): "건너뛰면 진단 줄, AC는 없음을 본다"를 "본문 단언을 모두 마친 뒤에만 진단 줄, AC는 반드시 있음을 본다"로 바꿨다.
 
 ## 의사결정 로그
 
