@@ -57,6 +57,8 @@ claimed_at: 2026-11-30T11:09:22+09:00 # new-task가 채운다
   - F2(P1, 이름 패턴이 어긋나거나 본문을 건너뛰어도 AC가 통과한다): "건너뛰면 진단 줄, AC는 없음을 본다"를 "본문 단언을 모두 마친 뒤에만 진단 줄, AC는 반드시 있음을 본다"로 바꿨다.
 - 2026-11-30 계획 검증 2라운드(head `88805a0`): `review/claude` 승인, `review/codex` 수정 요청(F1·F2 해결, 새 F3). F3(P1, 앞 커밋의 Windows 통과 기록으로 새 구현이 통과한다)을 받아들였다. AC 마지막 줄이 진행 로그의 마지막 확인 줄에서 커밋을 읽어, 그 커밋이 있고 지금 head와 세 테스트 파일이 같을 때만 통과하게 했다. 임시 리포에서 기록 뒤 로그만 바뀜(통과), 기록 뒤 테스트 바뀜(실패), 없는 커밋(실패), 기록 없음(실패)을 확인했다.
 - 2026-11-30 계획 검증 3라운드(head `5fb4ff8`): `review/claude` 승인, `review/codex` 수정 요청(F3 남음: 세 파일만 견주면 main 병합으로 공용 도우미 `scripts/test/helpers.ts`가 바뀌어도 통과한다). 받아들였다. 확인한 커밋과 head 사이에 계획 폴더 밖 변경이 하나도 없을 때만 통과하게 좁혔다(`git diff --quiet "$sha" HEAD -- . ':(exclude)<계획 폴더>/'`). 임시 리포에서 계획 폴더만 바뀜(통과), 공용 도우미 바뀜(실패)을 확인했다.
+- 2026-11-30 계획 검증 4라운드(head `2f766ce`): 두 검증자 승인(G1 해시 `465e8fca883e`).
+- 2026-11-30 step0 구현(제작자 Windows PC). 고치기 전 worktree(`2f766ce`)에서 네 테스트를 골라 돌려 모두 실패했다(changes-collect 1건, record 2건, selftest 1건). 세 파일을 고친 뒤(`37206cf`) 이 PC에서 AC 1~6줄이 모두 종료 코드 0이었다. `test-effect`는 세 파일 모두 "base에서도 통과"(제품 코드를 바꾸지 않아서)라 예외 줄 세 개를 의사결정 로그에 붙였다.
 
 ## 의사결정 로그
 
@@ -65,6 +67,9 @@ claimed_at: 2026-11-30T11:09:22+09:00 # new-task가 채운다
 - 결정: `selftest.test.ts`가 만드는 스크립트의 import 경로를 `pathToFileURL(…).href`로 쓴다. / 이유: Windows 절대 경로(`C:\…`)는 ESM 지정자로 쓸 수 없다. 같은 꼴의 다른 테스트(`standard-signal.test.ts`, `verify-playwright.test.ts`)가 이미 이렇게 쓴다.
 - 결정: 위험도 normal, step 하나. / 이유: 테스트 코드만 바꾸고 검사·권한을 바꾸지 않는다. 세 파일 모두 작은 변경이다.
 - 결정: R5 `test-effect`는 이 변경의 세 파일을 변경 전 코드에서 돌리면 Linux에서 통과한다(제품 코드를 바꾸지 않으므로). 구현 때 `test-effect`가 낸 예외 줄을 그대로 이 로그에 붙이고 사유를 적는다. / 이유: 절차서 3절의 "테스트만 리팩터했다면 예외 줄" 경우다. 실효성은 Windows PC에서 고치기 전 실패·고친 뒤 통과로 확인해 진행 로그에 적는다.
+- test-effect 예외: `scripts/test/changes-collect.test.ts` @ `40a07da652d93f26b072f4421bb916c0cfa8c113` — 사유: 제품 코드를 바꾸지 않고 시험용 리포에 `core.longpaths`를 켜 Windows에서도 255바이트 테스트 본문이 돌게 했다(고치기 전 Windows 실패, 고친 뒤 통과를 진행 로그에 적었다)
+- test-effect 예외: `scripts/test/record.test.ts` @ `f77fc754b053a4dd384fa2823e5fdb091955ed3d` — 사유: 제품 코드를 바꾸지 않고 Windows에서 명령줄 상한을 넘는 인자만 파일로 넘기게 했다(고치기 전 Windows `ENAMETOOLONG` 2건, 고친 뒤 통과를 진행 로그에 적었다)
+- test-effect 예외: `scripts/test/selftest.test.ts` @ `f7913e0b2ce0670dfb79c8b80dd60421713d1bd0` — 사유: 제품 코드를 바꾸지 않고 만든 스크립트의 import를 `pathToFileURL`로 바꿨다(고치기 전 Windows `ERR_UNSUPPORTED_ESM_URL_SCHEME`, 고친 뒤 통과를 진행 로그에 적었다)
 
 ## 발견 사항
 
