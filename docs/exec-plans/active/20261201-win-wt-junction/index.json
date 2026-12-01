@@ -1,0 +1,10 @@
+{
+  "plan": "20261201-win-wt-junction",
+  "steps": [
+    {
+      "step": 0,
+      "name": "wt-junction",
+      "status": "pending"
+    }
+  ]
+}

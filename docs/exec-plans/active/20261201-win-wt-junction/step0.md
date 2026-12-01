@@ -1,0 +1,56 @@
+# Step 0: wt-junction
+
+## 읽어야 할 파일
+
+- `ARCHITECTURE.md`, `docs/harness/architecture.md`
+- 계획 `docs/exec-plans/active/20261201-win-wt-junction/plan.md`의 수용 기준·비범위·의사결정 로그
+- `scripts/runner/run.ts`의 `cleanupMerged`, `insideDir`, 맨 위 `node:fs` import
+- `scripts/commands/start.ts`에서 `cleanupMerged`를 부르고 결과를 출력하는 자리(읽기만)
+- `scripts/lib/git.ts`의 `gitTry`(돌려주는 `ok`·`stderr`), `isClean`(읽기만)
+- `scripts/test/cleanup.test.ts`의 `merged`와 두 테스트, `scripts/test/helpers.ts`의 `tmp`·`gitInit`·`sh`·`write`·`commitAll`
+- `docs/harness/workflow.md` 1절의 "`start`는 병합된 worktree를 지우지만" 줄, 5절 "변경 조각"
+
+## 작업
+
+테스트를 먼저 쓰고, 구현 전에 실패하는 것을 확인해 계획의 진행 로그에 적는다(R5). 이 PC(Windows)에서는 수용 기준 2의 테스트도 구현 전에 실패하는지(폴더가 남는다) 본다.
+
+1. **테스트**: `scripts/test/cleanup.test.ts`에 더한다. 시험용 리포는 `tmp()` 아래에 만들고, `node_modules/`를 `.gitignore`에 넣어 커밋한다(그래야 `isClean`이 참이다). 링크는 `symlinkSync(대상, 경로, 'junction')`으로 만든다(Windows는 junction, macOS·Linux는 심볼릭 링크). 실제 `process.platform`이나 전역 설정을 바꾸지 않는다.
+   - 수용 기준 1(`unlinkNodeModulesLinks`): worktree 대신 `tmp()` 폴더 하나에 다음을 만든다.
+     - `node_modules/.pnpm/a@1/node_modules/a/index.js`(일반 파일)
+     - 링크 `node_modules/a` → `node_modules/.pnpm/a@1/node_modules/a`
+     - 링크 `node_modules/.pnpm/b@1/node_modules/a` → 같은 대상
+     - 링크 `node_modules/out` → 그 폴더 밖 다른 `tmp()` 폴더(안에 `keep.txt`)
+     - 링크 `packages/p/node_modules/x` → `node_modules/.pnpm/a@1/node_modules/a`
+     - 링크 `src/link` → `node_modules/.pnpm/a@1/node_modules/a`(`node_modules` 밖)
+     - 일반 파일 `node_modules/plain.txt`
+     - 단언: 돌려준 수가 4, 네 링크 경로가 `lstat`으로 없다, `index.js`·`keep.txt`·`plain.txt`가 그대로 있다, `src/link`는 링크로 남는다. `node_modules`가 없는 폴더에서는 0이고 오류가 없다.
+   - 수용 기준 2: 병합된 worktree 하나에 위의 `node_modules/a`, `.pnpm/b@1/node_modules/a`, `packages/p/node_modules/x` 링크를 만들고 `cleanupMerged(main, {} as HarnessConfig, locals, main, 'win32')`를 부른다. 돌려준 목록이 `[worktree]`, 폴더가 없다, `git branch --list <브랜치>` 출력이 비었다.
+   - 수용 기준 3: 병합된 worktree 하나에 `node_modules/a` 링크를 만들고 `git worktree lock`으로 잠근 뒤 `cleanupMerged(main, {} as HarnessConfig, locals, main, 'darwin')`를 부른다. 출력은 기존 테스트처럼 `process.stdout.write`를 잠시 바꿔 모은다. 단언: 돌려준 목록이 빈 배열, 폴더와 브랜치가 남았다, 출력에 `남김`·그 worktree 경로·`git worktree remove 실패`·브랜치 이름이 모두 든 줄이 있다, `node_modules/a`가 링크로 남았다.
+   - 기존 두 테스트는 고치지 않는다(수용 기준 4).
+2. **구현**: `scripts/runner/run.ts`
+   - `unlinkNodeModulesLinks(worktree: string): number`를 내보낸다. `readdirSync(dir, { withFileTypes: true })`로 돌며 `isSymbolicLink()`면 따라 들어가지 않는다. 지금 폴더가 이름이 `node_modules`인 폴더이거나 그 아래면 `unlinkSync`로 풀고 센다. 링크가 아닌 폴더면 들어간다(들어가는 폴더가 `node_modules`면 그 아래는 모두 "안"이다). 이름이 `.git`인 항목은 건너뛴다. 시작 폴더가 없으면 0. 함수 위 주석에 왜 필요한지(Git for Windows의 `git worktree remove`가 pnpm junction에서 멈춘다, Issue #293)와 링크를 따라가지 않고 링크만 푼다는 것을 적는다.
+   - `cleanupMerged`에 다섯째 인자 `platform: NodeJS.Platform = process.platform`을 더한다. `win32`면 `git worktree remove` 바로 앞에서 `unlinkNodeModulesLinks(l.worktree)`를 부른다.
+   - `git worktree remove`가 실패하면 `log`로 한 줄을 남긴다: `- 남김: <worktree> — git worktree remove 실패: <stderr의 첫 줄(공백 정리)>. 고치는 법: 그 폴더를 쓰는 프로그램(터미널·편집기)을 닫고 start를 다시 실행한다. git worktree list에서 빠진 채 폴더가 남았으면 폴더와 브랜치 <브랜치>는 제작자가 지운다(R14)`. 돌려준 목록·브랜치 삭제·`worktree prune`은 지금과 같다.
+   - `start.ts`와 runner의 호출(`cleanupMerged(main…, cfg, locals)`)은 바꾸지 않는다(기본값을 쓴다).
+3. **문서**
+   - `docs/harness/workflow.md` 1절의 "`start`는 병합된 worktree를 지우지만" 줄에 한 문장을 더한다: `git worktree remove`가 실패하면(Windows에서 다른 프로그램이 폴더를 쓰는 중 등) "남김"과 git의 이유, 고치는 법을 출력한다.
+   - 변경 조각 `docs/harness/changes/20261201-win-wt-junction-s0.md`(`## CHANGELOG`에 한 줄. 설계서는 고치지 않으므로 `## 설계서 변경 이력`을 두지 않는다).
+4. **확인**: AC와 `node scripts/harness.ts check`.
+
+## Acceptance Criteria
+
+```bash
+node --test scripts/test/cleanup.test.ts
+grep -qE '^- .*node_modules' docs/harness/changes/20261201-win-wt-junction-s0.md
+grep -F '`start`는 병합된 worktree를 지우지만' docs/harness/workflow.md | grep -qF 'git worktree remove'
+node scripts/harness.ts doc-lint
+```
+
+## 금지사항
+
+- 링크가 아닌 파일·폴더를 지우는 코드(`rmSync`, `rmdirSync`, `git worktree remove --force`)를 넣지 마라. 이유: 지우는 것은 지금처럼 git이 한다. 하네스가 직접 재귀 삭제하면 R14의 범위가 넓어진다(의사결정 로그).
+- 링크를 따라 들어가지 마라(`statSync`, `realpathSync`로 대상 판단 금지). 이유: worktree 밖을 가리키는 링크가 있으면 밖의 파일을 건드릴 수 있다.
+- macOS·Linux에서 링크를 풀지 마라. 이유: 계획의 의사결정 로그(그 플랫폼의 동작과 비용을 그대로 둔다).
+- 기존 `cleanupMerged` 테스트와 `scripts/selftest/`를 고치지 마라. 이유: 수용 기준 4, 자체 테스트 파일을 고치면 `harness-guard`가 검사 약화로 본다.
+- 이미 남은 고아 폴더·브랜치를 지우는 코드를 넣지 마라. 이유: 계획의 비범위.
+- 계획 검증 승인 전에 구현하지 마라. 이유: 절차서 2절.
