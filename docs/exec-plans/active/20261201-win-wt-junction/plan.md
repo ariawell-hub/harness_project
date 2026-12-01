@@ -83,6 +83,8 @@ claimed_at: 2026-12-01T12:00:23+09:00 # new-task가 채운다
   - F1(초기화된 서브모듈 안의 추적 링크는 `keep`에 나오지 않는다): 초기화된 서브모듈이 있는 worktree는 링크를 풀지 않는다고 정했다. 임시 저장소에서 git이 그런 worktree를 `working trees containing submodules cannot be moved or removed`(종료 코드 128)로 거부하는 것을 확인했다. 서브모듈 테스트를 넣었다.
   - F5(Windows는 추적 링크를 일반 파일로 체크아웃해 `keep` 없이도 통과한다): 넣은 `unlinkLinks`가 받은 `keep`에 그 경로가 있는지 단언한 뒤 실제 함수를 부른다고 정했다.
   - F6(마지막 `worktree prune`을 확인하지 않는다): 바로 prune되는 오래된 등록을 두고 정리 뒤 사라졌는지 단언한다고 정했다. `--no-checkout`으로 만든 등록의 `.git` 파일과 빈 폴더를 지우면 `git worktree prune`이 바로 지우는 것을 임시 저장소에서 확인했다.
+- 2026-12-01 계획 검증 3라운드(head `1fe2a6d`): `review/claude` 승인, `review/codex` 수정 요청(P1 1). F1~F6은 해결로 판정됐다. 받아들였다.
+  - F7(서브모듈 테스트의 `sub/node_modules`가 상위 `.gitignore`를 따르지 않아 worktree가 깨끗하지 않고 링크 준비 분기에 닿지 못한다): 서브모듈 원본에 `node_modules/`를 무시하는 `.gitignore`를 커밋하고, 정리 전에 worktree의 `git status --porcelain`이 비었음을 단언한다고 적었다.
 
 ## 의사결정 로그
 
