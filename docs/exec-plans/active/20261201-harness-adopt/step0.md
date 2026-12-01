@@ -55,10 +55,17 @@ export interface ProjectFacts {
 export class DetectError extends Error {}
 
 export function detectProject(root: string): ProjectFacts;
+
+/** 대상 리포에서 git을 부른다: `git --no-optional-locks -c core.fsmonitor=false <args>`. 결과는 `gitTry`와 같은 꼴 */
+export function targetGit(
+  args: string[],
+  root: string,
+): { ok: boolean; stdout: string; stderr: string; code: number };
 ```
 
 규칙:
 
+- **대상의 git 호출**: 이 모듈(과 step2·3)이 대상에서 부르는 git 명령은 모두 `targetGit`으로 부른다. `--no-optional-locks`는 조회 명령이 인덱스를 다시 쓰지 않게 하고, `-c core.fsmonitor=false`는 대상의 리포 설정이 정한 fsmonitor 프로그램을 실행하지 않게 한다(원장 F3·F5).
 - **파일 목록**은 `git ls-files -z`(추적 파일)로만 얻는다. 파일 시스템을 걷지 않는다. 이유: `node_modules`·빌드 산출물·`.env`를 보지 않고, 큰 리포에서도 시간이 정해진다. 루트가 git 리포가 아니면 `DetectError`를 던진다(문구에 경로).
 - **스택**: 루트의 추적 파일로 본다. `package.json` → node, `pyproject.toml`·`requirements.txt`·`setup.py`·`Pipfile` → python, `go.mod` → go, `Cargo.toml` → rust, `pom.xml`·`build.gradle`·`build.gradle.kts` → java, 루트의 `*.csproj`·`*.sln` → dotnet, `composer.json` → php, `Gemfile` → ruby.
 - **Node**(`package.json`이 있을 때만, 아니면 `null`):
@@ -86,6 +93,7 @@ export function detectProject(root: string): ProjectFacts;
 - 원격: https·scp 꼴·ssh URL과 `.git`이 있고 없는 꼴, GitHub이 아닌 원격(`https://gitlab.com/a/b.git`)은 `null`, 원격 없음은 `null`.
 - 기본 브랜치: 원격 없이 `git symbolic-ref HEAD`의 브랜치 이름(테스트에서 `git checkout -b trunk` 뒤 `trunk`).
 - `package.json`이 JSON 객체가 아니면(`[]`, 깨진 JSON) `DetectError`. git 리포가 아닌 폴더도 `DetectError`.
+- `targetGit`: 리포 설정에 `core.fsmonitor`를 둔 리포에서 `targetGit(['config', 'core.fsmonitor'], root)`의 출력이 `false`다(명령줄의 설정이 이긴다). `detectProject`를 불러도 대상의 `git status --porcelain --ignored` 출력과 최상위 파일 목록이 그대로다.
 
 ### 3. 변경 조각
 

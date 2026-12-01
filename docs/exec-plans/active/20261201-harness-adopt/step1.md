@@ -7,6 +7,7 @@
 - `scripts/lib/config.ts`(`HarnessConfig`, `CommandDef`, `StandardName`, `STANDARD_COMMANDS`, `loadConfig`의 검사)
 - `scripts/commands/init.ts`(프로파일을 병합하는 차례: 설정 위에 `profile.config`를 덮어쓰고 `profile`·`profileVersion`을 적는다)
 - `harness.config.json`, `profiles/web/profile.json`, `profiles/web/README.md`("표준 명령", "테스트 실효성 검사")
+- `scripts/gates/risk-gate.ts`(`assessRisk`: 맞는 glob 가운데 가장 높은 등급을 쓴다)
 
 ## 작업
 
@@ -59,8 +60,9 @@ export function adoptConfig(i: AdoptConfigInput): Json;
 5. `riskPaths`: 웹 프로파일의 목록에서
    - `src/**`(normal) 항목을 `facts.sourceDirs`마다 `<폴더>/**`(normal) 항목으로 바꾼다(소스 폴더가 없으면 뺀다).
    - `pnpm-lock.yaml`(normal) 항목을 `facts.node?.lockfile`(normal)로 바꾼다(없으면 뺀다).
-   - `facts.highRiskGlobs`를 high 항목으로 끝에 더한다(같은 glob이 이미 있으면 더하지 않는다).
+   - `facts.highRiskGlobs`를 high 항목으로 끝에 더한다.
    - 나머지 항목(`docs/**` low, 일반 high 항목)은 그대로 둔다.
+   - 마지막으로 같은 glob이 여럿이면 하나로 합치고 등급은 그 가운데 가장 높은 것(low < normal < high)으로 한다. 자리는 처음 나온 곳이다. 이유: 최상위 `security/`처럼 소스 폴더이면서 높은 위험 폴더인 곳이 normal로만 남으면 `risk-gate`가 그 경로의 변경을 normal로 본다(원장 F7. `risk-gate`는 맞는 glob 가운데 가장 높은 등급을 쓰므로 다른 glob끼리의 겹침은 문제가 아니다).
 6. `protectedPaths`: 템플릿의 목록에 `facts.toolConfigs` 가운데 없는 것을 끝에 더한다. 이유: 검사 결과를 정하는 설정은 템플릿의 `tsconfig.json`·`.prettierrc`처럼 보호 경로다(설정을 바꿔 검사를 약화하는 길, R4).
 7. `testEffect`: `facts.node`의 의존성에 `vitest`가 있고 `facts.testGlobs`가 비어 있지 않으면 웹 프로파일의 `testEffect`에서 `files`만 `facts.testGlobs`로 바꾼다. 아니면 `null`(래퍼가 Vitest 전용이다, `profiles/web/README.md`).
 8. `ci`: 템플릿의 `ci`에서 `repro: null`(템플릿의 재현 설정은 이 리포의 `scripts/test`와 `node --test`용이다). 나머지(`requiredChecks`, `recorderAppId`, `recorderBot`, `environments`)는 그대로.
@@ -75,7 +77,7 @@ export function adoptConfig(i: AdoptConfigInput): Json;
 - npm(lockfile 있음·없음), yarn classic, yarn berry의 `setup`과 실행 꼴. npm 기본 `test` 스크립트는 `null`. scripts에 `lint`가 없고 `eslint`만 있으면 `X('eslint') .`.
 - Node가 아닌 프로젝트(`node: null`): 일곱 명령이 모두 `null`, `testEffect: null`, `deps.lockfiles: []`.
 - `stage`, `profile`, `profileVersion`, `github`(`owner`·`bot` 인자와 기본값, `collaborators: []`, `dismissStaleSince` 없음, `defaultBranch`), `ci.repro: null`과 나머지 `ci` 값이 템플릿과 같음.
-- `riskPaths`: `src/**`가 소스 폴더들로 바뀌고, lockfile 항목이 바뀌거나 빠지고, 높은 위험 glob이 high로 더해지고 이미 있는 glob은 겹치지 않는다.
+- `riskPaths`: `src/**`가 소스 폴더들로 바뀌고, lockfile 항목이 바뀌거나 빠지고, 높은 위험 glob이 high로 더해진다. 같은 glob은 한 번만 있다. 소스 폴더와 높은 위험 폴더가 같은 최상위 `security/`는 `security/**` 한 항목이 high다. 그 설정으로 `assessRisk`(`scripts/gates/risk-gate.ts`)가 `security/x.ts`를 바꾼 변경을 high로 판정한다(임시 git 리포에서).
 - `protectedPaths`: 템플릿 목록이 그대로 앞에 있고 도구 설정 파일이 겹치지 않게 뒤에 붙는다.
 - `testEffect`: vitest + 테스트 glob이면 `files`만 바뀌고, vitest가 없거나 테스트 glob이 비면 `null`.
 - 결과를 임시 폴더에 `harness.config.json`으로 써서 `loadConfig`가 통과한다(위 경우들 모두).

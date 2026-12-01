@@ -36,11 +36,13 @@ export interface TodoItem {
 export function todoItems(plan: AdoptPlan): TodoItem[];
 export function renderSetupDoc(plan: AdoptPlan, items: TodoItem[], when: string): string;
 export function renderCheck(r: PostCheck): string;
-export interface PostCheck {
-  config: string | null;
-  docLint: string[];
-  codeowners: string[];
+/** 검사마다 하나. 검사 함수가 예외를 던졌으면 ok: false이고 lines에 `예외: <메시지>` 한 줄 */
+export interface CheckResult {
+  name: 'config' | 'doc-lint' | 'codeowners';
+  ok: boolean;
+  lines: string[];
 }
+export type PostCheck = CheckResult[];
 ```
 
 - `docs/harness-setup.md`는 늘 만든다(`create`. 이미 있으면 `skip-exists`이고 사람 할 일은 출력으로만 낸다). frontmatter는 `status: active`, `related_code: [harness.config.json]`, `review_cycle: on-change`.
@@ -54,7 +56,8 @@ export interface PostCheck {
 
 ### 3. 적용 뒤 점검과 출력 (`scripts/adopt/apply.ts`)
 
-- 쓰기가 끝난 뒤(dry-run이 아닐 때) 대상에서 `loadConfig`, `docLint`, `codeownersProblems(…, { missingOk: true })`를 함수로 부른다(대상의 명령을 실행하지 않는다). 결과를 `renderCheck`로 만들어 `docs/harness-setup.md` 끝에 덧붙인다. 오류 문구는 코드 블록 안에 넣는다(링크로 읽히지 않게). 점검 오류가 있어도 종료 코드는 0이다(사람 할 일이다).
+- 쓰기가 끝난 뒤(dry-run이 아닐 때) 대상에서 `loadConfig`, `docLint`, `codeownersProblems(…, { missingOk: true })`를 함수로 부른다(대상의 명령을 실행하지 않는다). 검사마다 따로 `try`로 감싸, 검사 함수가 던진 예외(예: 대상 문서의 잘못된 퍼센트 인코딩 링크에서 `decodeURIComponent`가 던지는 `URIError`)도 그 검사의 실패 결과(`예외: <메시지>`)로 모은다. `loadConfig`가 실패하면 설정이 필요한 나머지 두 검사는 `설정을 읽지 못해 건너뛰었다`로 적는다(원장 F8).
+- 결과를 `renderCheck`로 만들어 `docs/harness-setup.md` 끝에 덧붙인다. 오류 문구는 코드 블록 안에 넣는다(링크로 읽히지 않게). 점검이 실패하거나 예외가 나도 사람 할 일 문서는 끝까지 쓰고 종료 코드는 0이다(사람 할 일이다).
 - 출력: step2의 출력 뒤에 사람 할 일 섹션별 항목 수와 각 항목의 한 줄, 그리고 `사람 할 일: <대상>/docs/harness-setup.md`(dry-run이면 `적용하면 docs/harness-setup.md에 적는다`). 적용했으면 점검 결과 요약(`doc-lint: 통과` 또는 `doc-lint: 오류 N건`).
 
 ### 4. 테스트 `scripts/test/adopt-docs.test.ts`(새 파일, 먼저 쓴다)
@@ -65,6 +68,7 @@ export interface PostCheck {
 - 이미 있는 문서: `AGENTS.md`는 원래 바이트로 끝난다. `@AGENTS.md`가 없는 `CLAUDE.md`는 템플릿 `CLAUDE.md`로 시작하고 원래 바이트로 끝난다. `@AGENTS.md`가 있는 `CLAUDE.md`·이미 있는 `ARCHITECTURE.md`는 바이트가 그대로다. `docs/index.md`는 원래 바이트로 시작하고 `## 하네스` 절이 있다.
 - 줄 수 상한을 넘는 `AGENTS.md`(200줄): 사람 할 일에 그 항목이 있다.
 - 프로젝트 문서가 doc-lint를 어긴다(`docs/guide.md`, frontmatter 없음): 종료 0, `적용 직후 점검`에 그 파일 이름이 있다.
+- 검사 함수가 예외를 던진다(원장 F8): 추적된 `notes.md`에 잘못된 퍼센트 인코딩 링크(`[x](a%E0%A4%A.md)`)가 있는 대상에 적용하면 종료 0이고, `docs/harness-setup.md`가 섹션 1~4와 `적용 직후 점검`까지 있고, 점검에 doc-lint의 `예외:` 줄이 있으며, 나머지 검사(설정, CODEOWNERS)의 결과도 있다.
 - Python 프로젝트(`package.json` 없음): 사람 할 일에 스택 `python`과 표준 명령 채우기 항목이 있고 ESLint 항목이 없다.
 - npm 프로젝트: 의존성 통제 항목이 있고 설치 정책(pnpm) 항목이 없다. `type`이 없으면 Node 경고 항목이 있고 `type: module`이면 없다. 기본 브랜치가 `trunk`면 워크플로 항목이 있다. 원래 `scripts/`가 있으면 보호 경로 항목이 있다.
 - dry-run: 대상의 모든 파일이 그대로이고, 출력에 섹션 1~4의 항목과 `적용하면 docs/harness-setup.md에 적는다`가 있다.
