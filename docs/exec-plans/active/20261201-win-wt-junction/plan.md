@@ -85,6 +85,11 @@ claimed_at: 2026-12-01T12:00:23+09:00 # new-task가 채운다
   - F6(마지막 `worktree prune`을 확인하지 않는다): 바로 prune되는 오래된 등록을 두고 정리 뒤 사라졌는지 단언한다고 정했다. `--no-checkout`으로 만든 등록의 `.git` 파일과 빈 폴더를 지우면 `git worktree prune`이 바로 지우는 것을 임시 저장소에서 확인했다.
 - 2026-12-01 계획 검증 3라운드(head `1fe2a6d`): `review/claude` 승인, `review/codex` 수정 요청(P1 1). F1~F6은 해결로 판정됐다. 받아들였다.
   - F7(서브모듈 테스트의 `sub/node_modules`가 상위 `.gitignore`를 따르지 않아 worktree가 깨끗하지 않고 링크 준비 분기에 닿지 못한다): 서브모듈 원본에 `node_modules/`를 무시하는 `.gitignore`를 커밋하고, 정리 전에 worktree의 `git status --porcelain`이 비었음을 단언한다고 적었다.
+- 2026-12-01 계획 검증 4라운드(head `1a44e4e`): 두 검증자 승인(해시 `e82b87ade246`). 지적 7건 모두 해결.
+- 2026-12-01 step0 구현(TDD, 이 PC Windows):
+  - 테스트를 먼저 썼다. 구현 전에는 `unlinkNodeModulesLinks`가 없어 파일을 불러오지 못했다. 그 함수만 빈 대역(`-1`)으로 바꾼 사본으로 돌리면 기존 2개는 통과하고 새 6개가 모두 실패했다. 수용 기준 2의 첫 테스트는 이 PC에서 고치기 전 코드로 worktree를 지우지 못했다(돌려준 목록 `[]`, 폴더 남음).
+  - 구현 뒤 `node --test scripts/test/cleanup.test.ts` 8개 통과, `lint` 통과, step0 AC 4줄 모두 종료 코드 0.
+  - 변형 확인(구현을 잠시 바꿔 돌리고 되돌렸다): `keep`을 넘기지 않으면 추적 링크 테스트, 서브모듈 확인을 빼면 서브모듈 테스트, 잠금 확인을 빼면 win32 잠금 테스트, 링크를 풀기 전에 따라 들어가면 `unlinkNodeModulesLinks` 테스트, `git worktree remove` 실패 출력을 빼면 잠금 테스트 2개와 서브모듈 테스트, 마지막 `worktree prune`을 빼면 링크 준비 오류 테스트가 실패했다.
 
 ## 의사결정 로그
 
@@ -102,6 +107,8 @@ claimed_at: 2026-12-01T12:00:23+09:00 # new-task가 채운다
 
 <!-- 예상과 달랐던 것 → 처리: [문서](경로) | #Issue | TD-N | 해당 없음 -->
 
+- 이미 고아가 된 폴더와 로컬 브랜치(`docs/20261130-td14-win-verify`, `-2`)는 등록이 지워져 고친 뒤의 `start`도 찾지 못한다. 세션의 `git branch -D`는 L1 훅(R14)이 막는다. → 처리: 해당 없음(비범위. 제작자가 지운다)
+
 ## 열린 질문
 
 <!-- 선택지 + 추천안 (9.1절) -->
@@ -112,13 +119,13 @@ claimed_at: 2026-12-01T12:00:23+09:00 # new-task가 채운다
 
 <!-- 어떤 명령·증거로 수용 기준을 확인하는가 -->
 
-- step0 AC: `node --test scripts/test/cleanup.test.ts`, 변경 조각과 절차서 줄의 `grep`, `doc-lint`.
-- 제작자 PC(Windows): 수용 기준 2의 첫 테스트가 고치기 전 코드에서 실패하는지(폴더가 남는다) 구현 전에 확인해 진행 로그에 적는다.
-- 전체 `check`: push 직전 로컬(`&&`)과 PR의 필수 체크.
+- step0 AC: `node --test scripts/test/cleanup.test.ts`, 변경 조각과 절차서 줄의 `grep`, `doc-lint`. 결과: 4줄 모두 종료 코드 0(진행 로그).
+- 제작자 PC(Windows): 수용 기준 2의 첫 테스트가 고치기 전 코드에서 실패하고(폴더가 남는다) 고친 뒤 통과했다(진행 로그).
+- 전체 `check`: push 직전 로컬(`&&`)과 PR의 필수 체크가 head마다 본다. 계획 파일에 head별 결과를 적지 않는다(적는 커밋이 head를 바꾼다. PR #288 F2의 경위).
 
 ## 다음 할 일
 
 <!-- 인수인계: 세션이 끊겨도 이어 갈 수 있게 -->
 
-- 계획 검증(G1)을 받는다. 승인 뒤 step0을 구현한다.
+- 구현 판정을 받고, 위험도 높음이라 `pr-ready`로 제작자 승인을 요청한다.
 - 병합 뒤 이 PC의 다음 `start`가 이 PR의 worktree(pnpm junction이 있다)를 지우는지 본다.
