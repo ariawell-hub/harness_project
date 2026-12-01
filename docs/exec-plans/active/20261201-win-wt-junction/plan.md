@@ -25,12 +25,17 @@ claimed_at: 2026-12-01T12:00:23+09:00 # new-task가 채운다
    - `node_modules` 폴더 밖의 링크는 풀지 않는다.
    - `node_modules`가 없으면 0을 돌려주고 오류가 없다. 파일 시스템 오류는 잡지 않고 호출한 쪽으로 던진다.
 2. `cleanupMerged(main, cfg, locals, here, opts)`에 다섯째 인자 `opts: { platform?: NodeJS.Platform; unlinkLinks?: typeof unlinkNodeModulesLinks }`(기본 `process.platform`, `unlinkNodeModulesLinks`)를 더한다. `platform`이 `win32`면 지금의 조건(병합됨, 깨끗함, `here`가 들어 있지 않음)을 통과한 worktree마다 `git worktree remove` 바로 앞에서 "링크 준비"를 한다.
-   - 잠긴 worktree(`git -C <worktree> rev-parse --absolute-git-dir`가 가리키는 폴더에 `locked` 파일이 있다)는 링크를 풀지 않는다. 바로 `git worktree remove`로 가서 git이 거부하게 둔다(수용 기준 3).
-   - 그 밖에는 `git -C <worktree> ls-files -z`의 경로 가운데 `node_modules` 구간이 있는 것을 `keep`으로 넘겨 `unlinkLinks(worktree, keep)`를 부른다. git이 추적하는 링크를 풀어 깨끗한 worktree를 고친 상태로 만들지 않기 위해서다.
+   - git이 지우기를 거부할 worktree는 링크를 풀지 않는다. 바로 `git worktree remove`로 가서 git이 거부하게 둔다(수용 기준 3).
+     - 잠긴 worktree: `git -C <worktree> rev-parse --absolute-git-dir`가 가리키는 폴더에 `locked` 파일이 있다.
+     - 초기화된 서브모듈이 있는 worktree: `git -C <worktree> ls-files -s -z`의 모드 `160000` 항목(gitlink) 가운데 `<worktree>/<경로>/.git`이 있는 것이 하나라도 있다. git은 이런 worktree를 `working trees containing submodules cannot be moved or removed`로 거부한다. 서브모듈 안의 추적 링크는 위 `ls-files`에 나오지 않아 `keep`으로 지킬 수 없다.
+   - 그 밖에는 같은 `ls-files -s -z`의 경로 가운데 `/`로 나눈 구간에 `node_modules`가 있는 것을 `keep`으로 넘겨 `unlinkLinks(worktree, keep)`를 부른다. git이 추적하는 링크를 풀어 깨끗한 worktree를 고친 상태로 만들지 않기 위해서다.
    - 그 밖의 플랫폼에서는 링크 준비를 하지 않는다(지금과 같다).
-   - 테스트(win32): `node_modules`에 무시되는 링크(type `junction`, 루트·`.pnpm` 안·하위 패키지)와 git이 추적하는 심볼릭 링크 항목(`tracked/node_modules/t`, `git update-index --cacheinfo 120000`으로 커밋)이 있는 병합된 worktree는 지워진다. 돌려준 목록에 있고, 폴더가 없고, 브랜치가 지워졌다. `git worktree lock`으로 잠근 worktree는 `node_modules` 안의 링크가 그대로 남는다.
+   - 테스트(win32):
+     - `node_modules`에 무시되는 링크(type `junction`, 루트·`.pnpm` 안·하위 패키지)와 git이 추적하는 심볼릭 링크 항목(`tracked/node_modules/t`, `git update-index --cacheinfo 120000`으로 커밋)이 있는 병합된 worktree를 정리한다. 넣은 `unlinkLinks`가 받은 `keep`에 `tracked/node_modules/t`가 있고(Windows는 이 항목을 일반 파일로 체크아웃하므로 `keep`을 직접 본다), 실제 `unlinkNodeModulesLinks`를 불러 돌려준 목록에 worktree가 있고, 폴더가 없고, 브랜치가 지워졌다.
+     - `git worktree lock`으로 잠근 worktree는 `node_modules` 안의 링크가 그대로 남는다.
+     - 초기화된 서브모듈(`sub`)이 있는 worktree는 `unlinkLinks`가 불리지 않고, `sub/node_modules`와 worktree `node_modules` 안의 링크가 그대로 남으며, 수용 기준 3의 "남김" 줄이 나온다.
 3. `git worktree remove`가 실패하면 지금처럼 돌려준 목록에 넣지 않고 브랜치를 지우지 않으며, 그 worktree에 대해 다음 한 줄을 출력한다: `- 남김: <worktree> — git worktree remove 실패: <git 오류의 첫 줄>. 고치는 법: 그 폴더를 쓰는 프로그램(터미널·편집기)을 닫고 start를 다시 실행한다. git worktree list에서 빠진 채 폴더가 남았으면 폴더와 브랜치 <브랜치>는 제작자가 지운다(R14)`. 테스트: 잠근 병합된 worktree를 `platform` `win32`와 `darwin`으로 각각 정리하면 돌려준 목록이 비고, 폴더와 브랜치가 남고, 같은 출력 줄에 `남김`, 그 worktree 경로, `git worktree remove 실패`, 테스트가 같은 worktree에 직접 `git worktree remove`를 실행해 얻은 오류의 첫 줄, `그 폴더를 쓰는 프로그램`, `start를 다시 실행한다`, `git worktree list`, 브랜치 이름, `제작자가 지운다`가 모두 있다.
-4. 링크 준비(잠금 확인, `ls-files`, `unlinkLinks`)가 예외를 던지면 그 worktree는 `git worktree remove`를 하지 않고 남긴다. 돌려준 목록에 넣지 않고 브랜치를 지우지 않으며 `- 남김: <worktree> — node_modules 링크를 풀지 못했다: <오류 메시지>. 고치는 법: 그 폴더를 쓰는 프로그램(터미널·편집기)을 닫고 start를 다시 실행한다` 한 줄을 출력한다. 다음 후보를 이어 정리하고 마지막 `worktree prune`도 한다. 테스트: `unlinkLinks`로 첫 후보에서만 오류(`EPERM 시험`)를 던지는 함수를 넣고 병합된 worktree 둘을 `win32`로 정리하면, 돌려준 목록은 둘째만이고, 첫째의 폴더와 브랜치는 남고, 둘째의 폴더와 브랜치는 없고, 같은 출력 줄에 `남김`, 첫째 경로, `node_modules 링크를 풀지 못했다`, `EPERM 시험`, `start를 다시 실행한다`가 있다.
+4. 링크 준비(잠금 확인, `ls-files`, `unlinkLinks`)가 예외를 던지면 그 worktree는 `git worktree remove`를 하지 않고 남긴다. 돌려준 목록에 넣지 않고 브랜치를 지우지 않으며 `- 남김: <worktree> — node_modules 링크를 풀지 못했다: <오류 메시지>. 고치는 법: 그 폴더를 쓰는 프로그램(터미널·편집기)을 닫고 start를 다시 실행한다` 한 줄을 출력한다. 다음 후보를 이어 정리하고 마지막 `worktree prune`도 한다. 테스트: 같은 리포에 바로 prune되는 오래된 등록(`git worktree add --no-checkout`으로 만든 뒤 그 폴더의 `.git` 파일과 빈 폴더를 지운 것)을 하나 두고, `unlinkLinks`로 첫 후보에서만 오류(`EPERM 시험`)를 던지는 함수를 넣어 병합된 worktree 둘을 `win32`로 정리하면, 돌려준 목록은 둘째만이고, 첫째의 폴더와 브랜치는 남고, 둘째의 폴더와 브랜치는 없고, 오래된 등록이 `git worktree list --porcelain`에서 사라졌고, 같은 출력 줄에 `남김`, 첫째 경로, `node_modules 링크를 풀지 못했다`, `EPERM 시험`, `start를 다시 실행한다`가 있다.
 5. 기존 `cleanupMerged` 테스트(세션이 든 worktree는 남김, 기본 `here`는 `process.cwd()`)가 그대로 통과한다.
 6. 문서: `docs/harness/workflow.md` 1절의 "`start`는 병합된 worktree를 지우지만" 줄에, `git worktree remove`가 실패하면 "남김"과 git의 오류를 출력한다는 것과 그때 할 일(그 폴더를 쓰는 프로그램을 닫고 `start`를 다시 실행한다, `git worktree list`에서 빠진 채 폴더가 남았으면 폴더와 브랜치는 제작자가 지운다)을 적는다. 변경 조각 `docs/harness/changes/20261201-win-wt-junction-s0.md`에 `node_modules`가 든 항목이 한 줄 이상 있고 `doc-lint`가 통과한다.
 
@@ -74,6 +79,10 @@ claimed_at: 2026-12-01T12:00:23+09:00 # new-task가 채운다
   - F2(링크를 풀다 오류가 나면 나머지 정리가 멈춘다): 링크 준비의 예외를 후보마다 잡아 "남김"과 오류를 출력하고 다음 후보로 간다고 정했다. 오류를 던지는 `unlinkLinks`를 넣은 두 후보 테스트를 넣었다.
   - F3(밖으로 가는 링크를 따라가는 회귀를 잡지 못한다): 밖의 폴더 안에 링크를 하나 더 두고 그대로인지 단언한다고 적었다.
   - F4(실패 원인과 고치는 법이 빠져도 통과한다): 출력 줄의 문구를 계획에 정하고, 같은 줄에 git 오류의 첫 줄(테스트가 직접 실행해 얻는다)과 고치는 법 문구가 모두 있는지 단언한다고 정했다. 절차서 줄의 AC도 고치는 법 문구까지 본다.
+- 2026-12-01 계획 검증 2라운드(head `845c85d`): `review/claude` 승인, `review/codex` 수정 요청(P1 2, F1은 열린 채). F2~F4는 해결로 판정됐다. 모두 받아들였다.
+  - F1(초기화된 서브모듈 안의 추적 링크는 `keep`에 나오지 않는다): 초기화된 서브모듈이 있는 worktree는 링크를 풀지 않는다고 정했다. 임시 저장소에서 git이 그런 worktree를 `working trees containing submodules cannot be moved or removed`(종료 코드 128)로 거부하는 것을 확인했다. 서브모듈 테스트를 넣었다.
+  - F5(Windows는 추적 링크를 일반 파일로 체크아웃해 `keep` 없이도 통과한다): 넣은 `unlinkLinks`가 받은 `keep`에 그 경로가 있는지 단언한 뒤 실제 함수를 부른다고 정했다.
+  - F6(마지막 `worktree prune`을 확인하지 않는다): 바로 prune되는 오래된 등록을 두고 정리 뒤 사라졌는지 단언한다고 정했다. `--no-checkout`으로 만든 등록의 `.git` 파일과 빈 폴더를 지우면 `git worktree prune`이 바로 지우는 것을 임시 저장소에서 확인했다.
 
 ## 의사결정 로그
 
@@ -81,6 +90,7 @@ claimed_at: 2026-12-01T12:00:23+09:00 # new-task가 채운다
 
 - 결정: `git worktree remove` 앞에서 `node_modules` 안의 링크만 풀고, 지우는 것은 git에 맡긴다. / 이유: 실패의 원인이 링크뿐이고, 링크를 푸는 것은 대상 파일을 건드리지 않는다. / 버린 대안: `node_modules`를 `fs.rmSync`로 재귀 삭제(하네스가 직접 재귀 삭제를 하게 된다), `git worktree remove --force`(junction 실패는 같다), 실패 뒤 다시 시도(첫 실패에서 `.git`이 지워져 git이 다시 지우지 못한다).
 - 결정: 링크는 `platform`이 `win32`일 때만 푼다. / 이유: Git for Windows만 junction에서 실패한다. macOS·Linux는 동작과 비용(큰 `node_modules`를 도는 시간)을 그대로 둔다.
+- 결정: 초기화된 서브모듈이 있는 worktree도 링크를 풀지 않는다(계획 검증 2라운드 F1). / 이유: git이 그 worktree를 어차피 거부하고(임시 저장소에서 확인), 서브모듈 안의 추적 링크는 바깥 `ls-files`에 나오지 않아 `keep`으로 지킬 수 없다. 판단은 git의 거부 조건(gitlink 경로에 `.git`이 있다)과 같게 한다. / 버린 대안: 순회가 `.git`이 든 폴더에 들어가지 않게 한다(풀지 않은 링크와 함께 git이 거부하는 것은 같고, 판단이 두 곳에 나뉜다).
 - 결정: 잠긴 worktree와 git이 추적하는 링크는 풀지 않는다(계획 검증 1라운드 F1). / 이유: `isClean`은 추적 링크가 HEAD와 같으면 참이라, 풀면 깨끗하던 worktree가 고친 상태가 되어 git이 거부하고 추적 링크만 사라진다. 잠긴 worktree는 git이 어차피 거부하므로 그 전에 바꾸지 않는다. / 버린 대안: 잠금·추적 여부를 보지 않고 푼다.
 - 결정: 링크 준비의 예외는 후보마다 잡아 "남김"으로 알리고 다음 후보로 간다(계획 검증 1라운드 F2). / 이유: 한 worktree의 파일 시스템 오류(권한, 다른 프로그램이 지움)로 뒤 후보 정리와 `worktree prune`이 모두 건너뛰어지면 안 된다. 테스트는 오류를 던지는 `unlinkLinks`를 넣어 본다(Windows 권한 오류를 CI에서 같게 만들 수 없다).
 - 결정: 링크를 푼 뒤 `git worktree remove`가 다른 이유(다른 프로그램이 쓰는 중)로 실패하면 그 worktree의 `node_modules`는 링크가 빠진 채 남는다. 되돌리지 않는다. / 이유: 병합된 worktree라 다시 쓰지 않는다. 다시 쓰려면 `setup`을 다시 돌리면 된다.
