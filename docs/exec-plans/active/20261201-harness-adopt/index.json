@@ -1,0 +1,10 @@
+{
+  "plan": "20261201-harness-adopt",
+  "steps": [
+    { "step": 0, "name": "detect", "status": "pending" },
+    { "step": 1, "name": "config", "status": "pending" },
+    { "step": 2, "name": "apply", "status": "pending" },
+    { "step": 3, "name": "docs", "status": "pending" },
+    { "step": 4, "name": "skill", "status": "pending" }
+  ]
+}

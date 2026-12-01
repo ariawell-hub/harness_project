@@ -1,0 +1,112 @@
+---
+id: 20261201-harness-adopt
+issue: 295 # GitHub Issue 번호
+type: feat # 브랜치 접두어: feat | fix | chore | docs | refactor | test
+status: active # draft | active | blocked | completed | abandoned
+size: large # small | medium | large (4.3절)
+risk: high # low | normal | high (10.1절)
+author: claude-code # claude-code | codex | <사람>
+owner: session # 선점한 runner 작업자 또는 사람
+claimed_at: 2026-12-01T14:50:20+09:00 # new-task가 채운다
+---
+
+# /harness 스킬: 기존 프로젝트 폴더를 분석해 하네스를 들이고 사람이 할 일을 정리한다
+
+## 목표와 수용 기준
+
+기존 프로젝트에 하네스를 들이는 일(설계서 16절 "기존 프로젝트")은 지금 모두 손으로 한다. `init`은 하네스 템플릿을 복사한 폴더에 프로파일 설정만 병합할 뿐, 기존 프로젝트를 분석하거나 하네스 파일을 복사·병합하지 않는다. 테스트 리포 도입(#102 step6)에서는 템플릿 트리를 손으로 올렸다.
+
+이 계획은 템플릿 리포에서 `/harness <대상 폴더>`를 입력하면 대상 프로젝트를 분석해 하네스 파일과 설정·문서를 자동으로 구성하고, 사람이 해야 할 일을 대상 리포의 문서와 대화 요약으로 넘기게 한다. 제작자 결정(2026-12-01 대화, Issue #295):
+
+1. 실행 위치: 템플릿 리포에서 대상 폴더를 지정한다. 스킬은 `.claude/skills/harness/`에 두고, 대상 폴더에 쓰는 일은 스크립트(`node scripts/harness.ts adopt`)가 한다.
+2. 자동 구성 범위: 하네스 파일 복사·병합, 표준 명령 연결, 경로 설정, 문서 골격.
+3. 사람 할 일 전달: 대상 리포에 체크리스트 문서를 남기고 대화에도 요약한다.
+4. 스택 범위: Node(pnpm·npm·yarn)만 명령을 자동으로 채운다. 그 밖의 스택은 감지 결과만 보이고 표준 명령을 사람 할 일로 넘긴다.
+
+수용 기준:
+
+1. **명령**: `node scripts/harness.ts adopt --repo <폴더> [--owner <제작자 계정>] [--bot <봇 계정>] [--dry-run]`이 있다. 복사 원본은 `scripts/harness.ts`가 든 리포(템플릿)의 **HEAD 커밋**이다(작업 트리가 아니다). `--repo`가 없으면 아무것도 하지 않고 종료 코드 2다.
+2. **거절**: 아래면 아무것도 쓰지 않고 이유와 고치는 법을 내며 종료 코드 1이다. 대상 폴더가 없다, git 리포의 최상위가 아니다, 작업 트리가 깨끗하지 않다(`git status --porcelain`이 비어 있지 않다), 템플릿과 같은 리포이거나 한쪽이 다른 쪽 안에 있다, 이미 `scripts/harness.ts`나 `harness.config.json`이 있다, `package.json`의 `type`이 `commonjs`다(하네스 스크립트는 ESM이라 돌지 않고, 훅이 막지 못하는 종료 코드로 끝난다), 쓸 경로의 실제 위치가 대상 폴더 밖이다(심볼릭 링크), 고칠 파일이 하드 링크로 다른 이름과 이어져 있다.
+3. **분석(읽기만)**: git이 추적하는 파일만 보고 스택, Node 패키지 관리자와 lockfile, `package.json`의 scripts·의존성·`type`, 소스·테스트 위치, 인증·보안·마이그레이션·데이터 경로, 검사 결과를 정하는 도구 설정 파일, GitHub 원격과 기본 브랜치를 알아낸다.
+4. **파일**: 템플릿의 추적 파일은 모두 복사·병합·생성·제외 가운데 하나로 분류돼 있다(분류되지 않은 파일이 있으면 테스트가 실패한다). 대상에 이미 있는 파일은 덮어쓰지 않는다. 고치는 것은 정한 병합 대상(`.gitignore`, `.prettierignore`, `AGENTS.md`, `CLAUDE.md`, `docs/index.md`)뿐이고 원래 내용을 그대로 남긴다. 복사하지 못한 파일(이미 있음)은 충돌로 보고한다.
+5. **설정**: 생성한 `harness.config.json`이 대상에서 `loadConfig`를 통과한다. 표준 명령은 Node 프로젝트에서 감지한 것으로 채우고 못 찾은 것은 `null`이다. `riskPaths`·`protectedPaths`·`testEffect`·`deps.lockfiles`는 분석 결과로 정하고, 템플릿 리포에만 맞는 값(`github.dismissStaleSince`, `ci.repro`)은 빼거나 끈다. `stage`는 `build`다.
+6. **문서 골격과 점검**: `AGENTS.md`(줄 수 상한 안), `CLAUDE.md`, `ARCHITECTURE.md`, `docs/index.md`, 기술 부채 표, 사람 할 일 문서(`docs/harness-setup.md`)를 만든다. 문서가 없던 Node 프로젝트에 적용하면 대상에서 doc-lint·설정 검사·CODEOWNERS 검사가 통과한다. 적용 뒤 대상의 doc-lint 결과를 사람 할 일 문서에 적는다.
+7. **사람 할 일**: `docs/harness-setup.md`에 순서대로 체크리스트를 적는다. 분석에서 나온 항목(못 찾은 명령, Node 밖 스택, 충돌 파일, 도구 설정이 하네스 파일을 검사하는 문제, 설치 정책, 기본 브랜치 등)과 GitHub 준비(봇 초대, 리포 설정, App·environment, 라벨, 필수 체크, 운영 전환)를 함께 적고, 절차 문서(`docs/SECURITY.md` 등)를 링크한다. 실행 결과에 요약과 그 문서의 경로를 출력한다.
+8. **`--dry-run`**: 대상 폴더의 어떤 파일도 만들거나 바꾸지 않는다(모든 파일의 경로와 바이트가 그대로다). 분석 결과, 파일별 할 일, 사람 할 일을 출력하고 종료 코드 0이다(거절 조건에 걸리면 1).
+9. **템플릿 리포는 바뀌지 않는다**: `adopt`를 실행해도 템플릿 리포의 작업 트리가 그대로다.
+10. **스킬**: `.claude/skills/harness/SKILL.md`(이름 `harness`)가 dry-run → 제작자 확인 → 적용 → 요약 순서로 `adopt`를 부르고, 대상 폴더의 파일을 직접 고치지 않게 한다. 이 스킬은 대상에 복사되지 않는다.
+11. **문서**: README의 기존 프로젝트 적용 절, 설계서 16절, 하네스 코드 구조 문서, 변경 조각이 위와 맞다.
+
+## 범위 / 비범위
+
+범위:
+
+- `scripts/adopt/`(새 모듈): 분석, 설정 생성, 파일 분류·복사·병합, 문서 생성, 사람 할 일
+- `scripts/harness.ts`: `adopt` 명령, 도움말, `--dry-run`을 받는 명령에 `adopt` 추가
+- 테스트, 스킬, 문서
+
+비범위:
+
+- 대상 리포의 git 작업(브랜치·커밋·push·PR)과 GitHub 설정(보호 규칙, App, environment, 라벨, 봇 초대). 제작자만 할 수 있거나(R20) 대상의 이력을 바꾸는 일이다. 순서와 방법을 사람 할 일 문서에 적는다.
+- 대상의 동작을 바꾸는 파일의 수정: `package.json`, lockfile, `pnpm-workspace.yaml`, `.npmrc`, `.gitattributes`, `tsconfig*.json`, ESLint·테스트 러너 설정, 이미 있는 `.claude/settings.json`·워크플로·CODEOWNERS. 무엇을 바꿔야 하는지 사람 할 일로 넘긴다.
+- Node 밖 스택의 표준 명령 추론(제작자 결정 4).
+- 이미 하네스가 있는 리포의 갱신(새 템플릿 반영). 거절한다.
+- 대상의 웹 `verify` 준비(Playwright, `e2e/`). 사람 할 일에 절차 링크만 둔다.
+- Codex용 스킬(`.agents/skills/harness/`). 제작자가 요청한 것은 Claude Code의 `/harness`다.
+- L1 훅의 R3 규칙 변경.
+
+## 관련 파일·문서
+
+- `scripts/adopt/`(새 폴더)
+- `scripts/harness.ts`
+- `scripts/test/adopt-detect.test.ts`, `scripts/test/adopt-config.test.ts`, `scripts/test/adopt.test.ts`, `scripts/test/adopt-docs.test.ts`, `scripts/test/adopt-skill.test.ts`(새 파일)
+- `.claude/skills/harness/SKILL.md`(새 파일)
+- `README.md`, `docs/harness/design.md`, `docs/harness/architecture.md`, `docs/harness/changes/20261201-harness-adopt-s*.md`
+- `docs/exec-plans/tech-debt-tracker.md`(발견 사항을 TD로 남길 때만)
+- 읽기만: `scripts/commands/init.ts`(`resolvesInside`, `fileKey`), `scripts/lib/config.ts`, `scripts/lib/git.ts`, `scripts/lib/exec.ts`, `scripts/lib/util.ts`, `scripts/gates/codeowners.ts`, `scripts/gates/doc-lint.ts`, `scripts/test/helpers.ts`, `scripts/test/init.test.ts`, `scripts/test/verify-skill.test.ts`, `profiles/web/profile.json`, `profiles/web/README.md`, `profiles/web/templates/`, `harness.config.json`, `AGENTS.md`, `CLAUDE.md`, `docs/index.md`, `docs/SECURITY.md`, `.gitignore`, `.claude/skills/new-task/SKILL.md`, `.claude/skills/web-verify/SKILL.md`
+
+## step 목록
+
+- step0 detect: 대상 폴더 분석(읽기만) `scripts/adopt/detect.ts`
+- step1 config: 분석 결과로 대상의 `harness.config.json` 내용 만들기 `scripts/adopt/config.ts`
+- step2 apply: 템플릿 파일 분류, 복사·병합, 안전 검사, `--dry-run`, `adopt` 명령
+- step3 docs: 문서 골격, 사람 할 일 문서, 적용 뒤 점검, 요약 출력
+- step4 skill: `/harness` 스킬과 문서(README, 설계서 16절, 구조 문서)
+
+## 진행 로그
+
+- 2026-12-01: 제작자 대화 지시로 Issue #295를 봇이 등록하고 `new-task`로 시작했다. 시작 전에 제작자에게 네 가지를 물어 정했다(목표의 결정 1~4). 계획을 쓰며 실측한 것은 의사결정 로그에 적었다.
+
+## 의사결정 로그
+
+- 결정: 실행 위치, 자동 구성 범위, 사람 할 일 전달 방식, 스택 범위는 제작자가 정했다(목표의 1~4, 2026-12-01 대화). / 이유: 결과가 크게 갈리는 요구사항이라 시작 전에 물었다(절차서 7절). / 버린 대안: 사용자 전역 스킬로 기존 프로젝트 폴더에서 바로 부르기(전역 설치라는 사람 단계가 늘고 템플릿 위치를 알아야 한다), 사람 할 일을 터미널에만 출력하기, GitHub Issue로 등록하기(처음 도입하는 리포에는 원격·라벨·봇 권한이 없다), 주요 스택 자동 추론, 에이전트가 판단해 값을 넘기기.
+- 결정: 대상 폴더에 쓰는 일은 검토된 명령(`adopt`)만 한다. 스킬을 따르는 에이전트는 대상의 파일을 Write·Edit나 임의의 셸 명령으로 고치지 않는다. / 이유: L1 훅이 리포 밖 파일 쓰기를 R3으로 막고, `docs/SECURITY.md` "테스트 리포 준비"가 "Bash로 돌려 쓰지 않는다"를 정했다. `init --repo`(#208)처럼 경계 검사를 갖춘 명령이 쓰는 것은 그 원칙 안이다. 제작자가 결정 1에서 이 방식을 골랐다. / 버린 대안: 훅에 대상 폴더 예외 두기(TD-46과 같은 질문으로 정하지 않았다).
+- 결정: 위험도 high, 계획을 나누지 않는다. / 이유: 다른 리포의 파일을 쓰는 경계(#208에서 같은 이유로 high)이고, 분석 결과가 대상의 `riskPaths`·`protectedPaths`(어떤 변경에 제작자 승인이 필요한가)를 정하므로 분석 step도 보안 결정이다. 분석만 떼면 쓰는 곳이 없는 계획이 된다. / 버린 대안: 분석·문서(normal)와 적용(high)을 두 Issue로 나누기.
+- 결정: 복사 원본은 템플릿 리포의 HEAD 커밋 트리다. / 이유: 작업 트리를 읽으면 커밋하지 않은 변경, `node_modules`, `.env` 같은 추적하지 않는 파일이 들어갈 수 있다. / 버린 대안: 작업 트리 복사, `git archive`를 셸로 풀기(Windows의 `tar` 차이와 경계 검사를 함께 하기 어렵다).
+- 결정: 템플릿의 `lab/`(실험 기록, 69개 파일, 약 2.1MB)을 함께 복사한다. / 이유: 실측(2026-12-01): `lab/`을 뺀 묶음을 임시 리포에 풀면 doc-lint가 깨진 링크 11건으로 실패한다(`docs/decisions/ADR-0007`·`ADR-0008`, `docs/harness/actions-cost.md`, `profiles/web/README.md`가 `lab/`의 README를 가리킨다. `docs/index.md`는 새로 만드므로 뺀다). 넣으면 통과한다. 테스트 리포 도입(#102 step6)도 트리 전체를 올렸다. / 버린 대안: 그 문서들을 대상의 `docLint.exclude`에 넣기(검사 약화, R4), 대상마다 템플릿 문서의 링크를 고치기(템플릿을 갱신할 때 어긋난다).
+- 결정: 이미 있는 파일은 덮어쓰지 않는다. 고치는 것은 병합 대상 다섯 개(`.gitignore`·`.prettierignore`는 빠진 줄 덧붙이기, `AGENTS.md`·`CLAUDE.md`는 하네스 내용을 앞에 두고 원래 내용을 뒤에 그대로, `docs/index.md`는 하네스 절 덧붙이기)뿐이다. / 이유: 대상은 사람이 만든 제품 리포다. 원래 내용을 그대로 남겨 diff로 검토할 수 있게 한다. / 버린 대안: 이미 있는 설정 파일(JSON·YAML·JS)의 구조 병합(대상의 동작을 바꾸고 규칙이 파일마다 다르다).
+- 결정: 대상의 `stage`는 `build`로 둔다. / 이유: `operation`은 코드 오너 리뷰 필수, 봇의 `workflow` 권한 회수, 필수 체크 등록이 끝난 뒤의 상태다(설계서 10.4절, `docs/SECURITY.md` "운영 전환까지의 제작자 작업"). 그 전에 `operation`이면 CODEOWNERS를 반드시 요구하고 보호 경로 PR을 위험도 높음으로 올리지만 그 승인을 걸 설정이 아직 없다. 운영 전환은 사람 할 일의 마지막 묶음이다. 도입 PR 자체는 하네스가 main에 들어가기 전이라 `check`만 돈다(16절). / 버린 대안: `operation`으로 도입(설계서 16절의 "운영 단계로 도입"을 문자 그대로 따르기).
+- 결정: `package.json`의 `type`이 `commonjs`면 거절한다. 없으면 진행하고 사람 할 일에 적는다. / 이유: 실측(2026-12-01, Node 24.12): `type`이 없으면 ESM `.ts`가 `MODULE_TYPELESS_PACKAGE_JSON` 경고와 함께 돈다. `commonjs`를 적으면 실행이 실패한다. 그러면 L1 훅이 종료 코드 1로 끝나 아무것도 막지 못한다(설계서 13.1절 "남는 위험"). 조용히 열린 훅을 남기느니 적용하지 않는다. / 버린 대안: `scripts/package.json`에 `type: module`을 두기(대상에 이미 `scripts/`가 있으면 그 안의 CommonJS 파일이 깨진다).
+- 결정: pnpm이 아닌 프로젝트는 `deps.lockfiles`를 비우고 사람 할 일에 적는다. / 이유: `deps-guard`는 pnpm lockfile만 읽는다(`parsePnpmLock`). `package-lock.json`을 넣으면 새 패키지를 하나도 보지 못한 채 통과해 의존성 통제(R17)가 동작하는 것처럼 보인다. / 버린 대안: 감지한 lockfile을 그대로 넣기.
+- 결정: `--owner`·`--bot`의 기본값은 템플릿 설정의 값이고, 검증 App(`ci.recorderAppId`·`recorderBot`)도 템플릿 값을 쓴다. / 이유: 같은 제작자가 자기 다른 프로젝트에 들이는 경우가 기본이고, App은 같은 계정의 여러 리포에 설치할 수 있다(테스트 리포 선례). dry-run이 값을 보이고 스킬이 제작자 확인을 받는다. / 버린 대안: 값을 반드시 받기(같은 값을 매번 적게 된다).
+- 결정: 스킬 이름은 `harness`다. / 이유: 제작자가 `/harness`를 요청했다. Issue 댓글 명령 `/harness accept`(절차서 1절)와 글자가 같지만 쓰는 곳(Claude Code 입력과 GitHub 댓글)이 달라 겹치지 않는다. / 버린 대안: `harness-adopt`.
+
+## 발견 사항
+
+- 하네스 스크립트는 런타임에 npm 패키지를 쓰지 않는다(`prettier` import는 테스트에만 있다). 대상 리포에 하네스용 의존성을 더할 필요가 없고, 필요한 것은 표준 명령이 부르는 도구뿐이다. → 처리: 해당 없음(설계에 반영)
+- 대상 프로젝트의 ESLint·테스트 러너(Vitest 기본 `include`)·`tsc`·Prettier가 복사한 하네스 파일(`scripts/**`, `lab/**`)까지 검사하면 대상의 `check`가 실패한다. 설정 파일은 고치지 않으므로(비범위) `.prettierignore`만 병합하고 나머지는 제외할 경로와 함께 사람 할 일로 넘긴다. → 처리: step2·step3 지시서에 반영
+
+## 열린 질문
+
+없음(시작 전에 제작자 결정으로 닫았다).
+
+## 검증 방법과 결과
+
+- step마다 지시서의 Acceptance Criteria와 `node scripts/harness.ts check`.
+- 전체: step3의 테스트가 문서가 없던 Node 프로젝트(pnpm, Prettier, Vitest)에 적용한 뒤 대상의 doc-lint·`loadConfig`·CODEOWNERS 검사가 통과하는 것을 확인한다.
+- 마지막 step 뒤: 제작자의 실제 기존 프로젝트 하나에 `/harness`로 dry-run을 돌려 출력과 사람 할 일을 확인한다(적용 여부는 제작자가 정한다).
+
+## 다음 할 일
+
+- 계획만 담은 커밋을 push하고 초안 PR을 열어 계획 검증(G1)을 받는다.
+- 승인 뒤 step0부터 진행한다.
