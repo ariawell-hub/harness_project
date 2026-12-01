@@ -16,23 +16,29 @@ claimed_at: 2026-12-01T12:00:23+09:00 # new-task가 채운다
 
 제작자 Windows PC에서 `start`(와 runner의 할 일 없는 바퀴)가 병합된 worktree를 지우지 못했다(2026-11-30~12-01, 네 개). pnpm이 `node_modules`에 만든 디렉터리 junction을 Git for Windows 2.52.0의 `git worktree remove`가 지우지 못하고 `Directory not empty`(종료 코드 255)로 멈춘다. 그때 `.git`은 이미 지워져 `git worktree prune`이 등록을 지우므로 폴더 일부와 로컬 브랜치가 고아로 남는다. `cleanupMerged`는 실패를 알리지 않아 출력은 "병합된 worktree: 없음"이다(Issue #293). 같은 worktree에서 `node_modules` 안의 링크만 먼저 풀면 `git worktree remove`가 성공하는 것을 임시 저장소에서 확인했다.
 
-수용 기준(1~4는 `scripts/test/cleanup.test.ts`로 확인한다. 5는 step0 AC의 문서 확인 명령으로 본다):
+수용 기준(1~5는 `scripts/test/cleanup.test.ts`로 확인한다. 6은 step0 AC의 문서 확인 명령으로 본다):
 
-1. `scripts/runner/run.ts`가 `unlinkNodeModulesLinks(worktree: string): number`를 내보낸다. worktree 아래 이름이 `node_modules`인 모든 폴더(루트의 `node_modules`, 하위 패키지의 `packages/p/node_modules`, `.pnpm/<패키지>/node_modules`처럼 겹친 것 포함) 안의 링크(심볼릭 링크와 junction)를 모두 풀고 푼 수를 돌려준다.
-   - 링크를 따라 들어가지 않는다. worktree 밖 폴더를 가리키는 링크를 풀어도 그 폴더와 안의 파일은 그대로다.
+1. `scripts/runner/run.ts`가 `unlinkNodeModulesLinks(worktree: string, keep: ReadonlySet<string> = new Set()): number`를 내보낸다. worktree 아래 이름이 `node_modules`인 모든 폴더(루트의 `node_modules`, 하위 패키지의 `packages/p/node_modules`, `.pnpm/<패키지>/node_modules`처럼 겹친 것 포함) 안의 링크(심볼릭 링크와 junction)를 풀고 푼 수를 돌려준다.
+   - worktree 기준 상대 경로(`/` 구분)가 `keep`에 있는 링크는 풀지 않는다(호출하는 쪽이 git이 추적하는 경로를 넘긴다).
+   - 링크를 따라 들어가지 않는다. worktree 밖 폴더를 가리키는 링크를 풀어도 그 폴더, 안의 파일, 안의 링크는 그대로다.
    - 링크가 아닌 파일·폴더는 지우지 않는다. 링크가 가리키던 대상 파일도 그대로다.
    - `node_modules` 폴더 밖의 링크는 풀지 않는다.
-   - `node_modules`가 없으면 0을 돌려주고 오류가 없다.
-2. `cleanupMerged(main, cfg, locals, here, platform)`에 다섯째 인자 `platform`(기본 `process.platform`)을 더한다. `platform`이 `win32`면 지금의 조건(병합됨, 깨끗함, `here`가 들어 있지 않음)을 통과한 worktree마다 `git worktree remove` 바로 앞에서 `unlinkNodeModulesLinks`를 부른다. 그 밖의 플랫폼에서는 부르지 않는다(지금과 같다). 테스트: `platform`이 `win32`이고 `node_modules`에 링크(type `junction`, 하위 패키지와 `.pnpm` 안 포함)가 있는 병합된 worktree는 지워진다. 돌려준 목록에 있고, 폴더가 없고, 브랜치가 지워졌다.
-3. `git worktree remove`가 실패하면 지금처럼 돌려준 목록에 넣지 않고 브랜치를 지우지 않으며, 그 worktree에 대해 `- 남김: <worktree> — git worktree remove 실패: <git 오류의 첫 줄>`로 시작하는 줄을 출력한다. 그 줄에는 고치는 법(그 폴더를 쓰는 프로그램을 닫고 `start`를 다시 실행한다, `git worktree list`에서 빠진 채 폴더가 남았으면 폴더와 브랜치 `<브랜치>`를 제작자가 지운다)이 있다. 테스트: `git worktree lock`으로 잠근 병합된 worktree를 `platform` `darwin`으로 정리하면 돌려준 목록이 비고, 폴더와 브랜치가 남고, 출력에 `남김`, 그 worktree 경로, `git worktree remove 실패`, 브랜치 이름이 있는 줄이 있고, `node_modules` 안의 링크가 그대로다(macOS·Linux에서는 링크를 풀지 않는다).
-4. 기존 `cleanupMerged` 테스트(세션이 든 worktree는 남김, 기본 `here`는 `process.cwd()`)가 그대로 통과한다.
-5. 문서: `docs/harness/workflow.md` 1절의 "`start`는 병합된 worktree를 지우지만" 줄에 지우지 못했을 때 "남김"과 이유를 출력하고 그때 할 일을 적는다. 변경 조각 `docs/harness/changes/20261201-win-wt-junction-s0.md`에 `node_modules`가 든 항목이 한 줄 이상 있고 `doc-lint`가 통과한다.
+   - `node_modules`가 없으면 0을 돌려주고 오류가 없다. 파일 시스템 오류는 잡지 않고 호출한 쪽으로 던진다.
+2. `cleanupMerged(main, cfg, locals, here, opts)`에 다섯째 인자 `opts: { platform?: NodeJS.Platform; unlinkLinks?: typeof unlinkNodeModulesLinks }`(기본 `process.platform`, `unlinkNodeModulesLinks`)를 더한다. `platform`이 `win32`면 지금의 조건(병합됨, 깨끗함, `here`가 들어 있지 않음)을 통과한 worktree마다 `git worktree remove` 바로 앞에서 "링크 준비"를 한다.
+   - 잠긴 worktree(`git -C <worktree> rev-parse --absolute-git-dir`가 가리키는 폴더에 `locked` 파일이 있다)는 링크를 풀지 않는다. 바로 `git worktree remove`로 가서 git이 거부하게 둔다(수용 기준 3).
+   - 그 밖에는 `git -C <worktree> ls-files -z`의 경로 가운데 `node_modules` 구간이 있는 것을 `keep`으로 넘겨 `unlinkLinks(worktree, keep)`를 부른다. git이 추적하는 링크를 풀어 깨끗한 worktree를 고친 상태로 만들지 않기 위해서다.
+   - 그 밖의 플랫폼에서는 링크 준비를 하지 않는다(지금과 같다).
+   - 테스트(win32): `node_modules`에 무시되는 링크(type `junction`, 루트·`.pnpm` 안·하위 패키지)와 git이 추적하는 심볼릭 링크 항목(`tracked/node_modules/t`, `git update-index --cacheinfo 120000`으로 커밋)이 있는 병합된 worktree는 지워진다. 돌려준 목록에 있고, 폴더가 없고, 브랜치가 지워졌다. `git worktree lock`으로 잠근 worktree는 `node_modules` 안의 링크가 그대로 남는다.
+3. `git worktree remove`가 실패하면 지금처럼 돌려준 목록에 넣지 않고 브랜치를 지우지 않으며, 그 worktree에 대해 다음 한 줄을 출력한다: `- 남김: <worktree> — git worktree remove 실패: <git 오류의 첫 줄>. 고치는 법: 그 폴더를 쓰는 프로그램(터미널·편집기)을 닫고 start를 다시 실행한다. git worktree list에서 빠진 채 폴더가 남았으면 폴더와 브랜치 <브랜치>는 제작자가 지운다(R14)`. 테스트: 잠근 병합된 worktree를 `platform` `win32`와 `darwin`으로 각각 정리하면 돌려준 목록이 비고, 폴더와 브랜치가 남고, 같은 출력 줄에 `남김`, 그 worktree 경로, `git worktree remove 실패`, 테스트가 같은 worktree에 직접 `git worktree remove`를 실행해 얻은 오류의 첫 줄, `그 폴더를 쓰는 프로그램`, `start를 다시 실행한다`, `git worktree list`, 브랜치 이름, `제작자가 지운다`가 모두 있다.
+4. 링크 준비(잠금 확인, `ls-files`, `unlinkLinks`)가 예외를 던지면 그 worktree는 `git worktree remove`를 하지 않고 남긴다. 돌려준 목록에 넣지 않고 브랜치를 지우지 않으며 `- 남김: <worktree> — node_modules 링크를 풀지 못했다: <오류 메시지>. 고치는 법: 그 폴더를 쓰는 프로그램(터미널·편집기)을 닫고 start를 다시 실행한다` 한 줄을 출력한다. 다음 후보를 이어 정리하고 마지막 `worktree prune`도 한다. 테스트: `unlinkLinks`로 첫 후보에서만 오류(`EPERM 시험`)를 던지는 함수를 넣고 병합된 worktree 둘을 `win32`로 정리하면, 돌려준 목록은 둘째만이고, 첫째의 폴더와 브랜치는 남고, 둘째의 폴더와 브랜치는 없고, 같은 출력 줄에 `남김`, 첫째 경로, `node_modules 링크를 풀지 못했다`, `EPERM 시험`, `start를 다시 실행한다`가 있다.
+5. 기존 `cleanupMerged` 테스트(세션이 든 worktree는 남김, 기본 `here`는 `process.cwd()`)가 그대로 통과한다.
+6. 문서: `docs/harness/workflow.md` 1절의 "`start`는 병합된 worktree를 지우지만" 줄에, `git worktree remove`가 실패하면 "남김"과 git의 오류를 출력한다는 것과 그때 할 일(그 폴더를 쓰는 프로그램을 닫고 `start`를 다시 실행한다, `git worktree list`에서 빠진 채 폴더가 남았으면 폴더와 브랜치는 제작자가 지운다)을 적는다. 변경 조각 `docs/harness/changes/20261201-win-wt-junction-s0.md`에 `node_modules`가 든 항목이 한 줄 이상 있고 `doc-lint`가 통과한다.
 
-제작자 PC(Windows)에서 확인한다("검증 방법과 결과"에 적는다): 수용 기준 2의 테스트가 고치기 전 코드에서 실패하고(폴더가 남는다) 고친 뒤 통과한다. Linux CI에서는 git이 심볼릭 링크를 지울 수 있어 고치기 전에도 통과하므로, 고치기 전 실패(R5)는 수용 기준 1·3의 테스트가 보인다.
+제작자 PC(Windows)에서 확인한다("검증 방법과 결과"에 적는다): 수용 기준 2의 첫 테스트가 고치기 전 코드에서 실패하고(폴더가 남는다) 고친 뒤 통과한다. Linux CI에서는 git이 심볼릭 링크를 지울 수 있어 그 테스트가 고치기 전에도 통과하므로, 고치기 전 실패(R5)는 수용 기준 1·3·4의 테스트가 보인다.
 
 ## 범위 / 비범위
 
-- 범위: `scripts/runner/run.ts`의 `cleanupMerged`와 새 함수 `unlinkNodeModulesLinks`, `scripts/test/cleanup.test.ts`, `docs/harness/workflow.md`의 한 줄, 변경 조각.
+- 범위: `scripts/runner/run.ts`의 `cleanupMerged`(다섯째 인자 `opts`, 링크 준비, 실패 출력)와 새 함수 `unlinkNodeModulesLinks`, `scripts/test/cleanup.test.ts`, `docs/harness/workflow.md`의 한 줄, 변경 조각.
 - 비범위:
   - 이미 고아가 된 폴더·브랜치(`docs/20261130-td14-win-verify`, `-2`) 정리. 이유: 등록이 지워져 `start`가 찾지 못한다. 로컬 브랜치 삭제(`git branch -D`)는 L1 훅(R14)이 막으므로 제작자가 지운다. 폴더도 제작자가 지운다.
   - `scripts/ci/revert.ts`의 `git worktree remove`. 이유: CI(Linux)에서만 돈다.
@@ -63,6 +69,11 @@ claimed_at: 2026-12-01T12:00:23+09:00 # new-task가 채운다
 
 - 2026-12-01 접수: 제작자가 Windows에서 병합된 worktree가 남는 문제를 "Issue 등록 후 고침"으로 골랐다(대화). 봇이 Issue #293을 등록했다.
 - 2026-12-01 재현(임시 저장소, Git for Windows 2.52.0): `node_modules`에 junction이 있는 worktree의 `git worktree remove`가 `error: failed to delete '<worktree>': Directory not empty`, 종료 코드 255로 실패하고 `node_modules`와 이름순으로 그 뒤 항목이 남았다. Node `fs.unlinkSync`로 링크만 먼저 풀면 같은 명령이 종료 코드 0으로 폴더를 지웠다. 남은 td14 worktree의 `node_modules`에서 `dir /AL`로 `<JUNCTION>`(`prettier`, `typescript`)을 확인했다.
+- 2026-12-01 계획 검증 1라운드(head `6cb57b5`): `review/claude` 승인, `review/codex` 수정 요청(P1 4). 모두 받아들였다.
+  - F1(잠긴 worktree와 git이 추적하는 링크도 먼저 푼다): 잠긴 worktree는 풀지 않고, `ls-files`의 추적 경로를 `keep`으로 넘겨 풀지 않는다고 정했다. win32에서 추적 링크가 있는 worktree의 정리와 잠긴 worktree의 링크 보존을 테스트에 넣었다.
+  - F2(링크를 풀다 오류가 나면 나머지 정리가 멈춘다): 링크 준비의 예외를 후보마다 잡아 "남김"과 오류를 출력하고 다음 후보로 간다고 정했다. 오류를 던지는 `unlinkLinks`를 넣은 두 후보 테스트를 넣었다.
+  - F3(밖으로 가는 링크를 따라가는 회귀를 잡지 못한다): 밖의 폴더 안에 링크를 하나 더 두고 그대로인지 단언한다고 적었다.
+  - F4(실패 원인과 고치는 법이 빠져도 통과한다): 출력 줄의 문구를 계획에 정하고, 같은 줄에 git 오류의 첫 줄(테스트가 직접 실행해 얻는다)과 고치는 법 문구가 모두 있는지 단언한다고 정했다. 절차서 줄의 AC도 고치는 법 문구까지 본다.
 
 ## 의사결정 로그
 
@@ -70,7 +81,9 @@ claimed_at: 2026-12-01T12:00:23+09:00 # new-task가 채운다
 
 - 결정: `git worktree remove` 앞에서 `node_modules` 안의 링크만 풀고, 지우는 것은 git에 맡긴다. / 이유: 실패의 원인이 링크뿐이고, 링크를 푸는 것은 대상 파일을 건드리지 않는다. / 버린 대안: `node_modules`를 `fs.rmSync`로 재귀 삭제(하네스가 직접 재귀 삭제를 하게 된다), `git worktree remove --force`(junction 실패는 같다), 실패 뒤 다시 시도(첫 실패에서 `.git`이 지워져 git이 다시 지우지 못한다).
 - 결정: 링크는 `platform`이 `win32`일 때만 푼다. / 이유: Git for Windows만 junction에서 실패한다. macOS·Linux는 동작과 비용(큰 `node_modules`를 도는 시간)을 그대로 둔다.
-- 결정: 링크를 푼 뒤 `git worktree remove`가 다른 이유(잠금, 다른 프로그램이 쓰는 중)로 실패하면 그 worktree의 `node_modules`는 링크가 빠진 채 남는다. 되돌리지 않는다. / 이유: 병합된 worktree라 다시 쓰지 않는다. 다시 쓰려면 `setup`을 다시 돌리면 된다.
+- 결정: 잠긴 worktree와 git이 추적하는 링크는 풀지 않는다(계획 검증 1라운드 F1). / 이유: `isClean`은 추적 링크가 HEAD와 같으면 참이라, 풀면 깨끗하던 worktree가 고친 상태가 되어 git이 거부하고 추적 링크만 사라진다. 잠긴 worktree는 git이 어차피 거부하므로 그 전에 바꾸지 않는다. / 버린 대안: 잠금·추적 여부를 보지 않고 푼다.
+- 결정: 링크 준비의 예외는 후보마다 잡아 "남김"으로 알리고 다음 후보로 간다(계획 검증 1라운드 F2). / 이유: 한 worktree의 파일 시스템 오류(권한, 다른 프로그램이 지움)로 뒤 후보 정리와 `worktree prune`이 모두 건너뛰어지면 안 된다. 테스트는 오류를 던지는 `unlinkLinks`를 넣어 본다(Windows 권한 오류를 CI에서 같게 만들 수 없다).
+- 결정: 링크를 푼 뒤 `git worktree remove`가 다른 이유(다른 프로그램이 쓰는 중)로 실패하면 그 worktree의 `node_modules`는 링크가 빠진 채 남는다. 되돌리지 않는다. / 이유: 병합된 worktree라 다시 쓰지 않는다. 다시 쓰려면 `setup`을 다시 돌리면 된다.
 - 결정: 위험도 high. / 이유: 보호 경로(`scripts/**`)이고, 디렉터리를 지우는 정리 코드다(Issue #293).
 
 ## 발견 사항
@@ -88,7 +101,7 @@ claimed_at: 2026-12-01T12:00:23+09:00 # new-task가 채운다
 <!-- 어떤 명령·증거로 수용 기준을 확인하는가 -->
 
 - step0 AC: `node --test scripts/test/cleanup.test.ts`, 변경 조각과 절차서 줄의 `grep`, `doc-lint`.
-- 제작자 PC(Windows): 수용 기준 2의 테스트가 고치기 전 코드에서 실패하는지(폴더가 남는다) 구현 전에 확인해 진행 로그에 적는다.
+- 제작자 PC(Windows): 수용 기준 2의 첫 테스트가 고치기 전 코드에서 실패하는지(폴더가 남는다) 구현 전에 확인해 진행 로그에 적는다.
 - 전체 `check`: push 직전 로컬(`&&`)과 PR의 필수 체크.
 
 ## 다음 할 일
