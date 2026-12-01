@@ -79,7 +79,7 @@ export class AdoptRefusal extends Error {
 2. 대상이 git 리포의 최상위가 아니다(`git rev-parse --show-toplevel`의 실제 경로가 대상의 실제 경로와 다르다, 리포가 아니다).
 3. 템플릿과 같은 리포다: 실제 경로가 같거나 한쪽이 다른 쪽 안에 있다, 또는 공용 git 디렉터리(`git rev-parse --git-common-dir`의 실제 경로)가 같다(템플릿의 다른 worktree, F6).
 4. 대상에 `scripts/harness.ts`나 `harness.config.json`이 이미 있다(추적 여부와 무관하게). 고치는 법: 이미 하네스가 있는 리포의 갱신은 지원하지 않는다.
-5. 대상의 리포 설정(`git config --local --list`. include를 따라가지 않는다)에 git이 조회 중에 프로그램을 실행하게 하거나 다른 설정 파일을 끌어오는 키가 있다: `filter.<이름>.clean`·`filter.<이름>.smudge`·`filter.<이름>.process`, `core.fsmonitor`의 값이 참·거짓 값(`true`·`false`·`yes`·`no`·`on`·`off`·`1`·`0`, 빈 값)이 아닌 것(외부 프로그램 경로), `include.path`, `includeIf.<조건>.path`. 고치는 법: 그 설정을 확인하고 지운 뒤 다시 실행한다. 이유: 다음 검사의 `git status`가 깨끗해 보이는 파일의 내용을 다시 읽을 때 필터를 실행할 수 있고, 적용 뒤 점검(step3)의 doc-lint는 내부에서 `targetGit`을 거치지 않는 git 조회를 부르며, 끌어온 설정은 이 목록으로 볼 수 없다(F3). 전역·시스템 설정은 이 PC 사용자의 것이라 보지 않는다.
+5. 대상의 리포 설정(`git config --local --list`, 그 목록에서 `extensions.worktreeConfig`가 참이면 `git config --worktree --list`도. 둘 다 include를 따라가지 않는다. 조회가 실패하면 확인할 수 없으므로 거절한다)에 git이 조회 중에 프로그램을 실행하게 하거나 다른 설정 파일을 끌어오는 키가 있다: `filter.<이름>.clean`·`filter.<이름>.smudge`·`filter.<이름>.process`, `core.fsmonitor`의 값이 참·거짓 값(`true`·`false`·`yes`·`no`·`on`·`off`·`1`·`0`, 빈 값)이 아닌 것(외부 프로그램 경로), `include.path`, `includeIf.<조건>.path`. 고치는 법: 그 설정을 확인하고 지운 뒤 다시 실행한다. 이유: 다음 검사의 `git status`가 깨끗해 보이는 파일의 내용을 다시 읽을 때 필터를 실행할 수 있고, 적용 뒤 점검(step3)의 doc-lint는 내부에서 `targetGit`을 거치지 않는 git 조회를 부르며, 끌어온 설정은 이 목록으로 볼 수 없다(F3). worktree별 설정(`config.worktree`)은 `--local` 목록에 나오지 않지만 `extensions.worktreeConfig`가 켜져 있으면 git이 읽고 그 필터를 실행한다(실측 2026-12-01: `--local`에는 없고 `--worktree`에만 나온 `filter.x.clean`을 `git status`가 실행했다). 꺼져 있으면 git이 그 파일을 읽지 않고, worktree가 여럿인 리포에서 `--worktree`는 종료 128로 실패하므로 켜져 있을 때만 읽는다(원장 F3 2라운드). 전역·시스템 설정은 이 PC 사용자의 것이라 보지 않는다.
 6. 작업 트리가 깨끗하지 않다(`git status --porcelain`이 비어 있지 않다). 고치는 법: 대상의 변경을 커밋하거나 치운 뒤 다시 실행한다(에이전트가 대상의 git 상태를 바꾸지 않는다).
 7. `detectProject`가 `DetectError`를 던졌다.
 8. 할 일을 정한 뒤 경로 검사(F2). 만들거나 고칠 모든 경로에 대해:
@@ -127,7 +127,7 @@ export class AdoptRefusal extends Error {
 - 거절(각각 종료 1, 대상이 그대로):
   - 추적하지 않는 파일이 있다, 추적 파일을 고쳤다, 리포의 하위 폴더를 가리켰다, git 리포가 아니다, 이미 `scripts/harness.ts`가 있다, 깨진 `package.json`.
   - 대상이 템플릿 리포 자신이다, 대상이 템플릿 리포 안이다, 대상이 템플릿 리포의 다른 worktree다(작은 템플릿 리포에 `git worktree add`로 만든 하네스 파일 없는 깨끗한 worktree, F6).
-  - 리포 설정에 `filter.x.clean`(표식 파일을 만드는 명령)과 `.gitattributes`의 `* filter=x`가 있다: 거절되고 표식 파일이 생기지 않는다. `include.path`가 있다.
+  - 리포 설정에 `filter.x.clean`(표식 파일을 만드는 명령)과 `.gitattributes`의 `* filter=x`가 있다: 거절되고 표식 파일이 생기지 않는다. `include.path`가 있다. `extensions.worktreeConfig=true`이고 `git config --worktree`로 둔 `filter.x.clean`(표식 파일을 만드는 명령)과 `* filter=x`가 있다: 거절되고 표식 파일이 생기지 않는다(F3 2라운드). 대조: `extensions.worktreeConfig`가 꺼져 있고 worktree가 둘인 깨끗한 대상은 이 검사로 거절되지 않는다(`--worktree`를 부르지 않는다).
   - 루트 `package.json`이 `type: commonjs`다. 루트는 `type: module`이고 추적된 `scripts/package.json`이 `type: commonjs`다(F4). 추적된 `lab/package.json`이 JSON 객체가 아니다.
   - 추적된 `.gitignore`가 `.git/config`를 가리키는 심볼릭 링크다: 거절되고 `.git/config`의 바이트가 같다(F2). 대상의 `docs`가 대상 안의 다른 폴더를 가리키는 심볼릭 링크다. 대상의 `docs`가 대상 밖 폴더를 가리키는 심볼릭 링크다. 링크를 만들 수 없는 환경이면 `init.test.ts`처럼 건너뛴다.
   - `.gitignore`가 대상 밖 파일과 하드 링크로 이어졌다.

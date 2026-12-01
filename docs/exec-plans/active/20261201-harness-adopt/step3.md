@@ -45,7 +45,7 @@ export interface CheckResult {
 export type PostCheck = CheckResult[];
 ```
 
-- `docs/harness-setup.md`는 늘 만든다(`create`. 이미 있으면 `skip-exists`이고 사람 할 일은 출력으로만 낸다). frontmatter는 `status: active`, `related_code: [harness.config.json]`, `review_cycle: on-change`.
+- `docs/harness-setup.md`는 늘 만든다(`create`. 이미 있으면 `skip-exists`이고 그 파일은 바이트가 그대로다. 사람 할 일과 적용 뒤 점검 결과는 출력으로만 낸다, 원장 F10). frontmatter는 `status: active`, `related_code: [harness.config.json]`, `review_cycle: on-change`.
 - 내용 차례: 제목, 도입 정보(날짜, 템플릿 커밋, 대상 이름), `## 자동으로 한 것`(분석 요약, 표준 명령 표, 파일 수, 병합·건너뛴 파일 목록), 섹션 1~4의 체크리스트(`- [ ] …`), 적용 뒤 `## 적용 직후 점검`.
 - 섹션과 항목(조건이 붙은 항목은 조건이 맞을 때만):
   1. **도입 내용 확인**: `git status`·`git diff`로 볼 것과 병합한 파일 목록. 건너뛴 파일마다 하네스의 것과 합칠 것(특히 `.claude/settings.json`은 "하네스 훅이 켜지지 않는다", `.github/CODEOWNERS`는 "`check`가 실패한다", `.github/workflows/*`는 "그 검사가 돌지 않는다"를 붙인다). `AGENTS.md`가 줄 수 상한(`docLint.agentsMdMaxLines`)을 넘으면 원래 지침을 `docs/`로 옮길 것. `CLAUDE.md`를 건너뛰었으면 템플릿의 Claude Code 전용 사항을 합칠 것.
@@ -57,8 +57,8 @@ export type PostCheck = CheckResult[];
 ### 3. 적용 뒤 점검과 출력 (`scripts/adopt/apply.ts`)
 
 - 쓰기가 끝난 뒤(dry-run이 아닐 때) 대상에서 `loadConfig`, `docLint`, `codeownersProblems(…, { missingOk: true })`를 함수로 부른다(대상의 명령을 실행하지 않는다). 검사마다 따로 `try`로 감싸, 검사 함수가 던진 예외(예: 대상 문서의 잘못된 퍼센트 인코딩 링크에서 `decodeURIComponent`가 던지는 `URIError`)도 그 검사의 실패 결과(`예외: <메시지>`)로 모은다. `loadConfig`가 실패하면 설정이 필요한 나머지 두 검사는 `설정을 읽지 못해 건너뛰었다`로 적는다(원장 F8).
-- 결과를 `renderCheck`로 만들어 `docs/harness-setup.md` 끝에 덧붙인다. 오류 문구는 코드 블록 안에 넣는다(링크로 읽히지 않게). 점검이 실패하거나 예외가 나도 사람 할 일 문서는 끝까지 쓰고 종료 코드는 0이다(사람 할 일이다).
-- 출력: step2의 출력 뒤에 사람 할 일 섹션별 항목 수와 각 항목의 한 줄, 그리고 `사람 할 일: <대상>/docs/harness-setup.md`(dry-run이면 `적용하면 docs/harness-setup.md에 적는다`). 적용했으면 점검 결과 요약(`doc-lint: 통과` 또는 `doc-lint: 오류 N건`).
+- 결과를 `renderCheck`로 만든다. 이번 실행이 `docs/harness-setup.md`를 만들었으면(`create`) 그 끝에 덧붙인다. 이미 있던 문서(`skip-exists`)에는 덧붙이지 않고 같은 내용을 표준 출력에만 낸다(원장 F10. 이미 있는 파일은 병합 대상 다섯 개 말고는 바꾸지 않는다, 수용 기준 4). 오류 문구는 코드 블록 안에 넣는다(링크로 읽히지 않게). 점검이 실패하거나 예외가 나도 사람 할 일 문서는 끝까지 쓰고 종료 코드는 0이다(사람 할 일이다).
+- 출력: step2의 출력 뒤에 사람 할 일 섹션별 항목 수와 각 항목의 한 줄, 그리고 `사람 할 일: <대상>/docs/harness-setup.md`. 적용했으면 점검 결과 요약(`doc-lint: 통과` 또는 `doc-lint: 오류 N건`). dry-run이면 마지막 줄 대신 `적용하면 docs/harness-setup.md에 적는다`. `docs/harness-setup.md`가 이미 있으면 마지막 줄 대신 `docs/harness-setup.md가 이미 있어 바꾸지 않는다. 사람 할 일은 이 출력에만 있다`(dry-run이 아니면 `renderCheck` 전체도 출력한다).
 
 ### 4. 테스트 `scripts/test/adopt-docs.test.ts`(새 파일, 먼저 쓴다)
 
@@ -72,6 +72,7 @@ export type PostCheck = CheckResult[];
 - Python 프로젝트(`package.json` 없음): 사람 할 일에 스택 `python`과 표준 명령 채우기 항목이 있고 ESLint 항목이 없다.
 - npm 프로젝트: 의존성 통제 항목이 있고 설치 정책(pnpm) 항목이 없다. `type`이 없으면 Node 경고 항목이 있고 `type: module`이면 없다. 기본 브랜치가 `trunk`면 워크플로 항목이 있다. 원래 `scripts/`가 있으면 보호 경로 항목이 있다.
 - dry-run: 대상의 모든 파일이 그대로이고, 출력에 섹션 1~4의 항목과 `적용하면 docs/harness-setup.md에 적는다`가 있다.
+- 이미 추적된 `docs/harness-setup.md`가 있다(원장 F10): 적용하면 종료 0이고 그 파일의 바이트가 그대로다. 출력에 섹션 1~4의 항목, `이미 있어 바꾸지 않는다`, `적용 직후 점검`과 세 검사(설정, doc-lint, CODEOWNERS)의 결과가 있다. dry-run에서도 같은 문구가 나온다.
 
 ### 5. 변경 조각
 
