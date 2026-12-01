@@ -1,6 +1,6 @@
 // adopt 분석(Issue #295): 기존 프로젝트를 읽기만 하고 사실을 모은다. 대상 폴더에 아무것도 쓰지 않는다.
 // 파일 목록은 git이 추적하는 파일로만 얻는다(node_modules·빌드 산출물·.env를 보지 않고, 큰 리포에서도 시간이 정해진다).
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { gitTry } from '../lib/git.ts';
 
@@ -97,9 +97,13 @@ function trackedFiles(root: string): string[] {
 }
 
 function readPackageJson(root: string): Record<string, unknown> {
+  const file = path.join(root, 'package.json');
   let v: unknown;
   try {
-    v = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+    // 링크를 따라가면 추적하지 않는 파일이나 리포 밖 파일을 읽게 된다
+    if (!lstatSync(file).isFile())
+      throw new Error('일반 파일이 아니다(심볼릭 링크를 따라가지 않는다)');
+    v = JSON.parse(readFileSync(file, 'utf8'));
   } catch (e) {
     throw new DetectError(`package.json을 읽지 못했다: ${(e as Error).message}`);
   }
@@ -164,18 +168,26 @@ function testGlobs(files: string[]): string[] {
 function githubRemote(root: string): ProjectFacts['git']['remote'] {
   const r = targetGit(['remote', 'get-url', 'origin'], root);
   if (!r.ok) return null;
+  // 계정·리포 이름에 쓸 수 있는 글자만 받는다(쿼리·프래그먼트가 붙은 값은 null)
   const m =
-    /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(
+    /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/.exec(
       r.stdout.trim(),
     );
   return m ? { owner: m[1], repo: m[2] } : null;
 }
 
 function defaultBranch(root: string): string | null {
-  const o = targetGit(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], root);
-  if (o.ok && o.stdout.trim().startsWith('origin/')) return o.stdout.trim().slice('origin/'.length);
-  const h = targetGit(['symbolic-ref', '--short', 'HEAD'], root);
-  return h.ok && h.stdout.trim() ? h.stdout.trim() : null;
+  // --short는 같은 이름의 로컬 브랜치가 있으면 remotes/origin/…으로 바뀌므로 전체 ref에서 접두사를 뗀다
+  const strip = (args: string[], prefix: string) => {
+    const r = targetGit(['symbolic-ref', ...args], root);
+    const ref = r.stdout.trim();
+    return r.ok && ref.startsWith(prefix) && ref.length > prefix.length
+      ? ref.slice(prefix.length)
+      : null;
+  };
+  return (
+    strip(['refs/remotes/origin/HEAD'], 'refs/remotes/origin/') ?? strip(['HEAD'], 'refs/heads/')
+  );
 }
 
 export function detectProject(root: string): ProjectFacts {

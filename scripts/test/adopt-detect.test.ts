@@ -1,6 +1,7 @@
 // adopt 분석: 대상 프로젝트를 읽기만 하고 사실을 모은다(Issue #295, 계획 20261201-harness-adopt step0).
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { DetectError, detectProject, targetGit } from '../adopt/detect.ts';
 import { commitAll, gitInit, sh, tmp, write } from './helpers.ts';
@@ -237,6 +238,13 @@ test('원격: GitHub URL의 꼴들, 다른 호스트와 원격 없음은 null', 
   assert.deepEqual(remoteOf('ssh://git@github.com/acme/shop'), want);
   assert.equal(remoteOf('https://gitlab.com/acme/shop.git'), null);
   assert.equal(remoteOf(null), null);
+  // 쿼리·프래그먼트가 붙은 값은 정한 꼴이 아니다(원장 F15)
+  assert.equal(remoteOf('https://github.com/acme/shop?view=summary'), null);
+  assert.equal(remoteOf('https://github.com/acme/shop#readme'), null);
+  assert.deepEqual(remoteOf('https://github.com/acme-co/my.repo_name-1.git'), {
+    owner: 'acme-co',
+    repo: 'my.repo_name-1',
+  });
 });
 
 test('기본 브랜치: 원격이 없으면 현재 브랜치', () => {
@@ -244,6 +252,38 @@ test('기본 브랜치: 원격이 없으면 현재 브랜치', () => {
   assert.equal(detectProject(root).git.defaultBranch, 'main');
   sh('git', ['checkout', '-q', '-b', 'trunk'], root);
   assert.equal(detectProject(root).git.defaultBranch, 'trunk');
+});
+
+test('기본 브랜치: 로컬 브랜치 이름이 origin/<이름>과 겹쳐도 origin/HEAD를 따른다', () => {
+  const root = repo({ 'a.txt': '' });
+  sh('git', ['update-ref', 'refs/remotes/origin/main', 'HEAD'], root);
+  sh('git', ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'], root);
+  sh('git', ['checkout', '-q', '-b', 'trunk'], root);
+  assert.equal(detectProject(root).git.defaultBranch, 'main');
+  // 이 이름의 로컬 브랜치가 있으면 git은 --short 출력을 remotes/origin/main으로 바꾼다(원장 F14)
+  sh('git', ['branch', 'origin/main'], root);
+  assert.equal(detectProject(root).git.defaultBranch, 'main');
+});
+
+test('package.json이 심볼릭 링크면 따라가지 않고 DetectError', (t) => {
+  const outside = tmp('adopt-detect-outside-');
+  writeFileSync(path.join(outside, 'p.json'), pkg({ name: 'leak', scripts: { test: 'x' } }));
+  const root = repo({ 'a.txt': '' });
+  try {
+    symlinkSync(path.join(outside, 'p.json'), path.join(root, 'package.json'));
+  } catch {
+    return t.skip('심볼릭 링크를 만들 수 없는 환경');
+  }
+  commitAll(root);
+  // 링크가 가리키는 파일은 추적 파일이 아니다(원장 F13)
+  assert.throws(
+    () => detectProject(root),
+    (e: unknown) => {
+      assert.ok(e instanceof DetectError);
+      assert.match(e.message, /package\.json/);
+      return true;
+    },
+  );
 });
 
 test('대상에 아무것도 쓰지 않는다', () => {
