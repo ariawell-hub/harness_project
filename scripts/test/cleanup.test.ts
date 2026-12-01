@@ -301,10 +301,11 @@ for (const platform of ['win32', 'darwin'] as const) {
   });
 }
 
-// Error가 아닌 값(문자열)을 던져도 같다(구현 판정 1라운드 F9)
-for (const [kind, thrown] of [
-  ['Error', new Error('EPERM 시험')],
-  ['문자열', 'EPERM 시험'],
+// Error가 아닌 값(문자열, F9)이나 문자열로 바꿀 수 없는 값(F10)을 던져도 같다(구현 판정 1·2라운드)
+for (const [kind, thrown, why] of [
+  ['Error', new Error('EPERM 시험'), 'EPERM 시험'],
+  ['문자열', 'EPERM 시험', 'EPERM 시험'],
+  ['문자열로 바꿀 수 없는 값', Object.create(null) as unknown, '설명할 수 없는 예외'],
 ] as const) {
   test(`cleanupMerged: win32에서 링크 준비가 실패한(${kind}) worktree는 남기고 알린 뒤 다음 후보를 이어 정리한다`, () => {
     const { dir, main } = repo();
@@ -343,13 +344,9 @@ for (const [kind, thrown] of [
     assert.equal(hasBranch(main, b.branch), false);
     assert.equal(registered(), false, '마지막 worktree prune까지 한다');
     const line = lines.find((l) =>
-      [
-        '남김',
-        a.wt,
-        'node_modules 링크를 풀지 못했다',
-        'EPERM 시험',
-        'start를 다시 실행한다',
-      ].every((s) => l.includes(s)),
+      ['남김', a.wt, 'node_modules 링크를 풀지 못했다', why, 'start를 다시 실행한다'].every((s) =>
+        l.includes(s),
+      ),
     );
     assert.ok(line, `남긴 이유 출력: ${lines.join(' | ')}`);
   });
