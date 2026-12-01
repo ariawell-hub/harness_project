@@ -301,42 +301,56 @@ for (const platform of ['win32', 'darwin'] as const) {
   });
 }
 
-test('cleanupMerged: win32에서 링크 준비가 실패한 worktree는 남기고 알린 뒤 다음 후보를 이어 정리한다', () => {
-  const { dir, main } = repo();
-  const a = addWorktree(dir, main, 'eperm');
-  const b = addWorktree(dir, main, 'next');
-  // 마지막 worktree prune이 바로 지우는 오래된 등록: 폴더(.git 파일 하나뿐)를 지운다
-  const stale = path.join(dir, 'wt', 'stale');
-  sh('git', ['worktree', 'add', '-q', '--no-checkout', '-b', 'fix/20261201-stale-s0', stale], main);
-  unlinkSync(path.join(stale, '.git'));
-  rmdirSync(stale);
-  const registered = () =>
-    sh('git', ['worktree', 'list', '--porcelain'], main)
-      .split('\n')
-      .some((l) => l.startsWith('worktree ') && path.resolve(l.slice(9)) === path.resolve(stale));
-  assert.equal(registered(), true, '정리 전에는 등록이 남아 있다');
-  const unlinkLinks = (wt: string, keep?: ReadonlySet<string>): number => {
-    if (wt === a.wt) throw new Error('EPERM 시험');
-    return unlinkNodeModulesLinks(wt, keep);
-  };
+// Error가 아닌 값(문자열)을 던져도 같다(구현 판정 1라운드 F9)
+for (const [kind, thrown] of [
+  ['Error', new Error('EPERM 시험')],
+  ['문자열', 'EPERM 시험'],
+] as const) {
+  test(`cleanupMerged: win32에서 링크 준비가 실패한(${kind}) worktree는 남기고 알린 뒤 다음 후보를 이어 정리한다`, () => {
+    const { dir, main } = repo();
+    const a = addWorktree(dir, main, 'eperm');
+    const b = addWorktree(dir, main, 'next');
+    // 마지막 worktree prune이 바로 지우는 오래된 등록: 폴더(.git 파일 하나뿐)를 지운다
+    const stale = path.join(dir, 'wt', 'stale');
+    sh(
+      'git',
+      ['worktree', 'add', '-q', '--no-checkout', '-b', 'fix/20261201-stale-s0', stale],
+      main,
+    );
+    unlinkSync(path.join(stale, '.git'));
+    rmdirSync(stale);
+    const registered = () =>
+      sh('git', ['worktree', 'list', '--porcelain'], main)
+        .split('\n')
+        .some((l) => l.startsWith('worktree ') && path.resolve(l.slice(9)) === path.resolve(stale));
+    assert.equal(registered(), true, '정리 전에는 등록이 남아 있다');
+    const unlinkLinks = (wt: string, keep?: ReadonlySet<string>): number => {
+      if (wt === a.wt) throw thrown;
+      return unlinkNodeModulesLinks(wt, keep);
+    };
 
-  const { value: removed, lines } = captureLog(() =>
-    cleanupMerged(main, {} as HarnessConfig, [a.local, b.local], main, {
-      platform: 'win32',
-      unlinkLinks,
-    }),
-  );
+    const { value: removed, lines } = captureLog(() =>
+      cleanupMerged(main, {} as HarnessConfig, [a.local, b.local], main, {
+        platform: 'win32',
+        unlinkLinks,
+      }),
+    );
 
-  assert.deepEqual(removed, [b.wt]);
-  assert.equal(existsSync(a.wt), true, '실패한 worktree는 남는다');
-  assert.equal(hasBranch(main, a.branch), true);
-  assert.equal(existsSync(b.wt), false, '다음 후보는 지운다');
-  assert.equal(hasBranch(main, b.branch), false);
-  assert.equal(registered(), false, '마지막 worktree prune까지 한다');
-  const line = lines.find((l) =>
-    ['남김', a.wt, 'node_modules 링크를 풀지 못했다', 'EPERM 시험', 'start를 다시 실행한다'].every(
-      (s) => l.includes(s),
-    ),
-  );
-  assert.ok(line, `남긴 이유 출력: ${lines.join(' | ')}`);
-});
+    assert.deepEqual(removed, [b.wt]);
+    assert.equal(existsSync(a.wt), true, '실패한 worktree는 남는다');
+    assert.equal(hasBranch(main, a.branch), true);
+    assert.equal(existsSync(b.wt), false, '다음 후보는 지운다');
+    assert.equal(hasBranch(main, b.branch), false);
+    assert.equal(registered(), false, '마지막 worktree prune까지 한다');
+    const line = lines.find((l) =>
+      [
+        '남김',
+        a.wt,
+        'node_modules 링크를 풀지 못했다',
+        'EPERM 시험',
+        'start를 다시 실행한다',
+      ].every((s) => l.includes(s)),
+    );
+    assert.ok(line, `남긴 이유 출력: ${lines.join(' | ')}`);
+  });
+}

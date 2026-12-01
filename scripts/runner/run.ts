@@ -2335,8 +2335,10 @@ export function cleanupMerged(
       try {
         prepareRemoval(l.worktree, unlinkLinks);
       } catch (e) {
+        // Error가 아닌 값을 던져도 알리고 다음 후보로 간다
+        const why = e instanceof Error ? e.message : String(e);
         log(
-          `- 남김: ${l.worktree} — node_modules 링크를 풀지 못했다: ${oneLine((e as Error).message)}. ` +
+          `- 남김: ${l.worktree} — node_modules 링크를 풀지 못했다: ${oneLine(why)}. ` +
             `고치는 법: ${retry}`,
         );
         continue;
