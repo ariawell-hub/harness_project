@@ -81,6 +81,7 @@ claimed_at: 2026-12-01T14:50:20+09:00 # new-task가 채운다
 - 2026-12-01: 계획 검증 2라운드(head `3c79005`): claude 승인(지적 없음), codex 수정 요청. F1·F2·F4~F9는 fixed. F3은 worktree별 설정(`config.worktree`)이 `--local` 검사를 빠져나간다는 이유로 다시 열렸고, F10(P1, 이미 있는 `docs/harness-setup.md`에 점검 결과를 덧붙이는 지시)이 새로 나왔다. 둘 다 받아들였다. F3은 임시 리포에서 실측해 확인했다(아래 의사결정 로그). F3 → step2 거절 5와 테스트, F10 → step3 점검 결과 기록·출력과 테스트. 수용 기준 2·6·7을 맞췄다.
 - 2026-12-01: 계획 검증 3라운드(head `152584f`): claude 승인(지적 없음), codex 수정 요청. F3·F10은 fixed. F11(P0, 서브모듈 설정의 필터를 `git status`가 실행한다)이 새로 나왔고 받아들였다. 임시 리포에서 실측해 확인했다(아래 의사결정 로그). F11 → step2 거절 5와 테스트, 수용 기준 2, 비범위.
 - 2026-12-01: 계획 검증 4라운드(head `84663b1`): claude 승인(지적 없음), codex 수정 요청. F11은 fixed. F12(P1, 대조군이 표식을 만들지 않으면 서브모듈 거절 테스트까지 건너뛴다)가 새로 나왔고 받아들였다. step2 테스트에서 거절 검증(늘 돈다)과 프로그램 미실행 검증(대조가 안 되면 그것만 건너뛴다)을 나눴다. 같은 꼴인 fsmonitor 테스트도 같이 나눴다.
+- 2026-12-01: 계획 검증 5라운드(head `0739dd0`): 두 검증자 승인(지적 없음), 원장의 차단 지적 없음(전체 12건). step0 detect를 구현했다. 계획을 쓰기 전에 만든 `detect.ts`에 `targetGit`을 더하고 대상 git 호출 네 곳(`ls-files`, `remote get-url`, `symbolic-ref` 둘)을 그것으로 바꿨다. `targetGit` 테스트는 구현 전 실패(export 없음)를 확인한 뒤 통과시켰다. `node --test scripts/test/adopt-detect.test.ts` 14개 통과.
 
 ## 의사결정 로그
 
@@ -107,7 +108,7 @@ claimed_at: 2026-12-01T14:50:20+09:00 # new-task가 채운다
 ## 발견 사항
 
 - 하네스 스크립트는 런타임에 npm 패키지를 쓰지 않는다(`prettier` import는 테스트에만 있다). 대상 리포에 하네스용 의존성을 더할 필요가 없고, 필요한 것은 표준 명령이 부르는 도구뿐이다. → 처리: 해당 없음(설계에 반영)
-- 대상 프로젝트의 ESLint·테스트 러너(Vitest 기본 `include`)·`tsc`·Prettier가 복사한 하네스 파일(`scripts/**`, `lab/**`)까지 검사하면 대상의 `check`가 실패한다. 설정 파일은 고치지 않으므로(비범위) `.prettierignore`만 병합하고 나머지는 제외할 경로와 함께 사람 할 일로 넘긴다. → 처리: step2·step3 지시서에 반영
+- 대상 프로젝트의 ESLint·테스트 러너(Vitest 기본 `include`)·`tsc`·Prettier가 복사한 하네스 파일(`scripts/**`, `lab/**`)까지 검사하면 대상의 `check`가 실패한다. 설정 파일은 고치지 않으므로(비범위) `.prettierignore`만 병합하고 나머지는 제외할 경로와 함께 사람 할 일로 넘긴다. → 처리: [step3 지시서](step3.md)(사람 할 일 항목)와 [step2 지시서](step2.md)(`.prettierignore` 병합)에 반영
 
 ## 열린 질문
 
@@ -121,5 +122,5 @@ claimed_at: 2026-12-01T14:50:20+09:00 # new-task가 채운다
 
 ## 다음 할 일
 
-- 계획만 담은 커밋을 push하고 초안 PR을 열어 계획 검증(G1)을 받는다.
-- 승인 뒤 step0부터 진행한다.
+- step0 PR(#296)의 초안을 `pr-ready`로 해제하고 제작자 head 승인을 받는다(위험도 high).
+- 병합 뒤 `new-task --plan 20261201-harness-adopt --step 1`로 step1 config를 이어 간다.
