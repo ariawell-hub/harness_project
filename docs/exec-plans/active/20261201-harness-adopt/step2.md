@@ -124,12 +124,14 @@ export class AdoptRefusal extends Error {
 - `prettier`가 없으면 `.prettierignore`를 만들지 않는다.
 - dry-run: 종료 0, 대상이 그대로, 출력에 `[dry-run]`, `생성: harness.config.json`, `복사: .github/workflows/check.yml`.
 - dry-run은 인덱스를 다시 쓰지 않는다(F5): 추적 파일 하나의 수정 시각만 바꾼(내용은 같다) 대상에서 dry-run 전후 `.git/index`의 바이트가 같다.
-- 대상의 fsmonitor 프로그램을 실행하지 않는다(F3): 대상의 리포 설정 `core.fsmonitor`에 실행되면 표식 파일을 만드는 스크립트를 두고 dry-run을 돌리면 거절(종료 1)되고 표식 파일이 생기지 않는다. 대조로 같은 대상에서 보통의 `git status`가 표식 파일을 만드는 것을 먼저 확인하고 표식을 지운다(이 git에서 만들지 않으면 그 테스트를 건너뛴다). `core.fsmonitor=true`(내장 데몬)는 거절하지 않는다.
+- fsmonitor 거절(F3, 늘 돈다): 대상의 리포 설정 `core.fsmonitor`에 프로그램 경로를 두면 dry-run과 적용이 모두 거절(종료 1, 이유에 `core.fsmonitor`)되고 대상이 그대로다. `core.fsmonitor=true`(내장 데몬)는 이 검사로 거절되지 않는다.
+- fsmonitor 프로그램을 실행하지 않는다(F3, 따로 둔 테스트): 위 프로그램이 실행되면 표식 파일을 만드는 스크립트일 때 dry-run 뒤 표식 파일이 없다. 대조로 같은 대상에서 보통의 `git status`가 표식 파일을 만드는 것을 먼저 확인하고 표식을 지운다. 이 git에서 대조가 표식을 만들지 않으면 이 테스트만 건너뛴다(거절 테스트는 건너뛰지 않는다, F12).
 - 거절(각각 종료 1, 대상이 그대로):
   - 추적하지 않는 파일이 있다, 추적 파일을 고쳤다, 리포의 하위 폴더를 가리켰다, git 리포가 아니다, 이미 `scripts/harness.ts`가 있다, 깨진 `package.json`.
   - 대상이 템플릿 리포 자신이다, 대상이 템플릿 리포 안이다, 대상이 템플릿 리포의 다른 worktree다(작은 템플릿 리포에 `git worktree add`로 만든 하네스 파일 없는 깨끗한 worktree, F6).
   - 리포 설정에 `filter.x.clean`(표식 파일을 만드는 명령)과 `.gitattributes`의 `* filter=x`가 있다: 거절되고 표식 파일이 생기지 않는다. `include.path`가 있다. `extensions.worktreeConfig=true`이고 `git config --worktree`로 둔 `filter.x.clean`(표식 파일을 만드는 명령)과 `* filter=x`가 있다: 거절되고 표식 파일이 생기지 않는다(F3 2라운드). 대조: `extensions.worktreeConfig`가 꺼져 있고 worktree가 둘인 깨끗한 대상은 이 검사로 거절되지 않는다(`--worktree`를 부르지 않는다).
-  - 서브모듈이 있다(F11): 임시 리포를 `git -c protocol.file.allow=always submodule add`로 서브모듈로 넣고 커밋한 대상에서, 서브모듈 자신의 리포 설정에 `filter.x.clean`(표식 파일을 만드는 명령)을 두고 서브모듈에 `* filter=x`를 커밋한 뒤 서브모듈 파일의 수정 시각만 바꾼다. 대상(상위) 리포 설정은 깨끗하다. dry-run과 적용 모두 거절되고, 표식 파일이 생기지 않으며, 대상이 그대로다. 대조로 같은 대상에서 보통의 `git status`가 표식 파일을 만드는 것을 먼저 확인하고 표식을 지운다(이 git에서 만들지 않으면 그 테스트를 건너뛴다).
+  - 서브모듈 거절(F11·F12, 늘 돈다): 임시 리포를 `git -c protocol.file.allow=always submodule add`로 서브모듈로 넣고 커밋한 깨끗한 대상(필터 없음)에서 dry-run과 적용이 모두 종료 1이고, 이유에 `서브모듈`이 있으며, 대상의 파일 목록과 바이트가 그대로다. 이 테스트는 필터 실행 여부와 무관하므로 건너뛰지 않는다.
+  - 서브모듈 설정의 필터를 실행하지 않는다(F11, 따로 둔 테스트): 위 대상의 서브모듈 자신의 리포 설정에 `filter.x.clean`(표식 파일을 만드는 명령)을 두고 서브모듈에 `* filter=x`를 커밋한 뒤 서브모듈 파일의 수정 시각만 바꾼다(상위 리포 설정은 깨끗하다). dry-run 뒤 표식 파일이 없다. 대조로 같은 대상에서 보통의 `git status`가 표식 파일을 만드는 것을 먼저 확인하고 표식을 지운다. 이 git에서 대조가 표식을 만들지 않으면 이 테스트만 건너뛴다(F12).
   - 루트 `package.json`이 `type: commonjs`다. 루트는 `type: module`이고 추적된 `scripts/package.json`이 `type: commonjs`다(F4). 추적된 `lab/package.json`이 JSON 객체가 아니다.
   - 추적된 `.gitignore`가 `.git/config`를 가리키는 심볼릭 링크다: 거절되고 `.git/config`의 바이트가 같다(F2). 대상의 `docs`가 대상 안의 다른 폴더를 가리키는 심볼릭 링크다. 대상의 `docs`가 대상 밖 폴더를 가리키는 심볼릭 링크다. 링크를 만들 수 없는 환경이면 `init.test.ts`처럼 건너뛴다.
   - `.gitignore`가 대상 밖 파일과 하드 링크로 이어졌다.
