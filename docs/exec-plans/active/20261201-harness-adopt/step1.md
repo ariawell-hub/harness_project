@@ -66,7 +66,7 @@ export function adoptConfig(i: AdoptConfigInput): Json;
 6. `protectedPaths`: 템플릿의 목록에 `facts.toolConfigs` 가운데 없는 것을 끝에 더한다. 이유: 검사 결과를 정하는 설정은 템플릿의 `tsconfig.json`·`.prettierrc`처럼 보호 경로다(설정을 바꿔 검사를 약화하는 길, R4).
 7. `testEffect`: `facts.node`의 의존성에 `vitest`가 있고 `facts.testGlobs`가 비어 있지 않으면 웹 프로파일의 `testEffect`에서 `files`만 바꾼다. 아니면 `null`(래퍼가 Vitest 전용이다, `profiles/web/README.md`).
    - `files`는 `facts.testGlobs`에서 맨 앞의 "영문자:"를 `?:`로 바꾼 목록이다(중복 없이, 차례 유지). 이유: POSIX 리포는 `a:ui/` 같은 폴더를 추적할 수 있는데 설정의 경로 검사(`loadConfig`)가 드라이브 경로 꼴을 거부해 설정 전체가 로드되지 않는다(PR #297 원장 F1). `?`는 `/`가 아닌 한 글자라 원래 파일에 맞고 `e2e/`에는 맞지 않는다.
-   - `facts.testGlobs`에 역슬래시가 든 glob이 있으면 예외를 던진다(vitest 여부와 무관). 이유: 그런 경로를 추적하는 대상은 step2가 적용 전에 거절한다(비범위, PR #297 원장 F3). 하네스의 `matchesAny`가 파일 경로의 역슬래시를 `/`로 바꿔 견주므로 그 파일만 고르는 glob이 없다.
+   - `facts.testGlobs` 가운데 폴더 부분(첫 `/` 앞. detect가 최상위 폴더 이름을 그대로 넣는다)에 역슬래시·`*`·`?`가 든 glob이 있으면 예외를 던진다(vitest 여부와 무관). 이유: 그런 경로를 추적하는 대상은 step2가 적용 전에 거절한다(비범위, PR #297 원장 F3, PR #300 원장 F1). 하네스의 `matchesAny`는 파일 경로의 역슬래시를 `/`로 바꿔 견주고 `*`·`?`를 와일드카드로 읽어, 그 폴더만 고르는 glob이 없다(이름이 `*`인 폴더의 `*/**/*.test.ts`는 `e2e/`에도 맞는다).
 8. `ci`: 템플릿의 `ci`에서 `repro: null`(템플릿의 재현 설정은 이 리포의 `scripts/test`와 `node --test`용이다). 나머지(`requiredChecks`, `recorderAppId`, `recorderBot`, `environments`)는 그대로.
 9. `deps`: 템플릿의 `deps`에서 `lockfiles`를 pnpm이고 lockfile이 있으면 `['pnpm-lock.yaml']`, 아니면 `[]`(의사결정 로그: `deps-guard`는 pnpm lockfile만 읽는다).
 10. 그 밖의 키(`limits`, `failure`, `docLint`, `bypass`, `guard`, `planReview`, `agents`, `paths`, `testInertPaths`, 웹 프로파일의 `golden`·`architecture` 등)는 1의 결과 그대로.
@@ -81,7 +81,7 @@ export function adoptConfig(i: AdoptConfigInput): Json;
 - `stage`, `profile`, `profileVersion`, `github`(`owner`·`bot` 인자와 기본값, `collaborators: []`, `dismissStaleSince` 없음, `defaultBranch`), `ci.repro: null`과 나머지 `ci` 값이 템플릿과 같음.
 - `riskPaths`: `src/**`가 소스 폴더들로 바뀌고, lockfile 항목이 바뀌거나 빠지고, 높은 위험 glob이 high로 더해진다. 같은 glob은 한 번만 있다. 소스 폴더와 높은 위험 폴더가 같은 최상위 `security/`는 `security/**` 한 항목이 high다. 그 설정으로 `assessRisk`(`scripts/gates/risk-gate.ts`)가 `security/x.ts`를 바꾼 변경을 high로 판정한다(임시 git 리포에서).
 - `protectedPaths`: 템플릿 목록이 그대로 앞에 있고 도구 설정 파일이 겹치지 않게 뒤에 붙는다.
-- `testEffect`: vitest + 테스트 glob이면 `files`만 바뀌고, vitest가 없거나 테스트 glob이 비면 `null`. 맨 앞이 "영문자:"인 glob(`a:ui/**/*.test.ts`)은 `?:ui/**/*.test.ts`가 되어 `matchesAny`로 원래 파일(`a:ui/cart.test.ts`)에 맞고 `e2e/` 경로에 맞지 않으며, 그 설정이 `loadConfig`를 통과한다. 역슬래시가 든 glob이 있으면 예외를 던진다.
+- `testEffect`: vitest + 테스트 glob이면 `files`만 바뀌고, vitest가 없거나 테스트 glob이 비면 `null`. 맨 앞이 "영문자:"인 glob(`a:ui/**/*.test.ts`)은 `?:ui/**/*.test.ts`가 되어 `matchesAny`로 원래 파일(`a:ui/cart.test.ts`)에 맞고 `e2e/` 경로에 맞지 않으며, 그 설정이 `loadConfig`를 통과한다. 폴더 부분에 역슬래시·`*`·`?`가 든 glob(`x\y/**/*.test.ts`, `*/**/*.test.ts`, `q?/**/*.test.ts`)이 있으면 `e2e/` 파일과 함께 감지됐어도 예외를 던진다. 루트의 `*.test.ts`처럼 폴더 부분이 없는 glob은 예외가 아니다.
 - 결과를 임시 폴더에 `harness.config.json`으로 써서 `loadConfig`가 통과한다(위 경우들 모두).
 - 같은 입력으로 두 번 부르면 `JSON.stringify` 결과가 같다.
 
