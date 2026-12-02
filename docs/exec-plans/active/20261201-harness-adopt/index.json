@@ -16,8 +16,7 @@
     {
       "step": 2,
       "name": "apply",
-      "status": "completed",
-      "completed_at": "2026-12-02T14:04:57+09:00"
+      "status": "in_progress"
     },
     {
       "step": 3,
