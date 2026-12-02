@@ -16,7 +16,7 @@ const DOC = 'docs/harness/design.md 7.2절, R8';
 const STATUSES = ['draft', 'active', 'stable', 'deprecated'];
 const CYCLES = ['on-change', 'quarterly'];
 /** frontmatter·색인 검사에서 빼는 폴더(실행 계획은 자체 frontmatter, 8.2절) */
-const NO_FRONTMATTER = [
+export const NO_FRONTMATTER = [
   'docs/exec-plans/**',
   'docs/generated/**',
   'docs/references/**',

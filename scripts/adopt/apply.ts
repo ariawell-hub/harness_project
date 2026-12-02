@@ -14,23 +14,51 @@ import {
   realpathSync,
   statSync,
   writeFileSync,
+  writeSync,
   type BigIntStats,
   type Stats,
 } from 'node:fs';
 import path from 'node:path';
 import { fileKey, resolvesInside } from '../commands/init.ts';
-import { CODEOWNERS_FILE, codeownersText } from '../gates/codeowners.ts';
+import { CODEOWNERS_FILE, codeownersProblems, codeownersText } from '../gates/codeowners.ts';
+import { docLintGate } from '../gates/doc-lint.ts';
 import {
   CONFIG_FILE,
+  ConfigError,
   STANDARD_COMMANDS,
+  loadConfig,
   type CommandDef,
   type HarnessConfig,
 } from '../lib/config.ts';
 import { git } from '../lib/git.ts';
-import { log, showPath } from '../lib/util.ts';
+import { formatProblem, log, showPath } from '../lib/util.ts';
 import { adoptConfig, type WebProfile } from './config.ts';
 import { DetectError, detectProject, targetGit, type ProjectFacts } from './detect.ts';
+import {
+  AGENTS_HEADING,
+  agentsMd,
+  architectureMd,
+  importsAgents,
+  indexEntries,
+  indexMd,
+  indexSection,
+  prepend,
+  techDebtMd,
+} from './docs.ts';
 import { classify } from './manifest.ts';
+import {
+  SETUP_DOC,
+  SETUP_TITLE,
+  SKIPPED,
+  checkSummary,
+  opLabel,
+  renderCheck,
+  renderSetupDoc,
+  todoItems,
+  todoLines,
+  type CheckResult,
+  type PostCheck,
+} from './todo.ts';
 
 export interface AdoptOptions {
   owner?: string;
@@ -47,8 +75,11 @@ export interface FileOp {
   content?: Buffer;
   /** 템플릿 모드 100755 */
   executable?: boolean;
-  /** modify일 때 계획하며 읽은 파일의 정체와 크기. 쓰기 직전에 같은지 다시 본다 */
-  base?: { dev: bigint; ino: bigint; size: number };
+  /**
+   * modify일 때 계획하며 읽은 파일의 정체와 바이트. 쓰기 직전에 같은지 다시 본다.
+   * content는 이 바이트로 시작하거나(덧붙이기) 이 바이트로 끝난다(앞에 붙이기, AGENTS.md·CLAUDE.md)
+   */
+  base?: { dev: bigint; ino: bigint; data: Buffer };
 }
 
 export interface Target {
@@ -67,6 +98,13 @@ export interface AdoptPlan {
   /** 경로순 */
   ops: FileOp[];
   target: Target;
+  /**
+   * 이번에 만드는 하네스 파일을 대상에 원래 없던 가장 바깥 폴더로 묶은 루트 기준 경로(`/scripts/`, `/harness.config.json`).
+   * `.prettierignore`에 더하는 줄이고, 사람 할 일에서 ESLint·테스트 러너·tsconfig가 뺄 경로다
+   */
+  harnessPaths: string[];
+  /** 대상에 원래 `scripts/`가 있었다(보호 경로 `scripts/**` 아래에 프로젝트 스크립트가 든다) */
+  hadScripts: boolean;
 }
 
 /** 적용하지 않는 이유와 고치는 법. 이것을 던지면 아무것도 쓰지 않은 것이다 */
@@ -381,19 +419,39 @@ const plainLines = (b: Buffer) =>
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith('#'));
 
-/**
- * 병합 대상 하나의 할 일. 없으면 create(fresh), 있으면 빠진 줄을 원래 바이트 뒤에 덧붙인 modify, 더할 줄이 없으면 null.
- * 읽기 전에 경로를 검사한다(링크를 따라 읽고 쓰지 않는다)
- */
-function mergeOp(t: Target, rel: string, lines: string[], fresh: Buffer): FileOp | null {
+/** 고칠 수 있는 대상 파일을 읽는다. 읽기 전에 경로를 검사한다(링크를 따라 읽고 쓰지 않는다). 없으면 null */
+function readExisting(t: Target, rel: string): { data: Buffer; st: BigIntStats } | null {
   checkWritePath(t, rel);
-  if (!lstatOf(abs(t, rel))) return { path: rel, kind: 'merge', action: 'create', content: fresh };
+  if (!lstatOf(abs(t, rel))) return null;
   const r = readRegular(abs(t, rel));
   if (!r)
     throw new AdoptRefusal(
       `고칠 파일을 일반 파일로 열지 못했다: ${showPath(rel)}`,
       '그 자리의 파일을 확인한 뒤 다시 실행한다',
     );
+  return r;
+}
+
+/** 읽은 파일을 content로 바꾸는 할 일. content는 원래 바이트로 시작하거나 끝난다 */
+const modifyOp = (
+  rel: string,
+  kind: FileOp['kind'],
+  r: { data: Buffer; st: BigIntStats },
+  content: Buffer,
+): FileOp => ({
+  path: rel,
+  kind,
+  action: 'modify',
+  content,
+  base: { dev: r.st.dev, ino: r.st.ino, data: r.data },
+});
+
+/**
+ * 병합 대상 하나의 할 일. 없으면 create(fresh), 있으면 빠진 줄을 원래 바이트 뒤에 덧붙인 modify, 더할 줄이 없으면 null
+ */
+function mergeOp(t: Target, rel: string, lines: string[], fresh: Buffer): FileOp | null {
+  const r = readExisting(t, rel);
+  if (!r) return { path: rel, kind: 'merge', action: 'create', content: fresh };
   const orig = r.data;
   const have = new Set(
     orig
@@ -405,13 +463,83 @@ function mergeOp(t: Target, rel: string, lines: string[], fresh: Buffer): FileOp
   if (!add.length) return null;
   const sep = orig.length && orig[orig.length - 1] !== 0x0a ? '\n' : '';
   const tail = `${sep}${ADDED}\n${add.join('\n')}\n`;
-  return {
+  return modifyOp(rel, 'merge', r, Buffer.concat([orig, Buffer.from(tail)]));
+}
+
+/**
+ * 문서 골격(step3)의 할 일: AGENTS.md·CLAUDE.md는 하네스 내용을 앞에 두고 원래 바이트를 뒤에 그대로 둔다.
+ * ARCHITECTURE.md·기술 부채 표·문서 템플릿·사람 할 일 문서는 없을 때만 만든다(사람 할 일 문서의 내용은 계획 끝에 채운다)
+ */
+function docOps(
+  t: Target,
+  text: (rel: string) => string,
+  facts: ProjectFacts,
+  web: WebProfile,
+  sha: string,
+): FileOp[] {
+  const ops: FileOp[] = [];
+  const gen = (rel: string, content: string): FileOp => ({
     path: rel,
-    kind: 'merge',
-    action: 'modify',
-    content: Buffer.concat([orig, Buffer.from(tail)]),
-    base: { dev: r.st.dev, ino: r.st.ino, size: orig.length },
-  };
+    kind: 'generate',
+    action: 'create',
+    content: Buffer.from(content),
+  });
+  const skip = (rel: string): FileOp => ({ path: rel, kind: 'generate', action: 'skip-exists' });
+  const agents = agentsMd(text('AGENTS.md'), facts.name, sha);
+  const a = readExisting(t, 'AGENTS.md');
+  ops.push(
+    a
+      ? modifyOp('AGENTS.md', 'generate', a, prepend(agents, a.data, AGENTS_HEADING))
+      : gen('AGENTS.md', agents),
+  );
+  const claude = text('CLAUDE.md');
+  const c = readExisting(t, 'CLAUDE.md');
+  ops.push(
+    !c
+      ? gen('CLAUDE.md', claude)
+      : importsAgents(c.data)
+        ? skip('CLAUDE.md')
+        : modifyOp('CLAUDE.md', 'generate', c, prepend(claude, c.data)),
+  );
+  const once = (rel: string, content: () => string) =>
+    ops.push(lstatOf(abs(t, rel)) ? skip(rel) : gen(rel, content()));
+  once('ARCHITECTURE.md', () => architectureMd(facts, String(web.config.architecture ?? '')));
+  once('docs/exec-plans/tech-debt-tracker.md', () =>
+    techDebtMd(text('docs/exec-plans/tech-debt-tracker.md')),
+  );
+  once('docs/product/TEMPLATE.md', () => text('profiles/web/templates/PRD.md'));
+  once('docs/decisions/TEMPLATE.md', () => text('profiles/web/templates/ADR.md'));
+  once(SETUP_DOC, () => `# ${SETUP_TITLE}\n`);
+  return ops;
+}
+
+/**
+ * docs/index.md의 할 일: 이번에 만드는 docs/ 문서 가운데 색인 규칙(doc-lint 2)이 docs/index.md에 요구하는 것을 링크한다.
+ * 없으면 만들고, 있으면 원래 바이트 뒤에 `## 하네스` 절을 덧붙인다(이미 링크한 문서는 빼고, 남는 줄이 없으면 null)
+ */
+function indexOp(t: Target, ops: FileOp[]): FileOp | null {
+  const entries = indexEntries(
+    ops
+      .filter((o) => o.action === 'create' && o.path.startsWith('docs/'))
+      .map((o) => ({ path: o.path, text: o.content!.toString('utf8') })),
+  );
+  const r = readExisting(t, 'docs/index.md');
+  if (!r)
+    return {
+      path: 'docs/index.md',
+      kind: 'generate',
+      action: 'create',
+      content: Buffer.from(indexMd(entries)),
+    };
+  const sec = indexSection(r.data.toString('utf8'), entries);
+  if (!sec) return null;
+  const sep = r.data.length && r.data[r.data.length - 1] !== 0x0a ? '\n' : '';
+  return modifyOp(
+    'docs/index.md',
+    'generate',
+    r,
+    Buffer.concat([r.data, Buffer.from(`${sep}\n${sec}`)]),
+  );
 }
 
 /**
@@ -503,18 +631,20 @@ export function planAdoption(
     throw e;
   }
   const tpl = readTemplate(templateRoot);
-  const json = (rel: string) => {
+  const text = (rel: string) => {
     const f = tpl.files.find((x) => x.path === rel);
     if (!f)
       throw new AdoptRefusal(
         `템플릿 HEAD에 ${rel}이 없다`,
         '하네스 템플릿 리포에서 실행하는지 확인한다',
       );
-    return JSON.parse(f.content.toString('utf8'));
+    return f.content.toString('utf8');
   };
+  const json = (rel: string) => JSON.parse(text(rel));
+  const web = json('profiles/web/profile.json') as WebProfile;
   const config = adoptConfig({
     template: json(CONFIG_FILE),
-    web: json('profiles/web/profile.json') as WebProfile,
+    web,
     facts,
     owner: opts.owner,
     bot: opts.bot,
@@ -552,13 +682,19 @@ export function planAdoption(
             },
       );
     }
-    // .prettierignore는 아래에서, 나머지 생성 항목(문서 골격)은 step3이 정한다
+    // .prettierignore와 문서 골격(AGENTS.md·CLAUDE.md·ARCHITECTURE.md·docs/index.md·기술 부채 표)은 아래에서 정한다
   }
-  if (facts.node?.deps.includes('prettier')) {
-    const lines = prettierLines(t, ops);
-    const op = lines.length
-      ? mergeOp(t, PRETTIERIGNORE, lines, Buffer.from(lines.join('\n') + '\n'))
-      : null;
+  ops.push(...docOps(t, text, facts, web, tpl.sha));
+  const index = indexOp(t, ops);
+  if (index) ops.push(index);
+  const harnessPaths = prettierLines(t, ops);
+  if (facts.node?.deps.includes('prettier') && harnessPaths.length) {
+    const op = mergeOp(
+      t,
+      PRETTIERIGNORE,
+      harnessPaths,
+      Buffer.from(harnessPaths.join('\n') + '\n'),
+    );
     if (op) ops.push(op);
   }
   ops.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -586,7 +722,22 @@ export function planAdoption(
       );
   // 9
   checkPackageScope(t, ops);
-  return { templateSha: tpl.sha, facts, config, ops, target: t };
+  const plan: AdoptPlan = {
+    templateSha: tpl.sha,
+    facts,
+    config,
+    ops,
+    target: t,
+    harnessPaths,
+    hadScripts: lstatOf(abs(t, 'scripts')) !== null,
+  };
+  // 사람 할 일 문서는 다른 할 일이 모두 정해진 뒤에 채운다(병합·건너뛴 파일 목록이 들어간다)
+  const setup = ops.find((o) => o.path === SETUP_DOC && o.action === 'create');
+  if (setup)
+    setup.content = Buffer.from(
+      renderSetupDoc(plan, todoItems(plan), new Date().toLocaleDateString('sv-SE')),
+    );
+  return plan;
 }
 
 /** 쓰는 중에 멈췄다(검사한 경로나 파일이 그 사이 바뀌었거나 쓰지 못했다). written은 그때까지 쓴 파일 수 */
@@ -651,7 +802,9 @@ function enterParent(t: Target, rel: string): void {
 /**
  * 할 일 하나를 쓴다(검사와 쓰기 사이에 경로가 바뀌는 경우, PR #301 원장 F1·F4). 경로를 다시 검사한 뒤,
  * 확인하며 들어간 상위 폴더 안에서 파일을 한 구간 이름으로만 연다.
- * 새 파일은 O_EXCL로 만든다. 고칠 파일은 연 파일의 정체·링크 수와 지금 바이트가 계획 때와 같을 때만, 잘라내지 않고 덧붙인다
+ * 새 파일은 O_EXCL로 만든다. 고칠 파일은 연 파일의 정체·링크 수와 지금 바이트가 계획 때와 같을 때만 쓰고 잘라내지 않는다:
+ * 새 내용이 원래 바이트로 시작하면 원래 끝부터 덧붙이고, 아니면(앞에 붙이기) 처음부터 새 내용 전체를 쓴다.
+ * 새 내용은 원래 바이트를 품고 그보다 길어 남는 바이트가 없다
  */
 function writeOp(t: Target, o: FileOp): void {
   checkWritePath(t, o.path);
@@ -672,17 +825,20 @@ function writeOp(t: Target, o: FileOp): void {
       }
       return;
     }
-    const fd = openSync(name, constants.O_RDWR | constants.O_APPEND | NOFOLLOW | NONBLOCK);
+    const fd = openSync(name, constants.O_RDWR | NOFOLLOW | NONBLOCK);
     try {
       const st = fstatSync(fd, { bigint: true });
       const b = o.base!;
+      const c = o.content!;
       if (!st.isFile() || !sameId(st, b) || st.nlink !== 1n)
         throw new Error('고칠 파일이 계획한 뒤 바뀌었다(정체·링크 수가 다르다. 쓰지 않았다)');
-      if (!readFileSync(fd).equals(o.content!.subarray(0, b.size)))
+      if (!readFileSync(fd).equals(b.data))
         throw new Error(
           '고칠 파일의 내용이 계획한 뒤 바뀌었다(쓰지 않았다. 다시 실행해 새로 계획한다)',
         );
-      writeFileSync(fd, o.content!.subarray(b.size));
+      const at = c.subarray(0, b.data.length).equals(b.data) ? b.data.length : 0;
+      if (writeSync(fd, c, at, c.length - at, at) !== c.length - at)
+        throw new Error('고칠 파일에 새 내용을 다 쓰지 못했다');
     } finally {
       closeSync(fd);
     }
@@ -706,13 +862,6 @@ export function writePlan(plan: AdoptPlan): number {
   return n;
 }
 
-const LABEL: Record<string, string> = {
-  'copy:create': '복사',
-  'generate:create': '생성',
-  'merge:create': '병합',
-  'merge:modify': '병합',
-};
-
 /** 분석 요약, 표준 명령, 계정, 파일 수, 할 일마다 한 줄 */
 function describe(plan: AdoptPlan): string[] {
   const { facts: f, config: c, ops } = plan;
@@ -722,9 +871,7 @@ function describe(plan: AdoptPlan): string[] {
     : '(Node 프로젝트가 아니다)';
   const cmds = c.commands as Record<string, CommandDef | null>;
   const gh = c.github as { owner: string; bot: string };
-  const label = (o: FileOp) =>
-    o.action === 'skip-exists' ? '건너뜀(이미 있음)' : LABEL[`${o.kind}:${o.action}`];
-  const count = (name: string) => ops.filter((o) => label(o) === name).length;
+  const count = (name: string) => ops.filter((o) => opLabel(o) === name).length;
   return [
     `템플릿 커밋: ${plan.templateSha.slice(0, 12)}`,
     '분석:',
@@ -737,11 +884,56 @@ function describe(plan: AdoptPlan): string[] {
     ...STANDARD_COMMANDS.map((n) => `  ${n} = ${cmds[n]?.run ?? '(없음)'}`),
     `계정: owner ${gh.owner}, bot ${gh.bot}`,
     `파일: 복사 ${count('복사')} · 생성 ${count('생성')} · 병합 ${count('병합')} · 건너뜀(이미 있음) ${count('건너뜀(이미 있음)')}`,
-    ...ops.map((o) => `- ${label(o)}: ${showPath(o.path)}`),
+    ...ops.map((o) => `- ${opLabel(o)}: ${showPath(o.path)}`),
   ];
 }
 
-/** 명령 본체. 종료 코드를 돌려준다(0 성공·dry-run, 1 거절) */
+/**
+ * 적용 뒤 점검(step3): 대상에서 설정·doc-lint·CODEOWNERS 검사를 함수로 부른다(대상의 명령은 실행하지 않는다).
+ * 검사마다 따로 예외를 잡아 그 검사의 실패(`예외: <이름>: <메시지>`)로 모은다. 설정을 읽지 못하면 나머지 둘은 건너뛴다(원장 F8).
+ * doc-lint는 `check`와 같은 진입점(docLintGate)을 쓴다: 커밋이 없는 대상은 커밋 시각 검사만 건너뛰고, git 읽기 실패를 오류 한 건으로 낸다
+ */
+function postCheck(root: string): PostCheck {
+  const thrown = (e: unknown) => [
+    `예외: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`,
+  ];
+  const out: CheckResult[] = [];
+  let cfg: HarnessConfig | null = null;
+  try {
+    cfg = loadConfig(root);
+    out.push({ name: 'config', ok: true, lines: [] });
+  } catch (e) {
+    out.push({
+      name: 'config',
+      ok: false,
+      lines: e instanceof ConfigError ? [e.message] : thrown(e),
+    });
+  }
+  const check = (name: CheckResult['name'], f: (c: HarnessConfig) => string[]) => {
+    if (!cfg) return out.push({ name, ok: false, lines: [SKIPPED] });
+    try {
+      const lines = f(cfg);
+      out.push({ name, ok: lines.length === 0, lines });
+    } catch (e) {
+      out.push({ name, ok: false, lines: thrown(e) });
+    }
+  };
+  check('doc-lint', (c) => docLintGate(root, c).errors.map(formatProblem));
+  check('codeowners', (c) => codeownersProblems(root, c, { missingOk: true }).map(formatProblem));
+  return out;
+}
+
+/** 이번 실행이 만든 사람 할 일 문서 끝에 점검 결과를 덧붙인다. 만든 뒤 바뀌었으면 쓰지 않고 멈춘다 */
+function appendSetup(t: Target, wrote: Buffer, tail: string): void {
+  const r = readExisting(t, SETUP_DOC);
+  if (!r || !r.data.equals(wrote))
+    throw new Error('사람 할 일 문서가 쓴 뒤 바뀌었다(점검 결과를 덧붙이지 않았다)');
+  writeOp(t, modifyOp(SETUP_DOC, 'generate', r, Buffer.concat([wrote, Buffer.from(`\n${tail}`)])));
+}
+
+const EXISTS = `${SETUP_DOC}가 이미 있어 바꾸지 않는다. 사람 할 일은 이 출력에만 있다`;
+
+/** 명령 본체. 종료 코드를 돌려준다(0 성공·dry-run, 1 거절·쓰는 중에 멈춤). 적용 뒤 점검의 오류는 종료 코드를 바꾸지 않는다 */
 export function adopt(templateRoot: string, targetRoot: string, opts: AdoptOptions): number {
   let plan: AdoptPlan;
   try {
@@ -754,12 +946,28 @@ export function adopt(templateRoot: string, targetRoot: string, opts: AdoptOptio
     return 1;
   }
   const dry = opts.dryRun === true;
+  const setup = plan.ops.find((o) => o.path === SETUP_DOC);
+  const fresh = setup?.action === 'create';
+  const items = todoItems(plan);
   if (dry) log(`[dry-run] 파일을 쓰지 않는다. 대상: ${where(targetRoot)}`);
   for (const line of describe(plan)) log(line);
-  if (dry) return 0;
-  let n: number;
+  if (dry) {
+    for (const line of todoLines(items)) log(line);
+    log(fresh ? `적용하면 ${SETUP_DOC}에 적는다` : EXISTS);
+    return 0;
+  }
+  let n = 0;
+  let checks: PostCheck;
   try {
     n = writePlan(plan);
+    checks = postCheck(plan.target.root);
+    if (fresh) {
+      try {
+        appendSetup(plan.target, setup!.content!, renderCheck(checks));
+      } catch (e) {
+        throw new WriteStop(`${showPath(SETUP_DOC)}: ${(e as Error).message}`, n);
+      }
+    }
   } catch (e) {
     if (!(e instanceof WriteStop)) throw e;
     process.stderr.write(
@@ -773,5 +981,14 @@ export function adopt(templateRoot: string, targetRoot: string, opts: AdoptOptio
   log(
     '대상의 git 상태(인덱스·브랜치·설정)는 바꾸지 않았다. 바뀐 파일을 검토하고 브랜치에 커밋한다.',
   );
+  for (const line of todoLines(items)) log(line);
+  if (fresh) {
+    log(`사람 할 일: ${where(path.join(plan.target.root, ...SETUP_DOC.split('/')))}`);
+    log('적용 직후 점검:');
+    for (const c of checks) log(`  ${checkSummary(c)}`);
+  } else {
+    log(EXISTS);
+    log(renderCheck(checks));
+  }
   return 0;
 }
