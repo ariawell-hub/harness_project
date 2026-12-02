@@ -3,13 +3,18 @@
 // 대상의 git은 모두 targetGit으로 부른다(대상 설정이 정한 프로그램을 실행하지 않고 인덱스를 다시 쓰지 않는다).
 import { spawnSync } from 'node:child_process';
 import {
-  chmodSync,
+  closeSync,
+  constants,
+  fchmodSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
   statSync,
   writeFileSync,
+  type BigIntStats,
   type Stats,
 } from 'node:fs';
 import path from 'node:path';
@@ -42,6 +47,15 @@ export interface FileOp {
   content?: Buffer;
   /** 템플릿 모드 100755 */
   executable?: boolean;
+  /** modify일 때 계획하며 읽은 파일의 정체와 크기. 쓰기 직전에 같은지 다시 본다 */
+  base?: { dev: bigint; ino: bigint; size: number };
+}
+
+export interface Target {
+  /** 대상의 실제 경로 */
+  root: string;
+  /** 대상의 git 디렉터리와 공용 git 디렉터리(실제 경로) */
+  gitDirs: string[];
 }
 
 export interface AdoptPlan {
@@ -50,6 +64,7 @@ export interface AdoptPlan {
   config: Record<string, unknown>;
   /** 경로순 */
   ops: FileOp[];
+  target: Target;
 }
 
 /** 적용하지 않는 이유와 고치는 법. 이것을 던지면 아무것도 쓰지 않은 것이다 */
@@ -74,6 +89,27 @@ const lstatOf = (p: string): Stats | null => {
     return null;
   }
 };
+
+// 마지막 구간의 링크를 따라가지 않는 플래그와 FIFO를 열 때 기다리지 않는 플래그. Windows에는 없다
+// (그곳에서는 연 뒤의 정체 확인이 링크로 바뀐 파일을 가린다)
+const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
+const NONBLOCK = constants.O_NONBLOCK ?? 0;
+
+/** 일반 파일을 열어 읽는다. 링크를 따라가지 않고 특수 파일에서 멈추지 않는다. 일반 파일이 아니거나 열 수 없으면 null */
+function readRegular(p: string): { data: Buffer; st: BigIntStats } | null {
+  let fd: number;
+  try {
+    fd = openSync(p, constants.O_RDONLY | NOFOLLOW | NONBLOCK);
+  } catch {
+    return null;
+  }
+  try {
+    const st = fstatSync(fd, { bigint: true });
+    return st.isFile() ? { data: readFileSync(fd), st } : null;
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /** 실제 경로(Windows의 대소문자·짧은 이름까지 맞춘다). 경로를 견줄 때 쓴다 */
 const canonical = (p: string) => realpathSync.native(p);
@@ -196,13 +232,6 @@ function checkRepoConfig(root: string, gitDir: string): void {
         '대상에서 그 설정을 확인하고 지운 뒤 다시 실행한다(adopt는 대상의 설정을 바꾸지 않는다)',
       );
   }
-}
-
-interface Target {
-  /** 대상의 실제 경로 */
-  root: string;
-  /** 대상의 git 디렉터리와 공용 git 디렉터리(실제 경로) */
-  gitDirs: string[];
 }
 
 /** 거절 1~6: 대상 폴더와 리포를 검사한다. 템플릿을 읽기 전에 한다 */
@@ -356,7 +385,13 @@ const plainLines = (b: Buffer) =>
 function mergeOp(t: Target, rel: string, lines: string[], fresh: Buffer): FileOp | null {
   checkWritePath(t, rel);
   if (!lstatOf(abs(t, rel))) return { path: rel, kind: 'merge', action: 'create', content: fresh };
-  const orig = readFileSync(abs(t, rel));
+  const r = readRegular(abs(t, rel));
+  if (!r)
+    throw new AdoptRefusal(
+      `고칠 파일을 일반 파일로 열지 못했다: ${showPath(rel)}`,
+      '그 자리의 파일을 확인한 뒤 다시 실행한다',
+    );
+  const orig = r.data;
   const have = new Set(
     orig
       .toString('utf8')
@@ -372,6 +407,7 @@ function mergeOp(t: Target, rel: string, lines: string[], fresh: Buffer): FileOp
     kind: 'merge',
     action: 'modify',
     content: Buffer.concat([orig, Buffer.from(tail)]),
+    base: { dev: r.st.dev, ino: r.st.ino, size: orig.length },
   };
 }
 
@@ -410,12 +446,20 @@ function checkPackageScope(t: Target, ops: FileOp[]): void {
     if (o.action !== 'create' || !/\.(ts|js)$/.test(o.path)) continue;
     for (let dir = path.posix.dirname(o.path); ; dir = path.posix.dirname(dir)) {
       const pj = dir === '.' ? 'package.json' : `${dir}/package.json`;
-      if (lstatOf(abs(t, pj))) {
+      const st = lstatOf(abs(t, pj));
+      if (st) {
         if (seen.has(pj)) break;
         seen.add(pj);
+        // 링크·FIFO 같은 특수 파일은 읽지 않는다(FIFO를 읽으면 명령이 끝나지 않는다, PR #301 원장 F3)
+        const r = st.isFile() ? readRegular(abs(t, pj)) : null;
+        if (!r)
+          throw new AdoptRefusal(
+            `${showPath(pj)}이 일반 파일이 아니다(심볼릭 링크·폴더·특수 파일)`,
+            `${showPath(pj)}을 일반 파일로 바꾸거나 치운 뒤 다시 실행한다(adopt는 package.json을 고치지 않는다)`,
+          );
         let v: unknown;
         try {
-          v = JSON.parse(readFileSync(abs(t, pj), 'utf8'));
+          v = JSON.parse(r.data.toString('utf8'));
         } catch {
           v = null;
         }
@@ -518,14 +562,16 @@ export function planAdoption(
   // 8
   const writes = ops.filter((o) => o.action !== 'skip-exists');
   for (const o of writes) checkWritePath(t, o.path);
+  // 아직 없는 경로는 fileKey가 원래 철자를 붙이므로 소문자로 견준다. 대소문자를 가리지 않는 파일 시스템에서
+  // 같은 파일이 되는 두 새 경로도 쓰기 전에 거절한다(PR #301 원장 F2)
   const keys = new Map<string, string>();
   for (const o of writes) {
-    const k = fileKey(abs(t, o.path));
+    const k = fileKey(abs(t, o.path)).toLowerCase();
     const prev = keys.get(k);
     if (prev !== undefined)
       throw new AdoptRefusal(
-        `두 파일이 같은 자리에 쓰인다(대소문자를 가리지 않는 파일 시스템): ${showPath(prev)}, ${showPath(o.path)}`,
-        '대상 폴더 이름의 대소문자를 확인한다',
+        `두 파일이 같은 자리에 쓰인다(대소문자만 다르거나 같은 파일을 가리킨다): ${showPath(prev)}, ${showPath(o.path)}`,
+        '템플릿의 파일 이름과 대상 폴더 이름의 대소문자를 확인한다',
       );
     keys.set(k, o.path);
   }
@@ -537,7 +583,93 @@ export function planAdoption(
       );
   // 9
   checkPackageScope(t, ops);
-  return { templateSha: tpl.sha, facts, config, ops };
+  return { templateSha: tpl.sha, facts, config, ops, target: t };
+}
+
+/** 쓰는 중에 멈췄다(검사한 경로나 파일이 그 사이 바뀌었거나 쓰지 못했다). written은 그때까지 쓴 파일 수 */
+export class WriteStop extends Error {
+  readonly written: number;
+  constructor(message: string, written: number) {
+    super(message);
+    this.written = written;
+  }
+}
+
+/** 없는 상위 폴더를 하나씩 만든다. 만든 뒤에도 링크가 아닌 폴더여야 한다 */
+function makeParents(t: Target, rel: string): void {
+  let cur = t.root;
+  for (const s of rel.split('/').slice(0, -1)) {
+    cur = path.join(cur, s);
+    if (!lstatOf(cur)) {
+      try {
+        mkdirSync(cur);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      }
+    }
+    if (!lstatOf(cur)?.isDirectory())
+      throw new Error(`상위 경로가 폴더가 아니게 됐다: ${where(cur)}`);
+  }
+}
+
+/**
+ * 할 일 하나를 쓴다. 쓰기 직전에 경로를 다시 검사하고, 연 파일이 검사한 자리의 그 파일인지 정체로 확인한 뒤에만 내용을 쓴다
+ * (검사와 쓰기 사이에 경로가 링크로 바뀌는 경우, PR #301 원장 F1).
+ * 새 파일은 O_EXCL로 만들고, 고칠 파일은 잘라내지 않고 계획 때 읽은 바이트 뒤에 덧붙이기만 한다
+ */
+function writeOp(t: Target, o: FileOp): void {
+  const p = abs(t, o.path);
+  checkWritePath(t, o.path);
+  if (o.action === 'create') {
+    makeParents(t, o.path);
+    const fd = openSync(p, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW);
+    try {
+      // 상위 경로가 그 사이 링크로 바뀌었다면 다른 곳에 빈 파일이 생겼다. 내용을 쓰지 않고 멈춘다
+      checkWritePath(t, o.path);
+      const here = lstatSync(p, { bigint: true });
+      const st = fstatSync(fd, { bigint: true });
+      if (here.dev !== st.dev || here.ino !== st.ino)
+        throw new Error(
+          '연 파일이 검사한 자리의 파일이 아니다(그 사이 경로가 바뀌었다. 내용은 쓰지 않았다)',
+        );
+      writeFileSync(fd, o.content!);
+      if (o.executable) fchmodSync(fd, 0o755);
+    } finally {
+      closeSync(fd);
+    }
+    return;
+  }
+  const fd = openSync(p, constants.O_WRONLY | constants.O_APPEND | NOFOLLOW);
+  try {
+    const st = fstatSync(fd, { bigint: true });
+    const b = o.base!;
+    if (
+      !st.isFile() ||
+      st.dev !== b.dev ||
+      st.ino !== b.ino ||
+      st.size !== BigInt(b.size) ||
+      st.nlink !== 1n
+    )
+      throw new Error('고칠 파일이 계획한 뒤 바뀌었다(정체·크기·링크 수가 다르다. 쓰지 않았다)');
+    writeFileSync(fd, o.content!.subarray(b.size));
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** 계획의 할 일을 차례로 쓴다. 쓴 파일 수를 돌려준다. 하나라도 못 쓰면 거기서 멈추고 WriteStop을 던진다 */
+export function writePlan(plan: AdoptPlan): number {
+  let n = 0;
+  for (const o of plan.ops) {
+    if (o.action === 'skip-exists') continue;
+    try {
+      writeOp(plan.target, o);
+    } catch (e) {
+      throw new WriteStop(`${showPath(o.path)}: ${(e as Error).message}`, n);
+    }
+    n++;
+  }
+  return n;
 }
 
 const LABEL: Record<string, string> = {
@@ -591,16 +723,17 @@ export function adopt(templateRoot: string, targetRoot: string, opts: AdoptOptio
   if (dry) log(`[dry-run] 파일을 쓰지 않는다. 대상: ${where(targetRoot)}`);
   for (const line of describe(plan)) log(line);
   if (dry) return 0;
-  const root = realpathSync(targetRoot);
-  let n = 0;
-  for (const o of plan.ops) {
-    if (o.action === 'skip-exists') continue;
-    const p = path.join(root, ...o.path.split('/'));
-    mkdirSync(path.dirname(p), { recursive: true });
-    // 만들 파일은 그 사이에 생긴 것을 덮어쓰지 않는다(wx: 있으면 실패한다)
-    writeFileSync(p, o.content!, { flag: o.action === 'create' ? 'wx' : 'w' });
-    if (o.executable) chmodSync(p, 0o755);
-    n++;
+  let n: number;
+  try {
+    n = writePlan(plan);
+  } catch (e) {
+    if (!(e instanceof WriteStop)) throw e;
+    process.stderr.write(
+      `adopt: 쓰는 중에 멈췄다: ${e.message}\n` +
+        '고치는 법: 대상 폴더를 바꾸는 다른 프로세스가 없는지, 쓸 권한이 있는지 확인한다. 이미 쓴 파일은 대상에서 git status로 확인해 치운 뒤 다시 실행한다\n' +
+        `이미 쓴 파일: ${e.written}개(멈춘 파일은 빈 채로 남았을 수 있다). 대상: ${where(targetRoot)}\n`,
+    );
+    return 1;
   }
   log(`파일 ${n}개를 썼다. 대상: ${where(targetRoot)}`);
   log(

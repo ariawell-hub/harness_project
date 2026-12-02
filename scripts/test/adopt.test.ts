@@ -5,9 +5,12 @@ import {
   chmodSync,
   existsSync,
   linkSync,
+  lstatSync,
+  mkdirSync,
   readFileSync,
   readdirSync,
   readlinkSync,
+  renameSync,
   statSync,
   symlinkSync,
   unlinkSync,
@@ -17,7 +20,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { adopt, planAdoption, type AdoptOptions } from '../adopt/apply.ts';
+import { WriteStop, adopt, planAdoption, writePlan, type AdoptOptions } from '../adopt/apply.ts';
 import { adoptConfig, type WebProfile } from '../adopt/config.ts';
 import { detectProject } from '../adopt/detect.ts';
 import { classify } from '../adopt/manifest.ts';
@@ -566,6 +569,85 @@ test('거절: 쓸 파일의 상위 경로가 파일이거나 놓일 자리가 �
     target({ ...without(NODE_FILES, '.gitignore'), '.gitignore/keep.txt': '' }),
     /놓일 자리가 폴더이거나 일반 파일이 아니다: \.gitignore/,
   );
+});
+
+test('거절: 아직 없는 두 목적지가 대소문자만 다르다(PR #301 원장 F2)', () => {
+  // 작은 템플릿: 설정·웹 프로파일과, 대소문자만 다른 두 파일(git 인덱스에는 둘 다 넣을 수 있다)
+  const tpl = path.join(tmp('adopt-tpl-'), 'tpl');
+  gitInit(tpl);
+  write(tpl, 'harness.config.json', blob('harness.config.json').toString('utf8'));
+  write(tpl, 'profiles/web/profile.json', blob('profiles/web/profile.json').toString('utf8'));
+  write(tpl, 'scripts/example.ts', 'export {};\n');
+  commitAll(tpl);
+  const id = sh('git', ['rev-parse', 'HEAD:scripts/example.ts'], tpl);
+  sh('git', ['update-index', '--add', '--cacheinfo', `100644,${id},scripts/Example.ts`], tpl);
+  sh('git', ['commit', '-q', '-m', 'both spellings'], tpl);
+  const err = refused(target(), /같은 자리에 쓰인다/, { tpl });
+  assert.ok(err.includes('scripts/Example.ts') && err.includes('scripts/example.ts'), err);
+});
+
+test('거절: 가장 가까운 package.json이 일반 파일이 아니다(폴더, PR #301 원장 F3)', () => {
+  refused(
+    target({ ...NODE_FILES, 'lab/package.json/keep.txt': '' }),
+    /lab\/package\.json이 일반 파일이 아니다/,
+  );
+});
+
+test('거절: 가장 가까운 package.json이 FIFO여도 멈추지 않는다(PR #301 원장 F3)', (t) => {
+  const root = target({ ...NODE_FILES, '.gitignore': 'dist/\nscripts/package.json\n' });
+  mkdirSync(path.join(root, 'scripts'));
+  const fifo = path.join(root, 'scripts/package.json');
+  // Windows의 Git Bash mkfifo는 성공으로 끝나도 FIFO를 만들지 않는다
+  if (
+    spawnSync('mkfifo', [fifo]).status !== 0 ||
+    !lstatSync(fifo, { throwIfNoEntry: false })?.isFIFO()
+  )
+    return t.skip('FIFO를 만들 수 없는 환경');
+  // 읽기가 멈추면 이 프로세스도 멈추므로 시간 제한이 있는 자식 프로세스로 부른다
+  for (const extra of [['--dry-run'], []]) {
+    const r = runSync(
+      process.execPath,
+      [path.join(HARNESS_ROOT, 'scripts/harness.ts'), 'adopt', '--repo', root, ...extra],
+      { cwd: root, timeoutMs: 60_000 },
+    );
+    assert.equal(r.code, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /scripts\/package\.json이 일반 파일이 아니다/);
+  }
+});
+
+test('쓰는 중에 검사한 경로나 파일이 바뀌면 그 자리에서 멈추고 바뀐 곳에 쓰지 않는다(PR #301 원장 F1)', () => {
+  // 고칠 .gitignore가 계획 뒤 다른 파일로 바뀌었다(같은 내용, 다른 정체)
+  const a = target();
+  const planA = planAdoption(HARNESS_ROOT, a, {});
+  renameSync(path.join(a, '.gitignore'), path.join(a, 'old.gitignore'));
+  writeFileSync(path.join(a, '.gitignore'), 'dist/\n');
+  assert.throws(
+    () => writePlan(planA),
+    (e: unknown) =>
+      e instanceof WriteStop && /^\.gitignore: 고칠 파일이 계획한 뒤 바뀌었다/.test(e.message),
+  );
+  assert.equal(readFileSync(path.join(a, '.gitignore'), 'utf8'), 'dist/\n');
+  assert.equal(readFileSync(path.join(a, 'old.gitignore'), 'utf8'), 'dist/\n');
+  // 만들 파일의 상위 폴더가 계획 뒤 대상 밖을 가리키는 링크(junction)가 됐다
+  const b = target();
+  const planB = planAdoption(HARNESS_ROOT, b, {});
+  const away = tmp('adopt-away-');
+  symlinkSync(away, path.join(b, 'scripts'), 'junction');
+  assert.throws(
+    () => writePlan(planB),
+    (e: unknown) => e instanceof WriteStop && /^scripts\/.*심볼릭 링크/.test(e.message),
+  );
+  assert.deepEqual(readdirSync(away), []);
+  // 고칠 .gitignore가 계획 뒤 대상 밖 파일을 가리키는 심볼릭 링크가 됐다
+  if (!canSymlink()) return;
+  const c = target();
+  const planC = planAdoption(HARNESS_ROOT, c, {});
+  const outside = path.join(tmp('adopt-away-'), 'victim');
+  writeFileSync(outside, 'dist/\n');
+  unlinkSync(path.join(c, '.gitignore'));
+  symlinkSync(outside, path.join(c, '.gitignore'));
+  assert.throws(() => writePlan(planC), WriteStop);
+  assert.equal(readFileSync(outside, 'utf8'), 'dist/\n');
 });
 
 test('거절: 고칠 .gitignore가 대상 밖 파일과 하드 링크로 이어져 있다', () => {
