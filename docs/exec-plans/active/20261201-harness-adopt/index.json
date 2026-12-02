@@ -10,7 +10,8 @@
     {
       "step": 1,
       "name": "config",
-      "status": "pending"
+      "status": "completed",
+      "completed_at": "2026-12-02T09:31:59+09:00"
     },
     {
       "step": 2,
