@@ -22,8 +22,7 @@
     {
       "step": 3,
       "name": "docs",
-      "status": "completed",
-      "completed_at": "2026-12-02T17:49:52+09:00"
+      "status": "in_progress"
     },
     {
       "step": 4,
