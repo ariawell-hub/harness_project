@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import { STANDARD_COMMANDS, loadConfig, type StandardName } from './lib/config.ts';
 import { defaultBase, git, repoInfo } from './lib/git.ts';
 import { formatProblem, log } from './lib/util.ts';
+import { adopt } from './adopt/apply.ts';
 import { gatesOutput, readDismissRule, runGates, selfTestNeeded } from './ci/gates.ts';
 import { planCarry } from './ci/binding.ts';
 import { scanClaudeRun } from './ci/claude-scan.ts';
@@ -204,6 +205,10 @@ CI(gates 워크플로, 10.4절):
                                            --repo: 적용할 리포(기본: 명령을 실행한 리포). 프로파일은 그 리포의 profiles/에서 읽는다.
                                            --dry-run: 파일을 쓰지 않고 바뀔 설정 항목·복사될 템플릿·안내만 출력한다.
                                            설정의 내용이 그대로면 설정 파일을 다시 쓰지 않는다
+  adopt --repo <대상 폴더> [--owner <제작자 계정>] [--bot <봇 계정>] [--dry-run]
+                                           기존 프로젝트에 하네스를 들인다. 이 리포 HEAD의 하네스 파일을 복사·병합하고 설정을 만든다.
+                                           대상의 작업 트리가 깨끗해야 하고, 이미 있는 파일은 덮어쓰지 않는다(대상의 git 상태는 바꾸지 않는다).
+                                           --dry-run: 파일을 쓰지 않고 분석 결과와 파일별 할 일만 출력한다
 `;
 
 type OptionKind = 'string' | 'boolean';
@@ -365,8 +370,8 @@ async function main(argv: string[]): Promise<number> {
   // 값을 붙인 꼴(--dry-run=false)도 받지 않는다: 불리언으로 읽히지 않아 실제로 쓰게 된다.
   // 파서가 옵션으로 읽은 토큰을 모두 본다: 같은 옵션을 거듭 주면 마지막 값만 남아, 남은 값만 봐서는 앞의 것을 놓친다
   const dryTokens = tokens.filter((t) => t.kind === 'option' && t.name === 'dry-run');
-  if (dryTokens.length && cmd !== 'init') {
-    process.stderr.write(`--dry-run은 init에서만 쓴다(${cmd}은 받지 않는다)\n`);
+  if (dryTokens.length && cmd !== 'init' && cmd !== 'adopt') {
+    process.stderr.write(`--dry-run은 init·adopt에서만 쓴다(${cmd}은 받지 않는다)\n`);
     return 2;
   }
   if (dryTokens.some((t) => t.kind === 'option' && t.value !== undefined)) {
@@ -1411,6 +1416,20 @@ async function main(argv: string[]): Promise<number> {
         bot: str('bot'),
         dryRun: flag('dry-run'),
       });
+    case 'adopt': {
+      const repo = str('repo');
+      if (!repo) {
+        process.stderr.write('adopt에는 --repo <대상 폴더>가 필요하다\n');
+        return 2;
+      }
+      // 템플릿은 이 파일이 든 리포다(명령을 실행한 폴더가 아니다)
+      const template = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+      return adopt(template, path.resolve(repo), {
+        owner: str('owner'),
+        bot: str('bot'),
+        dryRun: flag('dry-run'),
+      });
+    }
     default:
       process.stderr.write(`알 수 없는 명령: ${cmd}\n\n${HELP}`);
       return 2;

@@ -95,6 +95,7 @@ claimed_at: 2026-12-01T14:50:20+09:00 # new-task가 채운다
 - 2026-12-02: 계획 검증 2라운드(head `78a3479`): claude 승인(지적 없음), codex는 F1·F2 해소를 확인하고 P1 1건(PR #300 원장 F3: `showPath`가 역슬래시를 둘로 겹쳐 적으므로 거절 테스트는 원래 경로가 아니라 `showPath(경로)`를 찾아야 한다)을 냈다. 받아들여 step2 테스트 문구를 고쳤다.
 - 2026-12-02T12:33:31+09:00 step1 재작업: PR #297 원장 F3과 계획 수정 PR #300(병합)에 따라 config.ts를 고친다: 폴더 부분에 역슬래시·*·?가 든 테스트 glob이면 예외를 던진다
 - 2026-12-02: 계획 수정 PR #300이 병합되어 `origin/main`을 병합했다(plan.md 충돌: 진행 로그는 양쪽을 차례대로 두고, 의사결정 로그는 main의 거절 결정만 남기고 이 PR의 역슬래시 glob 빼기 결정과 그에 따른 발견 사항을 지웠다. step 파일은 main과 같다). 고친 step1 지시서대로 config.ts를 고쳤다: 역슬래시 glob을 빼던 것을 없애고, 폴더 부분에 역슬래시·`*`·`?`가 든 테스트 glob이면 vitest 여부와 무관하게 예외를 던진다. 테스트를 먼저 고쳐 예외가 없어 실패하는 것(`Missing expected exception: x\y/**/*.test.ts`)을 확인한 뒤 통과시켰다. 로컬 결과: 14개 통과.
+- 2026-12-02: step1 PR #297이 제작자 head 승인 뒤 병합됐다(`9fcc150`). step2 apply를 구현했다. `scripts/test/adopt.test.ts`를 먼저 써서 모듈이 없어 실패하는 것(`ERR_MODULE_NOT_FOUND`)을 확인했다. 그 뒤 `scripts/adopt/manifest.ts`·`apply.ts`와 `adopt` 명령을 만들어 통과시켰다. 이 Windows PC의 결과는 22개 가운데 통과 19·건너뜀 3이다. 역슬래시·`*`·`?` 경로 테스트 2개는 git이 경로를 거부해서, 심볼릭 링크 테스트 1개는 링크를 만들 수 없어서 건너뛰었다. 셋 다 CI(Linux)의 `check`에서 돈다. fsmonitor와 서브모듈 필터의 대조는 이 PC에서 표식을 만들어 건너뛰지 않았다. 변이 확인: 상태 조회를 보통의 git으로 부르면 인덱스 테스트가 실패한다. 리포 설정 검사를 빼면 fsmonitor·필터·worktree 설정 테스트 3개가, 서브모듈 검사를 빼면 서브모듈 거절 테스트가 실패한다.
 
 ## 의사결정 로그
 
@@ -119,11 +120,15 @@ claimed_at: 2026-12-01T14:50:20+09:00 # new-task가 채운다
 - 결정: 인덱스에 서브모듈(gitlink)이 있는 대상은 `git status` 전에 거절한다. 서브모듈이 있는 리포는 이번 범위 밖이다. / 이유: 원장 F11. 실측(2026-12-01, 임시 리포): 상위 리포 설정이 깨끗해도 기본 `git status`가 초기화된 서브모듈의 작업 트리를 조회하면서 서브모듈 설정의 `filter.x.clean`을 실행했다. `--ignore-submodules=all`이면 실행하지 않았다. 그래도 거절을 고른 것은, 쓸 경로가 서브모듈 작업 트리 안이면 다른 리포의 파일을 바꾸게 되고 서브모듈마다 설정 검사를 되풀이해야 하기 때문이다. 서브모듈은 웹 프로젝트에서 드물다. / 버린 대안: `git status --ignore-submodules=all`만 쓰기(서브모듈 안 쓰기와 적용 뒤 점검의 git 조회가 남는다), 서브모듈마다 설정 검사를 되풀이하기(중첩 서브모듈까지 따라가야 한다).
 - 결정: 기본 브랜치는 step0 지시서의 `git symbolic-ref --short …`가 아니라 `git symbolic-ref refs/remotes/origin/HEAD`·`git symbolic-ref HEAD`의 전체 ref에서 `refs/remotes/origin/`·`refs/heads/`를 떼어 읽는다. 지시서와 다른 구현이다. / 이유: 원장 F14. 같은 이름의 로컬 브랜치(`origin/main`)가 있으면 `--short` 출력이 `remotes/origin/main`으로 바뀌어 `origin/` 뒤를 떼는 규칙이 원격 기본 브랜치를 놓친다(테스트로 재현). 지시서가 정한 결과(origin/HEAD가 가리키는 브랜치, 없으면 현재 브랜치)는 그대로다. step 실행 PR은 자기 step의 작업 섹션을 바꿀 수 없어(`plan-gate`) 여기에 적는다. / 버린 대안: `--short` 출력의 `remotes/origin/` 꼴도 받기(git이 줄이는 규칙에 기댄다).
 - 결정: 추적하는 파일 경로에 역슬래시(`\`)·`*`·`?`가 하나라도 있는 대상은 적용 전에 거절한다(step2 거절 5. 이유에 넣는 경로는 `showPath`로 한 줄에 적는다, PR #300 원장 F2). `adoptConfig`는 폴더 부분에 그 글자가 든 테스트 glob을 받으면 예외를 던진다(거절을 거친 입력에는 없다). `*`·`?`도 같은 이유다(PR #300 원장 F1): 하네스 glob(`globToRegExp`)은 둘을 와일드카드로 읽고 글자 그대로 쓰는 표기가 없어서, 이름이 `*`인 폴더의 `*/**/*.test.ts`는 `e2e/smoke.test.ts`에도 맞는다. Windows의 git은 `*`·`?`가 든 경로도 넣지 못한다(같은 실측). 맨 앞의 "영문자:"(`a:ui/` 같은 POSIX 폴더)는 거절하지 않고 `testEffect.files`에서 `?:`로 바꾼다. / 이유: PR #297 원장 F1~F3. 하네스의 경로 판정 `matchesAny`(보호 경로, 테스트 실효성, `testInertPaths`, PR 크기 제외)는 파일 경로의 역슬래시를 `/`로 바꿔 견준다. 그래서 `e2e\unit/a.spec.ts`와 `e2e/unit/a.spec.ts`를 구별할 수 없고, 맨 앞이 역슬래시인 `\unit/a.spec.ts`는 맨 앞 `/`를 거부하는 설정 경로 검사 안에서 빈 문자열에도 맞는 `*`·`**`로만 고를 수 있어 `e2e/unit/…`에도 맞는다. 그 파일만 고르는 glob이 없으므로 넣으면 다른 경로가 섞이고(F2) 빼면 검사에서 빠진다(F3). 실효성 검사만의 문제가 아니라 그런 리포는 하네스의 다른 경로 판정도 맞지 않는다. 실측(2026-12-02, git 2.52.0.windows.1): Windows의 git은 그런 경로를 인덱스에 넣지 못한다(`error: Invalid path 'x\y.test.ts'`). 제작자의 Windows PC에서 체크아웃할 수 없는 리포라 거절의 비용이 작다. "영문자:"는 `?:`가 둘째 글자가 `:`인 폴더에만 맞아 `e2e/`를 고르지 않으므로 거절하지 않는다(F1). / 버린 대안: `matchesAny`를 POSIX의 리터럴 역슬래시를 구분하게 고치기(모든 게이트가 쓰는 공용 함수이고 Windows 경로 처리를 함께 바꿔야 한다, 이 계획의 범위 밖), 역슬래시 glob을 `**`로 넓히기(F2), 빼기(F3), 제작자가 남은 위험을 받아들이기(그런 리포를 들이면 실효성 검사 밖의 판정도 틀린다).
+- 결정: `.prettierignore`에 더하는 줄은 루트 기준으로 적는다(`/scripts/`, `/scripts/harness.ts`). step2 지시서의 예시(`scripts/`)와 다른 구현이다. / 이유: gitignore 문법에서 끝에만 `/`가 있는 한 구간 패턴(`scripts/`)은 어느 깊이의 같은 이름 폴더에도 맞는다. 그래서 대상의 `src/scripts/` 같은 원래 파일까지 Prettier 검사에서 빠진다(검사 약화, R4). 지시서가 정한 결과(이번에 만든 하네스 파일만 빼고 대상이 원래 갖던 파일은 계속 검사받는다)는 그대로다. step 실행 PR은 자기 step의 작업 섹션을 바꿀 수 없어(`plan-gate`) 여기에 적는다. / 버린 대안: 예시대로 앞의 `/` 없이 적기.
+- 결정: `extensions.worktreeConfig`가 켜져 있어도 그 worktree의 `config.worktree` 파일이 없으면 `git config --worktree --list`를 부르지 않는다. 파일이 있는데 조회가 실패하면 지시서대로 거절한다. / 이유: 실측(2026-12-02, git 2.52.0.windows.1): 켜져 있고 그 파일이 없으면 `--worktree --list`가 `unable to read config file '.git/config.worktree'`로 종료 128이다. 지시서의 "조회가 실패하면 거절"을 그대로 따르면 worktree별 설정이 하나도 없는 리포를 거절한다. 파일이 없으면 git이 읽을 worktree별 설정도 없다. / 버린 대안: 조회가 실패하면 늘 거절하기.
+- 결정: 고칠 병합 대상(`.gitignore`·`.prettierignore`)이 있는데 일반 파일이 아니면(폴더, FIFO 같은 특수 파일) 거절한다. 지시서의 "놓일 자리가 폴더면 거절"을 넓혔다. / 이유: 무시 규칙으로 `git status`에 보이지 않는 FIFO를 읽으면 명령이 끝나지 않는다. / 버린 대안: 폴더만 거절하기.
 
 ## 발견 사항
 
 - 하네스 스크립트는 런타임에 npm 패키지를 쓰지 않는다(`prettier` import는 테스트에만 있다). 대상 리포에 하네스용 의존성을 더할 필요가 없고, 필요한 것은 표준 명령이 부르는 도구뿐이다. → 처리: 해당 없음(설계에 반영)
 - 대상 프로젝트의 ESLint·테스트 러너(Vitest 기본 `include`)·`tsc`·Prettier가 복사한 하네스 파일(`scripts/**`, `lab/**`)까지 검사하면 대상의 `check`가 실패한다. 설정 파일은 고치지 않으므로(비범위) `.prettierignore`만 병합하고 나머지는 제외할 경로와 함께 사람 할 일로 넘긴다. → 처리: [step3 지시서](step3.md)(사람 할 일 항목)와 [step2 지시서](step2.md)(`.prettierignore` 병합)에 반영
+- 대상의 무시 규칙(`.gitignore`, `.git/info/exclude`)이 하네스 파일의 경로(`scripts/` 등)를 무시하면, `adopt`가 복사한 파일이 `git status`에 보이지 않아 도입 커밋에서 빠진다. `adopt`는 대상의 무시 규칙을 고치지 않는다(이미 있는 줄을 지우지 않는다). → 처리: step3 사람 할 일 섹션 1(도입 내용 확인)의 `git status` 항목에 "무시된 하네스 파일이 없는지 `git status --ignored`로 확인한다"를 함께 적는다
 
 ## 열린 질문
 
@@ -137,5 +142,5 @@ claimed_at: 2026-12-01T14:50:20+09:00 # new-task가 채운다
 
 ## 다음 할 일
 
-- step1 PR #297: 고친 step1 지시서대로 `config.ts`를 고치고(폴더 부분에 역슬래시·`*`·`?`가 든 테스트 glob이면 예외) 검증을 받은 뒤 `pr-ready`로 제작자 head 승인을 받는다(위험도 high).
-- 병합 뒤 `new-task --plan 20261201-harness-adopt --step 2`로 step2 apply를 이어 간다.
+- step2 PR: 검증을 받은 뒤 `pr-ready`로 제작자 head 승인을 받는다(위험도 high). 건너뛴 테스트 3개(역슬래시·`*`·`?` 경로, 심볼릭 링크)는 CI의 `check` 결과로 확인한다.
+- 병합 뒤 `new-task --plan 20261201-harness-adopt --step 3`으로 step3 docs를 이어 간다.
