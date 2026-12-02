@@ -270,13 +270,14 @@ test('testEffect: vitest와 테스트 glob이 있으면 files만 바뀌고, 하�
   assert.equal(noGlobs.testEffect, null);
 });
 
-test('testEffect: 설정 경로 검사가 거부하는 테스트 glob(맨 앞 "영문자:", 역슬래시)을 같은 파일에 맞는 꼴로 바꿔 loadConfig를 통과한다(PR #297 원장 F1)', () => {
+test('testEffect: 맨 앞 "영문자:"는 ?:로 바꾸고 역슬래시가 든 glob은 빼서, loadConfig를 통과하고 원래 파일에만 맞는다(PR #297 원장 F1·F2)', () => {
   // POSIX 리포에서는 git이 추적할 수 있는 폴더 이름이다
   const testGlobs = [
     'a:ui/**/*.test.ts',
     'src/**/*.test.ts',
     'x\\y/**/*.spec.tsx',
-    '..\\t/**/*.test.ts',
+    '\\unit/**/*.spec.ts',
+    'e2e\\unit/**/*.spec.ts',
   ];
   const cfg = adoptConfig({
     template,
@@ -284,22 +285,22 @@ test('testEffect: 설정 경로 검사가 거부하는 테스트 glob(맨 앞 "�
     facts: factsOf({ node: nodeOf({ deps: ['vitest'] }), sourceDirs: ['a:ui', 'src'], testGlobs }),
   });
   const files = (cfg.testEffect as { files: string[] }).files;
-  assert.deepEqual(files, [
-    '?:ui/**/*.test.ts',
-    'src/**/*.test.ts',
-    'x**y/**/*.spec.tsx',
-    '..**t/**/*.test.ts',
-  ]);
-  for (const f of [
-    'a:ui/cart.test.ts',
-    'a:ui/deep/b.test.ts',
-    'src/a.test.ts',
-    'x\\y/c.spec.tsx',
-    '..\\t/d.test.ts',
-  ])
-    assert.ok(matchesAny(f, files), `바꾼 glob이 원래 파일에 맞아야 한다: ${f}`);
+  assert.deepEqual(files, ['?:ui/**/*.test.ts', 'src/**/*.test.ts']);
+  for (const f of ['a:ui/cart.test.ts', 'a:ui/deep/b.test.ts', 'src/a.test.ts'])
+    assert.ok(matchesAny(f, files), `원래 파일에 맞아야 한다: ${f}`);
+  // detect가 뺀 e2e/와 그 밖의 폴더에 맞지 않는다
+  for (const f of ['e2e/unit/login.spec.ts', 'e2e/a.test.ts', 'x/y/c.spec.tsx', 'lib/b.test.ts'])
+    assert.equal(matchesAny(f, files), false, `맞으면 안 된다: ${f}`);
   const loaded = loadConfig(loads(cfg));
   assert.deepEqual(loaded.testEffect?.files, files);
+
+  // 모두 빠지면 testEffect는 null이다(사람 할 일의 "실효성 검사가 꺼져 있다" 항목)
+  const none = adoptConfig({
+    template,
+    web,
+    facts: factsOf({ node: nodeOf({ deps: ['vitest'] }), testGlobs: ['\\unit/**/*.spec.ts'] }),
+  });
+  assert.equal(none.testEffect, null);
 });
 
 test('deps.lockfiles: pnpm lockfile이 있을 때만 pnpm-lock.yaml이고 나머지 deps 값은 템플릿과 같다', () => {
