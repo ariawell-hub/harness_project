@@ -85,9 +85,16 @@ claimed_at: 2026-12-01T14:50:20+09:00 # new-task가 채운다
 - 2026-12-01: 계획 검증 5라운드(head `0739dd0`): 두 검증자 승인(지적 없음), 원장의 차단 지적 없음(전체 12건). step0 detect를 구현했다. 계획을 쓰기 전에 만든 `detect.ts`에 `targetGit`을 더하고 대상 git 호출 네 곳(`ls-files`, `remote get-url`, `symbolic-ref` 둘)을 그것으로 바꿨다. `targetGit` 테스트는 구현 전 실패(export 없음)를 확인한 뒤 통과시켰다. `node --test scripts/test/adopt-detect.test.ts` 14개 통과.
 - 2026-12-01T17:53:15+09:00 step0 재작업: PR #296 검증 6라운드(head dd9cc66)에서 codex P1 3건(F13 package.json 심볼릭 링크를 따라 읽는다, F14 --short가 로컬 브랜치 이름과 겹치면 원격 기본 브랜치를 놓친다, F15 원격 URL의 쿼리를 리포 이름에 넣는다)을 받아 detect.ts를 고친다
 - 2026-12-01: F13~F15를 고쳤다. 테스트를 먼저 더해 F14·F15가 실패하는 것(`'trunk' !== 'main'`, `repo: 'shop?view=summary'`)을 확인한 뒤 고쳤다. F13 테스트(심볼릭 링크 `package.json`)는 이 Windows PC에서 링크를 만들 수 없어 건너뛰어졌다(`init.test.ts`와 같은 방식). 링크를 만들 수 있는 CI(Linux)의 `check`에서 돈다. 로컬 결과: 16개 가운데 통과 15, 건너뜀 1.
+- 2026-12-02: step0 PR #296이 제작자 head 승인 뒤 병합됐다(`e602c32`). step1 config를 구현했다. `scripts/test/adopt-config.test.ts`(12개)를 먼저 써서 모듈이 없어 실패하는 것을 확인한 뒤 `scripts/adopt/config.ts`를 만들어 통과시켰다. `riskPaths` 합치기를 "처음 것만 남기기"로 바꾸면 F7 테스트 2개(합친 목록, `security/` 변경의 `assessRisk` high 판정)가 실패하는 것도 확인했다.
+- 2026-12-02T10:08:36+09:00 step1 재작업: PR #297 검증 1라운드(head a516e57)에서 codex P1 1건(F1: 이름이 영문자와 콜론으로 시작하거나 역슬래시가 든 폴더의 테스트 glob을 testEffect.files에 그대로 넣어 loadConfig가 설정 전체를 거부한다)을 받아 config.ts를 고친다
+- 2026-12-02: PR #297 원장 F1을 고쳤다. 회귀 테스트(`a:ui/`, `x\y/`, `..\t/` 폴더의 테스트 glob)를 먼저 더해 실패하는 것(glob이 그대로 남는다)을 확인한 뒤 `testEffect.files`만 바꿔 넣게 했다(아래 의사결정 로그). codex의 재현 시나리오도 그대로 실행해 `loadConfig` 통과를 확인했다. 로컬 결과: 13개 통과.
+- 2026-12-02T10:48:58+09:00 step1 재작업: PR #297 검증 2라운드(head c7a35ad)에서 codex P1 1건(F2: 역슬래시를 **로 바꾼 테스트 glob이 detect가 제외한 e2e/ 시나리오까지 실효성 검사에 넣는다)을 받아 config.ts를 고친다
+- 2026-12-02: PR #297 원장 F2를 고쳤다. 역슬래시가 든 테스트 glob을 바꿔 넣지 않고 빼게 했다(아래 의사결정 로그). 회귀 테스트를 `\unit/`·`e2e\unit/`·`x\y/` 폴더로 바꾸고 `e2e/unit/login.spec.ts` 등이 맞지 않는다는 단언과 모두 빠지면 `testEffect`가 `null`이라는 단언을 더해, 고치기 전 실패(`**unit/**` 등이 남는다)를 확인한 뒤 통과시켰다. 로컬 결과: 13개 통과.
 - 2026-12-02: 실행 중인 step1의 계획 수정(이 PR, 절차서 2절 "실행 중인 step의 계획 수정"). step1 PR #297의 검증에서 codex가 같은 뿌리의 P1을 세 번 냈다(PR #297 원장 F1~F3). 역슬래시가 든 경로를 추적하는 POSIX 리포에서는 감지한 테스트 glob을 대상 `testEffect.files`에 그대로 넣으면 `loadConfig`가 거부하고(F1), `**`로 넓히면 `e2e/` 시나리오가 섞이며(F2), 빼면 그 테스트가 실효성 검사에서 빠진다(F3). F3은 "공용 경로 처리를 바꾸거나, 지원 범위와 적용 전 거절 조건을 계획에 적어 승인받으라"고 제안했다. 뒤의 길을 골라 수용 기준 2·비범위, step1(`testEffect` 규칙과 테스트), step2(거절 5와 테스트)를 고친다(아래 의사결정 로그). 제작자에게 대화로 알렸다. PR #297은 초안으로 두고 이 PR이 병합된 뒤 `origin/main`을 병합해 이어 간다.
 - 2026-12-02: 이 PR(#300)의 계획 검증 1라운드(head `ec1699a`): claude 승인(지적 없음), codex P1 2건(PR #300 원장 F1·F2). 둘 다 받아들였다. F1(이름이 `*`인 폴더의 테스트 glob `*/**/*.test.ts`가 `e2e/`에도 맞는다): 거절할 글자를 역슬래시·`*`·`?`로 넓히고 step1 예외 조건과 테스트를 맞췄다. 실측(2026-12-02, git 2.52.0.windows.1): Windows의 git은 `x*y/a.test.ts`, `q?/b.test.ts`, `a:ui/c.test.ts`도 `Invalid path`로 넣지 못한다. F2(거절 이유에 넣은 경로의 줄바꿈이 출력 줄을 나눈다): step2 거절 이유의 경로를 `showPath`로 적게 하고, 역슬래시와 줄바꿈이 함께 든 경로로 이유가 한 줄이고 `고치는 법:`이 한 번만 나오는지 보는 테스트를 더했다.
 - 2026-12-02: 계획 검증 2라운드(head `78a3479`): claude 승인(지적 없음), codex는 F1·F2 해소를 확인하고 P1 1건(PR #300 원장 F3: `showPath`가 역슬래시를 둘로 겹쳐 적으므로 거절 테스트는 원래 경로가 아니라 `showPath(경로)`를 찾아야 한다)을 냈다. 받아들여 step2 테스트 문구를 고쳤다.
+- 2026-12-02T12:33:31+09:00 step1 재작업: PR #297 원장 F3과 계획 수정 PR #300(병합)에 따라 config.ts를 고친다: 폴더 부분에 역슬래시·*·?가 든 테스트 glob이면 예외를 던진다
+- 2026-12-02: 계획 수정 PR #300이 병합되어 `origin/main`을 병합했다(plan.md 충돌: 진행 로그는 양쪽을 차례대로 두고, 의사결정 로그는 main의 거절 결정만 남기고 이 PR의 역슬래시 glob 빼기 결정과 그에 따른 발견 사항을 지웠다. step 파일은 main과 같다). 고친 step1 지시서대로 config.ts를 고쳤다: 역슬래시 glob을 빼던 것을 없애고, 폴더 부분에 역슬래시·`*`·`?`가 든 테스트 glob이면 vitest 여부와 무관하게 예외를 던진다. 테스트를 먼저 고쳐 예외가 없어 실패하는 것(`Missing expected exception: x\y/**/*.test.ts`)을 확인한 뒤 통과시켰다. 로컬 결과: 14개 통과.
 
 ## 의사결정 로그
 
@@ -130,5 +137,5 @@ claimed_at: 2026-12-01T14:50:20+09:00 # new-task가 채운다
 
 ## 다음 할 일
 
-- 이 계획 수정 PR의 계획 검증(G1)을 받고 `pr-ready`로 제작자 head 승인을 받는다(위험도 high).
-- 병합 뒤 step1 PR #297에 `origin/main`을 병합하고, 고친 step1 지시서대로 폴더 부분에 역슬래시·`*`·`?`가 든 테스트 glob에 예외를 던지게 고쳐 검증을 이어 간다.
+- step1 PR #297: 고친 step1 지시서대로 `config.ts`를 고치고(폴더 부분에 역슬래시·`*`·`?`가 든 테스트 glob이면 예외) 검증을 받은 뒤 `pr-ready`로 제작자 head 승인을 받는다(위험도 high).
+- 병합 뒤 `new-task --plan 20261201-harness-adopt --step 2`로 step2 apply를 이어 간다.
