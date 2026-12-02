@@ -100,6 +100,17 @@ function riskPaths(webPaths: RiskPath[], facts: ProjectFacts): RiskPath[] {
   return [...merged].map(([glob, risk]) => ({ glob, risk }));
 }
 
+/**
+ * 테스트 glob을 설정의 경로 검사(loadConfig)가 받는 꼴로 바꾼다. 원래 파일에 그대로 맞는다(PR #297 원장 F1).
+ * POSIX 리포의 폴더 이름에는 역슬래시나 맨 앞의 "영문자:"가 올 수 있는데, 경로 검사는 둘 다 거부한다.
+ * - 맨 앞의 "영문자:"는 `?:`로 바꾼다(`?`는 `/`가 아닌 한 글자).
+ * - 역슬래시는 `**`로 바꾼다. test-effect가 쓰는 matchesAny는 파일 경로의 역슬래시를 `/`로 바꿔 견주므로 `/`에도 맞아야 하고,
+ *   `/`로 바꾸면 맨 앞 `/`나 `..` 구간이 생겨 다시 거부될 수 있다. 더 넓게 맞아 검사할 테스트가 늘 수는 있어도 줄지는 않는다
+ */
+function testEffectGlob(glob: string): string {
+  return glob.replace(/^[A-Za-z]:/, '?:').replaceAll('\\', '**');
+}
+
 /** 대상 리포의 harness.config.json 내용. 같은 입력이면 같은 값·같은 키 차례다. 입력을 바꾸지 않는다 */
 export function adoptConfig(i: AdoptConfigInput): Json {
   const { template, web, facts } = i;
@@ -135,7 +146,9 @@ export function adoptConfig(i: AdoptConfigInput): Json {
       ...protectedPaths,
       ...facts.toolConfigs.filter((f) => !protectedPaths.includes(f)),
     ],
-    testEffect: vitest ? { ...webTestEffect, files: [...facts.testGlobs] } : null,
+    testEffect: vitest
+      ? { ...webTestEffect, files: [...new Set(facts.testGlobs.map(testEffectGlob))] }
+      : null,
     // 템플릿의 재현 설정은 이 리포의 scripts/test와 node --test용이다
     ci: { ...(template.ci as Json), repro: null },
     // deps-guard는 pnpm lockfile만 읽는다. 다른 lockfile을 넣으면 의존성 통제가 도는 것처럼 보인다
