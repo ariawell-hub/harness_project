@@ -1,0 +1,129 @@
+---
+id: 20261201-harness-adopt
+issue: 295 # GitHub Issue 번호
+type: feat # 브랜치 접두어: feat | fix | chore | docs | refactor | test
+status: active # draft | active | blocked | completed | abandoned
+size: large # small | medium | large (4.3절)
+risk: high # low | normal | high (10.1절)
+author: claude-code # claude-code | codex | <사람>
+owner: session # 선점한 runner 작업자 또는 사람
+claimed_at: 2026-12-01T14:50:20+09:00 # new-task가 채운다
+---
+
+# /harness 스킬: 기존 프로젝트 폴더를 분석해 하네스를 들이고 사람이 할 일을 정리한다
+
+## 목표와 수용 기준
+
+기존 프로젝트에 하네스를 들이는 일(설계서 16절 "기존 프로젝트")은 지금 모두 손으로 한다. `init`은 하네스 템플릿을 복사한 폴더에 프로파일 설정만 병합할 뿐, 기존 프로젝트를 분석하거나 하네스 파일을 복사·병합하지 않는다. 테스트 리포 도입(#102 step6)에서는 템플릿 트리를 손으로 올렸다.
+
+이 계획은 템플릿 리포에서 `/harness <대상 폴더>`를 입력하면 대상 프로젝트를 분석해 하네스 파일과 설정·문서를 자동으로 구성하고, 사람이 해야 할 일을 대상 리포의 문서와 대화 요약으로 넘기게 한다. 제작자 결정(2026-12-01 대화, Issue #295):
+
+1. 실행 위치: 템플릿 리포에서 대상 폴더를 지정한다. 스킬은 `.claude/skills/harness/`에 두고, 대상 폴더에 쓰는 일은 스크립트(`node scripts/harness.ts adopt`)가 한다.
+2. 자동 구성 범위: 하네스 파일 복사·병합, 표준 명령 연결, 경로 설정, 문서 골격.
+3. 사람 할 일 전달: 대상 리포에 체크리스트 문서를 남기고 대화에도 요약한다.
+4. 스택 범위: Node(pnpm·npm·yarn)만 명령을 자동으로 채운다. 그 밖의 스택은 감지 결과만 보이고 표준 명령을 사람 할 일로 넘긴다.
+
+수용 기준:
+
+1. **명령**: `node scripts/harness.ts adopt --repo <폴더> [--owner <제작자 계정>] [--bot <봇 계정>] [--dry-run]`이 있다. 복사 원본은 `scripts/harness.ts`가 든 리포(템플릿)의 **HEAD 커밋**이다(작업 트리가 아니다). `--repo`가 없으면 아무것도 하지 않고 종료 코드 2다.
+2. **거절**: 아래면 아무것도 쓰지 않고 이유와 고치는 법을 내며 종료 코드 1이다. 대상 폴더가 없다, git 리포의 최상위가 아니다, 템플릿과 같은 리포다(실제 경로가 같거나 한쪽이 다른 쪽 안에 있다, 공용 git 디렉터리가 같다: 템플릿의 다른 worktree), 이미 `scripts/harness.ts`나 `harness.config.json`이 있다, 대상의 리포 설정(`extensions.worktreeConfig`가 켜져 있으면 worktree별 설정 포함)에 조회 중에 프로그램을 실행하거나 다른 설정을 끌어오는 키가 있다(`filter.*.clean|smudge|process`, 참·거짓 값이 아닌 `core.fsmonitor`, `include.path`, `includeIf.*.path`), 인덱스에 서브모듈(gitlink)이 있다, 작업 트리가 깨끗하지 않다(`git status --porcelain`이 비어 있지 않다), 만들거나 고칠 경로에 `.git` 구간이 있거나 그 실제 위치가 git 디렉터리 안이다, 그 경로나 상위 경로가 심볼릭 링크다(Windows junction 포함, 대상 안을 가리켜도), 실제 위치가 대상 폴더 밖이다, 두 경로의 목적지가 같다(대소문자를 가리지 않는 파일 시스템), 고칠 파일이 하드 링크로 다른 이름과 이어져 있다, 만들 `.ts`·`.js` 파일에서 가장 가까운 `package.json`의 `type`이 `commonjs`이거나 JSON 객체가 아니다(하네스 스크립트는 ESM이라 돌지 않고, 훅이 막지 못하는 종료 코드로 끝난다).
+3. **분석(읽기만)**: git이 추적하는 파일만 보고 스택, Node 패키지 관리자와 lockfile, `package.json`의 scripts·의존성·`type`, 소스·테스트 위치, 인증·보안·마이그레이션·데이터 경로, 검사 결과를 정하는 도구 설정 파일, GitHub 원격과 기본 브랜치를 알아낸다.
+4. **파일**: 템플릿의 추적 파일은 모두 복사·병합·생성·제외 가운데 하나로 분류돼 있다(분류되지 않은 파일이 있으면 테스트가 실패한다). 대상에 이미 있는 파일은 덮어쓰지 않는다. 고치는 것은 정한 병합 대상(`.gitignore`, `.prettierignore`, `AGENTS.md`, `CLAUDE.md`, `docs/index.md`)뿐이고 원래 내용을 그대로 남긴다. 복사하지 못한 파일(이미 있음)은 충돌로 보고한다.
+5. **설정**: 생성한 `harness.config.json`이 대상에서 `loadConfig`를 통과한다. 표준 명령은 Node 프로젝트에서 감지한 것으로 채우고 못 찾은 것은 `null`이다. `riskPaths`·`protectedPaths`·`testEffect`·`deps.lockfiles`는 분석 결과로 정하고, 템플릿 리포에만 맞는 값(`github.dismissStaleSince`, `ci.repro`)은 빼거나 끈다. `stage`는 `build`다.
+6. **문서 골격과 점검**: `AGENTS.md`(줄 수 상한 안), `CLAUDE.md`, `ARCHITECTURE.md`, `docs/index.md`, 기술 부채 표, 사람 할 일 문서(`docs/harness-setup.md`)를 만든다. 문서가 없던 Node 프로젝트에 적용하면 대상에서 doc-lint·설정 검사·CODEOWNERS 검사가 통과한다. 적용 뒤 대상의 세 검사 결과를 이번 실행이 만든 사람 할 일 문서에 적는다(이미 있던 문서는 바꾸지 않고 출력으로만 낸다). 검사 함수가 예외를 던져도 그 검사의 실패(`예외: <메시지>`)로 적고, 사람 할 일 문서를 끝까지 쓰며 종료 코드는 0이다.
+7. **사람 할 일**: `docs/harness-setup.md`에 순서대로 체크리스트를 적는다(그 파일이 이미 있으면 바이트를 그대로 두고 같은 체크리스트를 출력으로만 낸다). 분석에서 나온 항목(못 찾은 명령, Node 밖 스택, 충돌 파일, 도구 설정이 하네스 파일을 검사하는 문제, 설치 정책, 기본 브랜치 등)과 GitHub 준비(봇 초대, 리포 설정, App·environment, 라벨, 필수 체크, 운영 전환)를 함께 적고, 절차 문서(`docs/SECURITY.md` 등)를 링크한다. 실행 결과에 요약과 그 문서의 경로를 출력한다.
+8. **`--dry-run`**: 대상 폴더의 어떤 파일도 만들거나 바꾸지 않는다(모든 파일의 경로와 바이트가 그대로이고, git 인덱스(`.git/index`)도 그대로다). 대상의 리포 설정이 정한 프로그램(fsmonitor, 필터)을 실행하지 않는다. 대상에서 부르는 git은 모두 `--no-optional-locks -c core.fsmonitor=false`로 부른다. 분석 결과, 파일별 할 일(복사할 파일을 포함해 경로마다 한 줄), 사람 할 일을 출력하고 종료 코드 0이다(거절 조건에 걸리면 1).
+9. **템플릿 리포는 바뀌지 않는다**: `adopt`를 실행해도 템플릿 리포의 작업 트리가 그대로다.
+10. **스킬**: `.claude/skills/harness/SKILL.md`(이름 `harness`)가 dry-run → 제작자 확인 → 적용 → 요약 순서로 `adopt`를 부르고, 대상 폴더의 파일을 직접 고치지 않게 한다. 이 스킬은 대상에 복사되지 않는다.
+11. **문서**: README의 기존 프로젝트 적용 절, 설계서 16절, 하네스 코드 구조 문서, 변경 조각이 위와 맞다.
+
+## 범위 / 비범위
+
+범위:
+
+- `scripts/adopt/`(새 모듈): 분석, 설정 생성, 파일 분류·복사·병합, 문서 생성, 사람 할 일
+- `scripts/harness.ts`: `adopt` 명령, 도움말, `--dry-run`을 받는 명령에 `adopt` 추가
+- 테스트, 스킬, 문서
+
+비범위:
+
+- 대상 리포의 git 작업(브랜치·커밋·push·PR)과 GitHub 설정(보호 규칙, App, environment, 라벨, 봇 초대). 제작자만 할 수 있거나(R20) 대상의 이력을 바꾸는 일이다. 순서와 방법을 사람 할 일 문서에 적는다.
+- 대상의 동작을 바꾸는 파일의 수정: `package.json`, lockfile, `pnpm-workspace.yaml`, `.npmrc`, `.gitattributes`, `tsconfig*.json`, ESLint·테스트 러너 설정, 이미 있는 `.claude/settings.json`·워크플로·CODEOWNERS. 무엇을 바꿔야 하는지 사람 할 일로 넘긴다.
+- Node 밖 스택의 표준 명령 추론(제작자 결정 4).
+- 이미 하네스가 있는 리포의 갱신(새 템플릿 반영). 거절한다.
+- 서브모듈이 있는 리포. 거절한다(의사결정 로그, 원장 F11).
+- 대상의 웹 `verify` 준비(Playwright, `e2e/`). 사람 할 일에 절차 링크만 둔다.
+- Codex용 스킬(`.agents/skills/harness/`). 제작자가 요청한 것은 Claude Code의 `/harness`다.
+- L1 훅의 R3 규칙 변경.
+
+## 관련 파일·문서
+
+- `scripts/adopt/`(새 폴더)
+- `scripts/harness.ts`, `scripts/test/init.test.ts`(`--dry-run` 오류 문구 단언만)
+- `scripts/test/adopt-detect.test.ts`, `scripts/test/adopt-config.test.ts`, `scripts/test/adopt.test.ts`, `scripts/test/adopt-docs.test.ts`, `scripts/test/adopt-skill.test.ts`(새 파일)
+- `.claude/skills/harness/SKILL.md`(새 파일)
+- `README.md`, `docs/harness/design.md`, `docs/harness/architecture.md`, `docs/harness/changes/20261201-harness-adopt-s*.md`
+- `docs/exec-plans/tech-debt-tracker.md`(발견 사항을 TD로 남길 때만)
+- 읽기만: `scripts/commands/init.ts`(`resolvesInside`, `fileKey`), `scripts/lib/config.ts`, `scripts/lib/git.ts`, `scripts/lib/exec.ts`, `scripts/lib/util.ts`, `scripts/gates/codeowners.ts`, `scripts/gates/doc-lint.ts`, `scripts/gates/risk-gate.ts`, `scripts/test/helpers.ts`, `scripts/test/verify-skill.test.ts`, `profiles/web/profile.json`, `profiles/web/README.md`, `profiles/web/templates/`, `harness.config.json`, `AGENTS.md`, `CLAUDE.md`, `docs/index.md`, `docs/SECURITY.md`, `.gitignore`, `.claude/skills/new-task/SKILL.md`, `.claude/skills/web-verify/SKILL.md`
+
+## step 목록
+
+- step0 detect: 대상 폴더 분석(읽기만) `scripts/adopt/detect.ts`
+- step1 config: 분석 결과로 대상의 `harness.config.json` 내용 만들기 `scripts/adopt/config.ts`
+- step2 apply: 템플릿 파일 분류, 복사·병합, 안전 검사, `--dry-run`, `adopt` 명령
+- step3 docs: 문서 골격, 사람 할 일 문서, 적용 뒤 점검, 요약 출력
+- step4 skill: `/harness` 스킬과 문서(README, 설계서 16절, 구조 문서)
+
+## 진행 로그
+
+- 2026-12-01: 제작자 대화 지시로 Issue #295를 봇이 등록하고 `new-task`로 시작했다. 시작 전에 제작자에게 네 가지를 물어 정했다(목표의 결정 1~4). 계획을 쓰며 실측한 것은 의사결정 로그에 적었다.
+- 2026-12-01: 계획 검증 1라운드(head `f0f3dd2`): claude P1 1건, codex P0 3건·P1 5건(원장 F1~F9). 모두 받아들여 지시서를 고쳤다. F1 → step2(`init.test.ts`의 문구 단언 수정, 관련 파일), F2·F6 → step2 거절 3·8, F3·F5 → step0 `targetGit`과 step2 거절 5·dry-run 테스트, F4 → step2 거절 9, F7 → step1 `riskPaths` 합치기, F8 → step3 점검 결과 형식과 예외 처리, F9 → step2 출력. 수용 기준 2·6·8을 맞췄다.
+- 2026-12-01: 계획 검증 2라운드(head `3c79005`): claude 승인(지적 없음), codex 수정 요청. F1·F2·F4~F9는 fixed. F3은 worktree별 설정(`config.worktree`)이 `--local` 검사를 빠져나간다는 이유로 다시 열렸고, F10(P1, 이미 있는 `docs/harness-setup.md`에 점검 결과를 덧붙이는 지시)이 새로 나왔다. 둘 다 받아들였다. F3은 임시 리포에서 실측해 확인했다(아래 의사결정 로그). F3 → step2 거절 5와 테스트, F10 → step3 점검 결과 기록·출력과 테스트. 수용 기준 2·6·7을 맞췄다.
+- 2026-12-01: 계획 검증 3라운드(head `152584f`): claude 승인(지적 없음), codex 수정 요청. F3·F10은 fixed. F11(P0, 서브모듈 설정의 필터를 `git status`가 실행한다)이 새로 나왔고 받아들였다. 임시 리포에서 실측해 확인했다(아래 의사결정 로그). F11 → step2 거절 5와 테스트, 수용 기준 2, 비범위.
+- 2026-12-01: 계획 검증 4라운드(head `84663b1`): claude 승인(지적 없음), codex 수정 요청. F11은 fixed. F12(P1, 대조군이 표식을 만들지 않으면 서브모듈 거절 테스트까지 건너뛴다)가 새로 나왔고 받아들였다. step2 테스트에서 거절 검증(늘 돈다)과 프로그램 미실행 검증(대조가 안 되면 그것만 건너뛴다)을 나눴다. 같은 꼴인 fsmonitor 테스트도 같이 나눴다.
+- 2026-12-01: 계획 검증 5라운드(head `0739dd0`): 두 검증자 승인(지적 없음), 원장의 차단 지적 없음(전체 12건). step0 detect를 구현했다. 계획을 쓰기 전에 만든 `detect.ts`에 `targetGit`을 더하고 대상 git 호출 네 곳(`ls-files`, `remote get-url`, `symbolic-ref` 둘)을 그것으로 바꿨다. `targetGit` 테스트는 구현 전 실패(export 없음)를 확인한 뒤 통과시켰다. `node --test scripts/test/adopt-detect.test.ts` 14개 통과.
+- 2026-12-01T17:53:15+09:00 step0 재작업: PR #296 검증 6라운드(head dd9cc66)에서 codex P1 3건(F13 package.json 심볼릭 링크를 따라 읽는다, F14 --short가 로컬 브랜치 이름과 겹치면 원격 기본 브랜치를 놓친다, F15 원격 URL의 쿼리를 리포 이름에 넣는다)을 받아 detect.ts를 고친다
+- 2026-12-01: F13~F15를 고쳤다. 테스트를 먼저 더해 F14·F15가 실패하는 것(`'trunk' !== 'main'`, `repo: 'shop?view=summary'`)을 확인한 뒤 고쳤다. F13 테스트(심볼릭 링크 `package.json`)는 이 Windows PC에서 링크를 만들 수 없어 건너뛰어졌다(`init.test.ts`와 같은 방식). 링크를 만들 수 있는 CI(Linux)의 `check`에서 돈다. 로컬 결과: 16개 가운데 통과 15, 건너뜀 1.
+
+## 의사결정 로그
+
+- 결정: 실행 위치, 자동 구성 범위, 사람 할 일 전달 방식, 스택 범위는 제작자가 정했다(목표의 1~4, 2026-12-01 대화). / 이유: 결과가 크게 갈리는 요구사항이라 시작 전에 물었다(절차서 7절). / 버린 대안: 사용자 전역 스킬로 기존 프로젝트 폴더에서 바로 부르기(전역 설치라는 사람 단계가 늘고 템플릿 위치를 알아야 한다), 사람 할 일을 터미널에만 출력하기, GitHub Issue로 등록하기(처음 도입하는 리포에는 원격·라벨·봇 권한이 없다), 주요 스택 자동 추론, 에이전트가 판단해 값을 넘기기.
+- 결정: 대상 폴더에 쓰는 일은 검토된 명령(`adopt`)만 한다. 스킬을 따르는 에이전트는 대상의 파일을 Write·Edit나 임의의 셸 명령으로 고치지 않는다. / 이유: L1 훅이 리포 밖 파일 쓰기를 R3으로 막고, `docs/SECURITY.md` "테스트 리포 준비"가 "Bash로 돌려 쓰지 않는다"를 정했다. `init --repo`(#208)처럼 경계 검사를 갖춘 명령이 쓰는 것은 그 원칙 안이다. 제작자가 결정 1에서 이 방식을 골랐다. / 버린 대안: 훅에 대상 폴더 예외 두기(TD-46과 같은 질문으로 정하지 않았다).
+- 결정: 위험도 high, 계획을 나누지 않는다. / 이유: 다른 리포의 파일을 쓰는 경계(#208에서 같은 이유로 high)이고, 분석 결과가 대상의 `riskPaths`·`protectedPaths`(어떤 변경에 제작자 승인이 필요한가)를 정하므로 분석 step도 보안 결정이다. 분석만 떼면 쓰는 곳이 없는 계획이 된다. / 버린 대안: 분석·문서(normal)와 적용(high)을 두 Issue로 나누기.
+- 결정: 복사 원본은 템플릿 리포의 HEAD 커밋 트리다. / 이유: 작업 트리를 읽으면 커밋하지 않은 변경, `node_modules`, `.env` 같은 추적하지 않는 파일이 들어갈 수 있다. / 버린 대안: 작업 트리 복사, `git archive`를 셸로 풀기(Windows의 `tar` 차이와 경계 검사를 함께 하기 어렵다).
+- 결정: 템플릿의 `lab/`(실험 기록, 69개 파일, 약 2.1MB)을 함께 복사한다. / 이유: 실측(2026-12-01): `lab/`을 뺀 묶음을 임시 리포에 풀면 doc-lint가 깨진 링크 11건으로 실패한다(`docs/decisions/ADR-0007`·`ADR-0008`, `docs/harness/actions-cost.md`, `profiles/web/README.md`가 `lab/`의 README를 가리킨다. `docs/index.md`는 새로 만드므로 뺀다). 넣으면 통과한다. 테스트 리포 도입(#102 step6)도 트리 전체를 올렸다. / 버린 대안: 그 문서들을 대상의 `docLint.exclude`에 넣기(검사 약화, R4), 대상마다 템플릿 문서의 링크를 고치기(템플릿을 갱신할 때 어긋난다).
+- 결정: 이미 있는 파일은 덮어쓰지 않는다. 고치는 것은 병합 대상 다섯 개(`.gitignore`·`.prettierignore`는 빠진 줄 덧붙이기, `AGENTS.md`·`CLAUDE.md`는 하네스 내용을 앞에 두고 원래 내용을 뒤에 그대로, `docs/index.md`는 하네스 절 덧붙이기)뿐이다. / 이유: 대상은 사람이 만든 제품 리포다. 원래 내용을 그대로 남겨 diff로 검토할 수 있게 한다. / 버린 대안: 이미 있는 설정 파일(JSON·YAML·JS)의 구조 병합(대상의 동작을 바꾸고 규칙이 파일마다 다르다).
+- 결정: 대상의 `stage`는 `build`로 둔다. / 이유: `operation`은 코드 오너 리뷰 필수, 봇의 `workflow` 권한 회수, 필수 체크 등록이 끝난 뒤의 상태다(설계서 10.4절, `docs/SECURITY.md` "운영 전환까지의 제작자 작업"). 그 전에 `operation`이면 CODEOWNERS를 반드시 요구하고 보호 경로 PR을 위험도 높음으로 올리지만 그 승인을 걸 설정이 아직 없다. 운영 전환은 사람 할 일의 마지막 묶음이다. 도입 PR 자체는 하네스가 main에 들어가기 전이라 `check`만 돈다(16절). / 버린 대안: `operation`으로 도입(설계서 16절의 "운영 단계로 도입"을 문자 그대로 따르기).
+- 결정: `package.json`의 `type`이 `commonjs`면 거절한다. 없으면 진행하고 사람 할 일에 적는다. / 이유: 실측(2026-12-01, Node 24.12): `type`이 없으면 ESM `.ts`가 `MODULE_TYPELESS_PACKAGE_JSON` 경고와 함께 돈다. `commonjs`를 적으면 실행이 실패한다. 그러면 L1 훅이 종료 코드 1로 끝나 아무것도 막지 못한다(설계서 13.1절 "남는 위험"). 조용히 열린 훅을 남기느니 적용하지 않는다. / 버린 대안: `scripts/package.json`에 `type: module`을 두기(대상에 이미 `scripts/`가 있으면 그 안의 CommonJS 파일이 깨진다).
+- 결정: pnpm이 아닌 프로젝트는 `deps.lockfiles`를 비우고 사람 할 일에 적는다. / 이유: `deps-guard`는 pnpm lockfile만 읽는다(`parsePnpmLock`). `package-lock.json`을 넣으면 새 패키지를 하나도 보지 못한 채 통과해 의존성 통제(R17)가 동작하는 것처럼 보인다. / 버린 대안: 감지한 lockfile을 그대로 넣기.
+- 결정: `--owner`·`--bot`의 기본값은 템플릿 설정의 값이고, 검증 App(`ci.recorderAppId`·`recorderBot`)도 템플릿 값을 쓴다. / 이유: 같은 제작자가 자기 다른 프로젝트에 들이는 경우가 기본이고, App은 같은 계정의 여러 리포에 설치할 수 있다(테스트 리포 선례). dry-run이 값을 보이고 스킬이 제작자 확인을 받는다. / 버린 대안: 값을 반드시 받기(같은 값을 매번 적게 된다).
+- 결정: 스킬 이름은 `harness`다. / 이유: 제작자가 `/harness`를 요청했다. Issue 댓글 명령 `/harness accept`(절차서 1절)와 글자가 같지만 쓰는 곳(Claude Code 입력과 GitHub 댓글)이 달라 겹치지 않는다. / 버린 대안: `harness-adopt`.
+- 결정: 대상에서 부르는 git은 모두 `git --no-optional-locks -c core.fsmonitor=false`로 부르고(`targetGit`), 대상의 리포 설정에 필터(`clean`·`smudge`·`process`), 프로그램 경로인 `core.fsmonitor`, `include.path`·`includeIf.*.path`가 있으면 거절한다. 리포 설정은 `git config --local --list`로 읽고, 그 안의 `extensions.worktreeConfig`가 참이면 `git config --worktree --list`도 읽는다. 전역·시스템 설정은 보지 않는다. / 이유: 원장 F3·F5. 실측(2026-12-01, 임시 리포): `extensions.worktreeConfig`를 켜고 `git config --worktree`로 둔 필터는 `--local` 목록에 없고 `--worktree` 목록에만 나오며(include는 따라가지 않는다), `git status`가 그 필터를 실행했다. worktree 설정이 꺼져 있으면 git이 `config.worktree`를 읽지 않고, worktree가 둘 이상이면 `--worktree`가 종료 128로 실패하므로 켜져 있을 때만 읽는다(F3 2라운드). 조회 명령도 인덱스를 다시 쓰고(dry-run이 대상을 바꾼다), fsmonitor·필터는 대상 리포가 정한 프로그램을 실행한다. 명령줄 `-c`로 fsmonitor는 끌 수 있지만 필터는 속성마다 다르고, 적용 뒤 점검의 doc-lint가 부르는 git은 `targetGit`을 거치지 않으며, include로 끌어온 설정은 목록으로 볼 수 없어 거절이 단순하다. 전역 설정은 이 PC 사용자가 정한 것이다. / 버린 대안: 필터를 `-c filter.<이름>.clean=` 식으로 하나씩 끄기(이름을 다 알아야 하고 놓치면 실행된다), 대상의 리포 설정을 고치기(대상의 git 상태를 바꾼다).
+- 결정: 쓸 경로에 `.git` 구간이 있거나, 경로나 상위 경로가 심볼릭 링크(Windows junction 포함)면 링크가 대상 안을 가리켜도 거절한다. / 이유: 원장 F2. 추적된 `.gitignore`가 `.git/config`를 가리키는 링크면 병합이 git 설정을 바꾼다. 링크를 따라 쓴 변경은 대상의 diff에 보이지 않는다. 실제 위치가 대상 안인지만 보면(`resolvesInside`) 막지 못한다. / 버린 대안: 링크를 풀어 실제 위치가 대상 안이고 git 디렉터리 밖이면 허용하기(검토자가 diff로 볼 수 없는 쓰기가 남는다).
+- 결정: 루트 `package.json`만이 아니라 만들 `.ts`·`.js` 파일마다 가장 가까운 `package.json`의 `type`을 본다. / 이유: 원장 F4. 대상에 이미 `scripts/package.json`(`type: commonjs`)이나 `lab/package.json`이 있으면 그 아래 하네스 파일은 CommonJS로 읽혀 실행되지 않고 L1 훅이 막지 못한다. JSON으로 읽히지 않는 `package.json`도 Node가 실행을 거부하므로 같이 거절한다. / 버린 대안: 루트만 보기, 중첩 `package.json`을 고치기(대상의 동작을 바꾼다, 비범위).
+- 결정: 템플릿과 같은 리포인지는 경로와 함께 공용 git 디렉터리(`git rev-parse --git-common-dir`)로도 본다. / 이유: 원장 F6. 템플릿의 다른 worktree는 경로가 겹치지 않지만 같은 리포라, 적용하면 템플릿 브랜치에 하네스 파일이 겹쳐 쓰인다. / 버린 대안: 경로만 비교하기.
+- 결정: 대상 `riskPaths`에서 같은 glob이 여럿이면 하나로 합치고 가장 높은 등급을 쓴다. / 이유: 원장 F7. 1라운드 계획은 "같은 glob이 이미 있으면 더하지 않는다"여서, 최상위 `security/`처럼 소스 폴더이면서 높은 위험 폴더인 곳은 `security/**` normal만 남아 그 경로의 변경이 high로 판정되지 않았다. `assessRisk`는 맞는 항목 가운데 가장 높은 등급을 쓰므로 등급을 올려 합치면 판정이 맞고, 한 glob에 한 등급만 남아 설정을 읽는 사람도 헷갈리지 않는다. / 버린 대안: 중복을 그대로 두기(판정은 맞지만 같은 glob에 두 등급이 보인다).
+- 결정: 적용 뒤 점검(`loadConfig`·doc-lint·CODEOWNERS)은 검사마다 따로 예외를 잡아 그 검사의 실패로 적고, 사람 할 일 문서를 끝까지 쓰며 종료 코드 0을 지킨다. / 이유: 원장 F8. 대상의 기존 문서가 doc-lint 함수에서 예외(잘못된 퍼센트 인코딩의 `URIError`)를 내면, 파일은 이미 썼는데 사람 할 일 문서가 반쯤 남고 종료 코드가 1이 된다. 점검 결과는 사람 할 일이라는 제작자 결정(3)과 맞지 않는다. / 버린 대안: 점검 전체를 하나의 `try`로 감싸기(한 검사의 예외가 나머지 결과를 가린다).
+- 결정: 적용 뒤 점검 결과는 이번 실행이 만든 `docs/harness-setup.md`에만 덧붙인다. 대상에 그 파일이 이미 있으면 바이트를 그대로 두고, 사람 할 일과 점검 결과를 표준 출력에만 낸다. / 이유: 원장 F10. 이미 있는 파일은 병합 대상 다섯 개 말고는 바꾸지 않는다(수용 기준 4). 스킬이 출력을 대화에 요약하므로 사람 할 일은 전달된다. / 버린 대안: 이미 있으면 다른 이름(`docs/harness-setup-2.md` 등)으로 만들기(같은 내용의 문서가 둘이 되고 어느 쪽이 맞는지 헷갈린다), 이미 있는 문서에 덧붙이기(병합 대상이 늘어난다).
+- 결정: 인덱스에 서브모듈(gitlink)이 있는 대상은 `git status` 전에 거절한다. 서브모듈이 있는 리포는 이번 범위 밖이다. / 이유: 원장 F11. 실측(2026-12-01, 임시 리포): 상위 리포 설정이 깨끗해도 기본 `git status`가 초기화된 서브모듈의 작업 트리를 조회하면서 서브모듈 설정의 `filter.x.clean`을 실행했다. `--ignore-submodules=all`이면 실행하지 않았다. 그래도 거절을 고른 것은, 쓸 경로가 서브모듈 작업 트리 안이면 다른 리포의 파일을 바꾸게 되고 서브모듈마다 설정 검사를 되풀이해야 하기 때문이다. 서브모듈은 웹 프로젝트에서 드물다. / 버린 대안: `git status --ignore-submodules=all`만 쓰기(서브모듈 안 쓰기와 적용 뒤 점검의 git 조회가 남는다), 서브모듈마다 설정 검사를 되풀이하기(중첩 서브모듈까지 따라가야 한다).
+- 결정: 기본 브랜치는 step0 지시서의 `git symbolic-ref --short …`가 아니라 `git symbolic-ref refs/remotes/origin/HEAD`·`git symbolic-ref HEAD`의 전체 ref에서 `refs/remotes/origin/`·`refs/heads/`를 떼어 읽는다. 지시서와 다른 구현이다. / 이유: 원장 F14. 같은 이름의 로컬 브랜치(`origin/main`)가 있으면 `--short` 출력이 `remotes/origin/main`으로 바뀌어 `origin/` 뒤를 떼는 규칙이 원격 기본 브랜치를 놓친다(테스트로 재현). 지시서가 정한 결과(origin/HEAD가 가리키는 브랜치, 없으면 현재 브랜치)는 그대로다. step 실행 PR은 자기 step의 작업 섹션을 바꿀 수 없어(`plan-gate`) 여기에 적는다. / 버린 대안: `--short` 출력의 `remotes/origin/` 꼴도 받기(git이 줄이는 규칙에 기댄다).
+
+## 발견 사항
+
+- 하네스 스크립트는 런타임에 npm 패키지를 쓰지 않는다(`prettier` import는 테스트에만 있다). 대상 리포에 하네스용 의존성을 더할 필요가 없고, 필요한 것은 표준 명령이 부르는 도구뿐이다. → 처리: 해당 없음(설계에 반영)
+- 대상 프로젝트의 ESLint·테스트 러너(Vitest 기본 `include`)·`tsc`·Prettier가 복사한 하네스 파일(`scripts/**`, `lab/**`)까지 검사하면 대상의 `check`가 실패한다. 설정 파일은 고치지 않으므로(비범위) `.prettierignore`만 병합하고 나머지는 제외할 경로와 함께 사람 할 일로 넘긴다. → 처리: [step3 지시서](step3.md)(사람 할 일 항목)와 [step2 지시서](step2.md)(`.prettierignore` 병합)에 반영
+
+## 열린 질문
+
+없음(시작 전에 제작자 결정으로 닫았다).
+
+## 검증 방법과 결과
+
+- step마다 지시서의 Acceptance Criteria와 `node scripts/harness.ts check`.
+- 전체: step3의 테스트가 문서가 없던 Node 프로젝트(pnpm, Prettier, Vitest)에 적용한 뒤 대상의 doc-lint·`loadConfig`·CODEOWNERS 검사가 통과하는 것을 확인한다.
+- 마지막 step 뒤: 제작자의 실제 기존 프로젝트 하나에 `/harness`로 dry-run을 돌려 출력과 사람 할 일을 확인한다(적용 여부는 제작자가 정한다).
+
+## 다음 할 일
+
+- step0 PR(#296)의 초안을 `pr-ready`로 해제하고 제작자 head 승인을 받는다(위험도 high).
+- 병합 뒤 `new-task --plan 20261201-harness-adopt --step 1`로 step1 config를 이어 간다.
