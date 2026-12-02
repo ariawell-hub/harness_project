@@ -33,6 +33,7 @@ import {
   type CommandDef,
   type HarnessConfig,
 } from '../lib/config.ts';
+import { CHANGES_DIR } from '../lib/changes.ts';
 import { git } from '../lib/git.ts';
 import { formatProblem, log, showPath, type Problem } from '../lib/util.ts';
 import { adoptConfig, type WebProfile } from './config.ts';
@@ -41,7 +42,6 @@ import {
   AGENTS_HEADING,
   agentsMd,
   architectureMd,
-  code,
   importsAgents,
   indexEntries,
   indexMd,
@@ -823,15 +823,9 @@ function enterParent(t: Target, rel: string): Id[] {
   return ids;
 }
 
-/**
- * 고칠 파일(현재 폴더 안의 이름 하나)을 새 내용으로 바꿔 넣는다(PR #302 원장 F3). 연 파일의 정체·링크 수와 지금 바이트가
- * 계획 때와 같은지 본 뒤, 같은 폴더의 새 파일에 새 내용 전체를 원래 권한으로 쓰고, 바꿔 넣기 직전에 그 이름이 여전히 그 파일이고
- * 현재 폴더가 확인한 체인 그대로인지 다시 본다. 원래 파일에는 쓰지 않아 쓰다 멈춰도 원래 바이트가 남는다
- * (git이 무시하는 파일은 git으로 되돌릴 수 없다). 멈추면 만든 새 파일을 지운다
- */
-function replaceFile(name: string, b: NonNullable<FileOp['base']>, c: Buffer, ids: Id[]): void {
+/** 현재 폴더 안의 그 이름이 계획 때 읽은 파일 그대로인지(정체·링크 수 1·바이트) 본다. 아니면 던진다. 그 파일의 권한을 돌려준다 */
+function unchanged(name: string, b: NonNullable<FileOp['base']>): number {
   const fd = openSync(name, constants.O_RDONLY | NOFOLLOW | NONBLOCK);
-  let mode: number;
   try {
     const st = fstatSync(fd, { bigint: true });
     if (!st.isFile() || !sameId(st, b) || st.nlink !== 1n)
@@ -840,10 +834,20 @@ function replaceFile(name: string, b: NonNullable<FileOp['base']>, c: Buffer, id
       throw new Error(
         '고칠 파일의 내용이 계획한 뒤 바뀌었다(쓰지 않았다. 다시 실행해 새로 계획한다)',
       );
-    mode = Number(st.mode & 0o777n);
+    return Number(st.mode & 0o777n);
   } finally {
     closeSync(fd);
   }
+}
+
+/**
+ * 고칠 파일(현재 폴더 안의 이름 하나)을 새 내용으로 바꿔 넣는다(PR #302 원장 F3). 그 파일이 계획 때 그대로인지 본 뒤,
+ * 같은 폴더의 새 파일에 새 내용 전체를 원래 권한으로 쓰고, 바꿔 넣기 직전에 그 파일이 여전히 계획 때 그대로(바이트까지)이고
+ * 현재 폴더가 확인한 체인 그대로인지 다시 본다(쓰는 사이 같은 파일에 저장한 편집을 덮지 않는다, 원장 F5).
+ * 원래 파일에는 쓰지 않아 쓰다 멈춰도 원래 바이트가 남는다(git이 무시하는 파일은 git으로 되돌릴 수 없다). 멈추면 만든 새 파일을 지운다
+ */
+function replaceFile(name: string, b: NonNullable<FileOp['base']>, c: Buffer, ids: Id[]): void {
+  const mode = unchanged(name, b);
   const tmp = `.${name}.adopt-${randomBytes(6).toString('hex')}`;
   const out = openSync(
     tmp,
@@ -858,9 +862,9 @@ function replaceFile(name: string, b: NonNullable<FileOp['base']>, c: Buffer, id
     } finally {
       closeSync(out);
     }
-    const now = lstatSync(name, { bigint: true });
-    if (!now.isFile() || !sameId(now, b) || !inChain(ids))
-      throw new Error('고칠 파일이나 그 폴더가 쓰는 사이 바뀌었다(원래 파일은 그대로다)');
+    unchanged(name, b);
+    if (!inChain(ids))
+      throw new Error('고칠 파일의 폴더가 쓰는 사이 바뀌었다(원래 파일은 그대로다)');
     renameSync(tmp, name);
   } catch (e) {
     try {
@@ -943,13 +947,19 @@ function describe(plan: AdoptPlan): string[] {
   ];
 }
 
-/** doc-lint가 읽는 문서 목록(doc-lint의 문서 목록과 같은 git 명령)과 늘 읽는 AGENTS.md. 목록을 읽지 못하면 doc-lint가 그 실패를 낸다 */
+/**
+ * doc-lint가 내용을 읽는 파일: 늘 읽는 AGENTS.md, 문서 목록(`*.md`), 확장자를 가리지 않는 변경 조각 폴더의 목록(PR #302 원장 F1).
+ * 목록은 doc-lint와 같은 git 명령이다. 목록을 읽지 못하면 doc-lint가 그 실패를 낸다
+ */
 function docLintReads(root: string): string[] {
-  const r = targetGit(
-    ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.md'],
-    root,
-  );
-  return ['AGENTS.md', ...(r.ok ? r.stdout.split('\0').filter(Boolean) : [])];
+  const list = (spec: string) => {
+    const r = targetGit(
+      ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', spec],
+      root,
+    );
+    return r.ok ? r.stdout.split('\0').filter(Boolean) : [];
+  };
+  return [...new Set(['AGENTS.md', ...list('*.md'), ...list(CHANGES_DIR)])];
 }
 
 /**
@@ -966,13 +976,14 @@ function postCheck(root: string): PostCheck {
     reads: string[],
     f: () => { label: string; line: string }[],
   ) => {
+    // 문서에는 건수만 적는다. 경로(대상의 파일 이름)는 출력에만 낸다(원장 F6)
     const bad = notPlain(root, reads);
     if (bad.length)
       return out.push({
         name,
         status: 'skipped',
-        labels: [`대상 안의 일반 파일이 아니어서 읽지 않았다: ${bad.map(code).join(', ')}`],
-        lines: [],
+        labels: [`대상 안의 일반 파일이 아닌 것 ${bad.length}개를 읽지 않았다`],
+        lines: bad.map((p) => `읽지 않은 파일(링크이거나 일반 파일이 아니다): ${showPath(p)}`),
       });
     try {
       const xs = f();

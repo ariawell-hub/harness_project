@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { adopt, planAdoption, type AdoptOptions } from '../adopt/apply.ts';
+import { WriteStop, adopt, planAdoption, writePlan, type AdoptOptions } from '../adopt/apply.ts';
 import { todoItems } from '../adopt/todo.ts';
 import { codeownersProblems } from '../gates/codeowners.ts';
 import { docLint, extractLinks } from '../gates/doc-lint.ts';
@@ -229,24 +229,34 @@ test('점검 오류의 원문(링크의 값·이메일)을 사람 할 일 문서
   assert.ok(r.out.includes(href), '원문은 출력에 나온다');
 });
 
-test('적용 뒤 점검은 대상 밖을 가리키는 링크를 따라 읽지 않는다(PR #302 원장 F1)', () => {
-  const away = tmp('adopt-away-');
-  writeFileSync(path.join(away, 'leak.md'), '[x](none.md?k=SECRET-F1)\n');
-  // Windows: git이 junction 안의 파일을 일반 파일로 추적한다(상위 경로가 링크). 그 밖: 추적된 파일 심볼릭 링크
-  const root = target(PNPM_FILES, (r) => {
-    mkdirSync(path.join(r, 'docs'));
-    if (process.platform === 'win32') symlinkSync(away, path.join(r, 'docs/ext'), 'junction');
-    else symlinkSync(path.join(away, 'leak.md'), path.join(r, 'docs/leak.md'));
-  });
-  const r = run(root);
-  assert.equal(r.code, 0, r.err);
-  const check = read(root, SETUP).slice(read(root, SETUP).indexOf('## 적용 직후 점검'));
-  assert.match(
-    check,
-    /^- doc-lint: 건너뜀\(대상 안의 일반 파일이 아니어서 읽지 않았다: `docs\/(ext\/)?leak\.md`\)$/m,
-  );
-  assert.match(check, /CODEOWNERS: 통과/);
-  assert.ok(!(r.out + r.err + check).includes('SECRET-F1'));
+test('적용 뒤 점검은 대상 밖을 가리키는 링크를 따라 읽지 않고, 문서에는 그 경로 대신 건수만 적는다(PR #302 원장 F1·F6)', () => {
+  // 문서 목록(`*.md`)과 확장자를 가리지 않는 변경 조각 폴더. 파일 이름에 이메일 꼴을 넣는다(F6)
+  for (const [dir, file] of [
+    ['docs', 'a@example.com.md'],
+    ['docs/harness/changes', 'leak.txt'],
+  ]) {
+    const away = tmp('adopt-away-');
+    writeFileSync(path.join(away, file), '[x](none.md?k=SECRET-F1)\n');
+    // Windows: git이 junction 안의 파일을 일반 파일로 추적한다(상위 경로가 링크). 그 밖: 추적된 파일 심볼릭 링크
+    const root = target(PNPM_FILES, (r) => {
+      mkdirSync(path.join(r, dir), { recursive: true });
+      if (process.platform === 'win32') symlinkSync(away, path.join(r, dir, 'ext'), 'junction');
+      else symlinkSync(path.join(away, file), path.join(r, dir, file));
+    });
+    const r = run(root);
+    assert.equal(r.code, 0, r.err);
+    const setup = read(root, SETUP);
+    const check = setup.slice(setup.indexOf('## 적용 직후 점검'));
+    assert.match(
+      check,
+      /^- doc-lint: 건너뜀\(대상 안의 일반 파일이 아닌 것 1개를 읽지 않았다\)$/m,
+      `${dir}\n${check}`,
+    );
+    assert.match(check, /CODEOWNERS: 통과/);
+    assert.ok(!(r.out + r.err + setup).includes('SECRET-F1'), dir);
+    assert.ok(!setup.includes(file), dir);
+    assert.ok(r.out.includes(file), '경로는 출력에 나온다');
+  }
 });
 
 test('이미 있는 파일은 같은 폴더의 새 파일에 쓴 뒤 바꿔 넣는다(원래 파일에 쓰지 않는다, PR #302 원장 F3)', () => {
@@ -262,6 +272,44 @@ test('이미 있는 파일은 같은 폴더의 새 파일에 쓴 뒤 바꿔 넣�
     readdirSync(root).filter((f) => f.includes('.adopt-')),
     [],
     '새 파일이 남지 않는다',
+  );
+});
+
+test('새 파일을 쓰는 사이 고칠 파일이 제자리에서 편집되면 바꿔 넣지 않는다(편집을 덮지 않는다, PR #302 원장 F5)', () => {
+  const root = target(PNPM_FILES);
+  const plan = planAdoption(HARNESS_ROOT, root, {});
+  const edited = 'dist/\n# 방금 사용자가 고친 줄\n';
+  // 고칠 파일을 처음 확인한 뒤 새 파일의 이름을 지을 때(`randomBytes(…).toString('hex')`) 첫 고칠 파일(.gitignore)을
+  // 같은 파일 그대로 다시 쓴다(편집기의 제자리 저장). 정체는 같고 바이트만 다르다
+  const toString = Buffer.prototype.toString;
+  let fired = false;
+  Buffer.prototype.toString = function (
+    this: Buffer,
+    enc?: BufferEncoding,
+    s?: number,
+    e?: number,
+  ) {
+    if (!fired && enc === 'hex' && process.cwd() === plan.target.root) {
+      fired = true;
+      writeFileSync(path.join(root, '.gitignore'), edited);
+    }
+    return toString.call(this, enc, s, e);
+  };
+  try {
+    assert.throws(
+      () => writePlan(plan),
+      (e: unknown) =>
+        e instanceof WriteStop &&
+        /^\.gitignore: 고칠 파일의 내용이 계획한 뒤 바뀌었다/.test(e.message),
+    );
+  } finally {
+    Buffer.prototype.toString = toString;
+  }
+  assert.ok(fired);
+  assert.equal(read(root, '.gitignore'), edited);
+  assert.deepEqual(
+    readdirSync(root).filter((f) => f.includes('.adopt-')),
+    [],
   );
 });
 
@@ -316,12 +364,11 @@ test('npm 프로젝트: 의존성 통제·Node 경고·기본 브랜치·원래 
   assert.ok(todo(scripts).some((t) => /원래 `scripts\/`/.test(t)));
 });
 
-test('테스트 러너마다 하네스 경로를 빼는 설정을 안내한다: Vitest는 test.exclude, Jest는 testPathIgnorePatterns(PR #302 원장 F4)', () => {
+test('테스트 러너마다 하네스 경로를 빼는 설정을 안내한다: Vitest는 test.exclude, Jest는 testPathIgnorePatterns(PR #302 원장 F4·F7)', () => {
   const vitest = todo(target(PNPM_FILES));
-  assert.ok(
-    vitest.some((t) => /Vitest[^\n]*`test\.exclude`[^\n]*`scripts\/`/.test(t)),
-    vitest.join('\n'),
-  );
+  // Vitest의 glob은 폴더 아래 파일까지 `**`로 적고, 파일은 그대로 적는다(F7)
+  const vi = vitest.find((t) => /^Vitest[^\n]*`test\.exclude`/.test(t)) ?? '';
+  assert.ok(vi.includes('`scripts/**`') && vi.includes('`harness.config.json`'), vitest.join('\n'));
   assert.ok(!vitest.some((t) => /testPathIgnorePatterns/.test(t)));
   const jest = todo(
     target({

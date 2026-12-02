@@ -134,9 +134,10 @@ export function todoItems(plan: AdoptPlan): TodoItem[] {
       2,
       `테스트 실효성 검사(R5, \`testEffect\`)가 꺼져 있다(Vitest 테스트를 찾지 못했다). 테스트 위치와 실행 도구에 맞게 \`harness.config.json\`의 \`testEffect\`를 채운다(${WEB}의 "테스트 실효성 검사")`,
     );
-  const paths = plan.harnessPaths.length
-    ? plan.harnessPaths.map((p) => code(p.replace(/^\//, ''))).join(', ')
-    : '(없음)';
+  // 하네스 경로(`/scripts/`, `/harness.config.json`)를 도구마다의 표기로 바꿔 적는다
+  const pathsAs = (to: (p: string) => string) =>
+    plan.harnessPaths.length ? plan.harnessPaths.map((p) => code(to(p))).join(', ') : '(없음)';
+  const paths = pathsAs((p) => p.slice(1));
   const eslint = f.toolConfigs.filter((x) => /eslint/i.test(x));
   if (eslint.length)
     add(
@@ -145,20 +146,16 @@ export function todoItems(plan: AdoptPlan): TodoItem[] {
     );
   const has = (re: RegExp, deps: string[]) =>
     f.toolConfigs.some((x) => re.test(x)) || deps.some((d) => f.node?.deps.includes(d));
-  // 러너마다 테스트 경로를 빼는 설정이 다르다(PR #302 원장 F4)
+  // 러너마다 테스트 경로를 빼는 설정과 표기가 다르다(PR #302 원장 F4·F7). Vitest의 glob은 폴더 아래 파일까지 `**`로 적는다
   if (has(/^(vitest|vite)\./, ['vitest', 'vite']))
     add(
       2,
-      `Vitest 설정의 \`test.exclude\`에 하네스 경로를 더한다(기본 include가 하네스의 \`*.test.ts\`까지 돌린다. 기본 제외 목록이 사라지지 않게 \`configDefaults.exclude\`와 함께 적는다): ${paths}`,
+      `Vitest 설정의 \`test.exclude\`에 하네스 경로를 더한다(기본 include가 하네스의 \`*.test.ts\`까지 돌린다. 기본 제외 목록이 사라지지 않게 \`configDefaults.exclude\`와 함께 적는다): ${pathsAs((p) => (p.endsWith('/') ? `${p.slice(1)}**` : p.slice(1)))}`,
     );
   if (has(/^jest\./, ['jest']))
     add(
       2,
-      `Jest 설정의 \`testPathIgnorePatterns\`에 하네스 경로를 루트 기준 패턴으로 더한다(기본 testMatch가 하네스의 \`*.test.ts\`까지 돌린다. 기본값 \`/node_modules/\`도 함께 적는다): ${
-        plan.harnessPaths.length
-          ? plan.harnessPaths.map((p) => code(`<rootDir>${p}`)).join(', ')
-          : '(없음)'
-      }`,
+      `Jest 설정의 \`testPathIgnorePatterns\`에 하네스 경로를 루트 기준 패턴으로 더한다(기본 testMatch가 하네스의 \`*.test.ts\`까지 돌린다. 기본값 \`/node_modules/\`도 함께 적는다): ${pathsAs((p) => `<rootDir>${p}`)}`,
     );
   const ts = f.toolConfigs.filter((x) => /^tsconfig/.test(x));
   if (ts.length)
