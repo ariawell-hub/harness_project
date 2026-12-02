@@ -128,7 +128,7 @@ claimed_at: 2026-12-01T14:50:20+09:00 # new-task가 채운다
 
 - 하네스 스크립트는 런타임에 npm 패키지를 쓰지 않는다(`prettier` import는 테스트에만 있다). 대상 리포에 하네스용 의존성을 더할 필요가 없고, 필요한 것은 표준 명령이 부르는 도구뿐이다. → 처리: 해당 없음(설계에 반영)
 - 대상 프로젝트의 ESLint·테스트 러너(Vitest 기본 `include`)·`tsc`·Prettier가 복사한 하네스 파일(`scripts/**`, `lab/**`)까지 검사하면 대상의 `check`가 실패한다. 설정 파일은 고치지 않으므로(비범위) `.prettierignore`만 병합하고 나머지는 제외할 경로와 함께 사람 할 일로 넘긴다. → 처리: [step3 지시서](step3.md)(사람 할 일 항목)와 [step2 지시서](step2.md)(`.prettierignore` 병합)에 반영
-- 대상의 무시 규칙(`.gitignore`, `.git/info/exclude`)이 하네스 파일의 경로(`scripts/` 등)를 무시하면, `adopt`가 복사한 파일이 `git status`에 보이지 않아 도입 커밋에서 빠진다. `adopt`는 대상의 무시 규칙을 고치지 않는다(이미 있는 줄을 지우지 않는다). → 처리: step3 사람 할 일 섹션 1(도입 내용 확인)의 `git status` 항목에 "무시된 하네스 파일이 없는지 `git status --ignored`로 확인한다"를 함께 적는다
+- 대상의 무시 규칙(`.gitignore`, `.git/info/exclude`)이 하네스 파일의 경로(`scripts/` 등)를 무시하면, `adopt`가 복사한 파일이 `git status`에 보이지 않아 도입 커밋에서 빠진다. `adopt`는 대상의 무시 규칙을 고치지 않는다(이미 있는 줄을 지우지 않는다). → 처리: [step3 지시서](step3.md)(사람 할 일 섹션 1 "도입 내용 확인"의 `git status` 항목에 무시된 하네스 파일이 없는지 `git status --ignored`로 확인하라는 말을 함께 적는다)
 
 ## 열린 질문
 
