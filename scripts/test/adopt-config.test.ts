@@ -270,37 +270,47 @@ test('testEffect: vitest와 테스트 glob이 있으면 files만 바뀌고, 하�
   assert.equal(noGlobs.testEffect, null);
 });
 
-test('testEffect: 맨 앞 "영문자:"는 ?:로 바꾸고 역슬래시가 든 glob은 빼서, loadConfig를 통과하고 원래 파일에만 맞는다(PR #297 원장 F1·F2)', () => {
-  // POSIX 리포에서는 git이 추적할 수 있는 폴더 이름이다
-  const testGlobs = [
-    'a:ui/**/*.test.ts',
-    'src/**/*.test.ts',
-    'x\\y/**/*.spec.tsx',
-    '\\unit/**/*.spec.ts',
-    'e2e\\unit/**/*.spec.ts',
-  ];
+test('testEffect: 맨 앞 "영문자:"는 ?:로 바꿔 원래 파일에만 맞고 loadConfig를 통과한다(PR #297 원장 F1)', () => {
+  // POSIX 리포에서는 git이 추적할 수 있는 폴더 이름이다. 루트의 *.test.ts는 폴더 부분이 없다
+  const testGlobs = ['a:ui/**/*.test.ts', 'src/**/*.test.ts', '*.test.ts'];
   const cfg = adoptConfig({
     template,
     web,
     facts: factsOf({ node: nodeOf({ deps: ['vitest'] }), sourceDirs: ['a:ui', 'src'], testGlobs }),
   });
   const files = (cfg.testEffect as { files: string[] }).files;
-  assert.deepEqual(files, ['?:ui/**/*.test.ts', 'src/**/*.test.ts']);
-  for (const f of ['a:ui/cart.test.ts', 'a:ui/deep/b.test.ts', 'src/a.test.ts'])
+  assert.deepEqual(files, ['?:ui/**/*.test.ts', 'src/**/*.test.ts', '*.test.ts']);
+  for (const f of ['a:ui/cart.test.ts', 'a:ui/deep/b.test.ts', 'src/a.test.ts', 'root.test.ts'])
     assert.ok(matchesAny(f, files), `원래 파일에 맞아야 한다: ${f}`);
   // detect가 뺀 e2e/와 그 밖의 폴더에 맞지 않는다
-  for (const f of ['e2e/unit/login.spec.ts', 'e2e/a.test.ts', 'x/y/c.spec.tsx', 'lib/b.test.ts'])
+  for (const f of ['e2e/smoke.test.ts', 'e2e/unit/login.spec.ts', 'lib/b.test.ts'])
     assert.equal(matchesAny(f, files), false, `맞으면 안 된다: ${f}`);
   const loaded = loadConfig(loads(cfg));
   assert.deepEqual(loaded.testEffect?.files, files);
+});
 
-  // 모두 빠지면 testEffect는 null이다(사람 할 일의 "실효성 검사가 꺼져 있다" 항목)
-  const none = adoptConfig({
-    template,
-    web,
-    facts: factsOf({ node: nodeOf({ deps: ['vitest'] }), testGlobs: ['\\unit/**/*.spec.ts'] }),
-  });
-  assert.equal(none.testEffect, null);
+test('testEffect: 폴더 부분에 역슬래시·*·?가 든 테스트 glob이면 vitest 여부와 무관하게 예외를 던진다(PR #297 원장 F3, PR #300 원장 F1)', () => {
+  // adopt는 그런 경로를 추적하는 대상을 적용 전에 거절한다(step2). 여기까지 오면 프로그램 오류다
+  for (const bad of [
+    'x\\y/**/*.test.ts',
+    '\\unit/**/*.spec.ts',
+    '*/**/*.test.ts',
+    'q?/**/*.test.ts',
+  ]) {
+    for (const node of [nodeOf({ deps: ['vitest'] }), nodeOf(), null]) {
+      // e2e/ 파일과 함께 감지된 대상이어도(detect는 e2e/의 glob을 내지 않는다) 넓게 맞는 glob을 만들지 않는다
+      const facts = factsOf({
+        node,
+        sourceDirs: ['e2e', 'src'],
+        testGlobs: ['src/**/*.test.ts', bad],
+      });
+      assert.throws(
+        () => adoptConfig({ template, web, facts }),
+        /역슬래시·\*·\?/,
+        `${bad} (node: ${node ? node.deps.join(',') || '의존성 없음' : 'null'})`,
+      );
+    }
+  }
 });
 
 test('deps.lockfiles: pnpm lockfile이 있을 때만 pnpm-lock.yaml이고 나머지 deps 값은 템플릿과 같다', () => {

@@ -6,6 +6,7 @@ import {
   type HarnessConfig,
   type StandardName,
 } from '../lib/config.ts';
+import { showPath } from '../lib/util.ts';
 import type { NodeFacts, ProjectFacts } from './detect.ts';
 
 type Json = Record<string, unknown>;
@@ -101,16 +102,24 @@ function riskPaths(webPaths: RiskPath[], facts: ProjectFacts): RiskPath[] {
 }
 
 /**
- * 대상 testEffect.files. 감지한 테스트 glob을 설정의 경로 검사(loadConfig)가 받고 원래 파일에 맞는 꼴로 넣는다(PR #297 원장 F1·F2).
- * POSIX 리포의 폴더 이름에는 맨 앞의 "영문자:"나 역슬래시가 올 수 있는데, 경로 검사는 둘 다 거부한다.
- * - 맨 앞의 "영문자:"는 드라이브 경로로 읽히므로 `?:`로 바꾼다(`?`는 `/`가 아닌 한 글자).
- * - 역슬래시가 든 glob은 뺀다. test-effect가 쓰는 matchesAny는 파일 경로의 역슬래시를 `/`로 바꿔 견주므로,
- *   그 파일에 맞는 glob은 역슬래시 자리를 `/`로 쓴 다른 경로(`e2e\unit/`이면 detect가 뺀 `e2e/unit/`)에도 맞는다
+ * 대상 testEffect.files. 감지한 테스트 glob에서 맨 앞의 "영문자:"를 `?:`로 바꾼다(중복 없이, 차례 유지).
+ * POSIX 리포는 `a:ui/` 같은 폴더를 추적할 수 있는데 설정의 경로 검사(loadConfig)가 드라이브 경로 꼴을 거부한다(PR #297 원장 F1).
+ * `?`는 `/`가 아닌 한 글자라 원래 파일에 맞고 `e2e/`에는 맞지 않는다.
+ *
+ * 폴더 부분(첫 `/` 앞, detect가 최상위 폴더 이름을 그대로 넣는다)에 역슬래시·`*`·`?`가 있으면 예외를 던진다.
+ * matchesAny는 파일 경로의 역슬래시를 `/`로 바꿔 견주고 `*`·`?`를 와일드카드로 읽어 그 폴더만 고르는 glob이 없다
+ * (이름이 `*`인 폴더의 테스트 glob은 `e2e/`의 테스트에도 맞는다). adopt는 그런 경로를 추적하는 대상을 적용 전에 거절한다
+ * (step2, PR #297 원장 F3, PR #300 원장 F1)
  */
 function testEffectFiles(globs: string[]): string[] {
-  return [
-    ...new Set(globs.filter((g) => !g.includes('\\')).map((g) => g.replace(/^[A-Za-z]:/, '?:'))),
-  ];
+  for (const g of globs) {
+    const slash = g.indexOf('/');
+    if (slash >= 0 && /[\\*?]/.test(g.slice(0, slash)))
+      throw new Error(
+        `테스트 glob의 폴더 이름에 역슬래시·*·?가 있다: ${showPath(g)}. 그런 경로를 추적하는 대상은 적용 전에 거절해야 한다`,
+      );
+  }
+  return [...new Set(globs.map((g) => g.replace(/^[A-Za-z]:/, '?:')))];
 }
 
 /** 대상 리포의 harness.config.json 내용. 같은 입력이면 같은 값·같은 키 차례다. 입력을 바꾸지 않는다 */
