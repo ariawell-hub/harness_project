@@ -132,7 +132,7 @@ export class AdoptRefusal extends Error {
   - 대상이 템플릿 리포 자신이다, 대상이 템플릿 리포 안이다, 대상이 템플릿 리포의 다른 worktree다(작은 템플릿 리포에 `git worktree add`로 만든 하네스 파일 없는 깨끗한 worktree, F6).
   - 리포 설정에 `filter.x.clean`(표식 파일을 만드는 명령)과 `.gitattributes`의 `* filter=x`가 있다: 거절되고 표식 파일이 생기지 않는다. `include.path`가 있다. `extensions.worktreeConfig=true`이고 `git config --worktree`로 둔 `filter.x.clean`(표식 파일을 만드는 명령)과 `* filter=x`가 있다: 거절되고 표식 파일이 생기지 않는다(F3 2라운드). 대조: `extensions.worktreeConfig`가 꺼져 있고 worktree가 둘인 깨끗한 대상은 이 검사로 거절되지 않는다(`--worktree`를 부르지 않는다).
   - 서브모듈 거절(F11·F12, 늘 돈다): 임시 리포를 `git -c protocol.file.allow=always submodule add`로 서브모듈로 넣고 커밋한 깨끗한 대상(필터 없음)에서 dry-run과 적용이 모두 종료 1이고, 이유에 `서브모듈`이 있으며, 대상의 파일 목록과 바이트가 그대로다. 이 테스트는 필터 실행 여부와 무관하므로 건너뛰지 않는다.
-  - 역슬래시·`*`·`?` 경로 거절(PR #297 원장 F3, PR #300 원장 F1): `x\y/a.test.ts`, `*/cart.test.ts`(`e2e/smoke.test.ts`와 함께), `q?/b.test.ts`를 각각 추적하는 깨끗한 대상에서 dry-run과 적용이 모두 종료 1이고, 이유에 그 경로가 있으며, 대상의 파일 목록과 바이트가 그대로다.
+  - 역슬래시·`*`·`?` 경로 거절(PR #297 원장 F3, PR #300 원장 F1): `x\y/a.test.ts`, `*/cart.test.ts`(`e2e/smoke.test.ts`와 함께), `q?/b.test.ts`를 각각 추적하는 깨끗한 대상에서 dry-run과 적용이 모두 종료 1이고, 이유에 `showPath(그 경로)`의 결과가 있으며(역슬래시는 둘로 겹쳐 적힌다, PR #300 원장 F3), 대상의 파일 목록과 바이트가 그대로다.
   - 거절 이유의 출력 경계(PR #300 원장 F2): 역슬래시와 줄바꿈이 함께 든 경로(`x\y` + 줄바꿈 + `고치는 법: 가짜/a.test.ts`)를 추적하는 대상에서, 표준 오류의 `adopt:` 줄이 그 경로를 `showPath` 표기(`\n`)로 한 줄에 담고 `고치는 법:`으로 시작하는 줄이 한 번만 나온다.
   - 위 두 테스트는 그런 경로를 인덱스에 넣을 수 없는 환경(Windows의 git은 `Invalid path`로 거부한다)이면 건너뛴다(CI Linux에서 돈다).
   - 서브모듈 설정의 필터를 실행하지 않는다(F11, 따로 둔 테스트): 위 대상의 서브모듈 자신의 리포 설정에 `filter.x.clean`(표식 파일을 만드는 명령)을 두고 서브모듈에 `* filter=x`를 커밋한 뒤 서브모듈 파일의 수정 시각만 바꾼다(상위 리포 설정은 깨끗하다). dry-run 뒤 표식 파일이 없다. 대조로 같은 대상에서 보통의 `git status`가 표식 파일을 만드는 것을 먼저 확인하고 표식을 지운다. 이 git에서 대조가 표식을 만들지 않으면 이 테스트만 건너뛴다(F12).
