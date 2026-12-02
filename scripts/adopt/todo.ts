@@ -145,14 +145,20 @@ export function todoItems(plan: AdoptPlan): TodoItem[] {
     );
   const has = (re: RegExp, deps: string[]) =>
     f.toolConfigs.some((x) => re.test(x)) || deps.some((d) => f.node?.deps.includes(d));
-  const runners = [
-    ...(has(/^(vitest|vite)\./, ['vitest', 'vite']) ? ['Vitest'] : []),
-    ...(has(/^jest\./, ['jest']) ? ['Jest'] : []),
-  ];
-  if (runners.length)
+  // 러너마다 테스트 경로를 빼는 설정이 다르다(PR #302 원장 F4)
+  if (has(/^(vitest|vite)\./, ['vitest', 'vite']))
     add(
       2,
-      `테스트 러너(${runners.join('·')})의 exclude에 하네스 경로를 더한다(기본 include가 하네스의 \`*.test.ts\`까지 돌린다): ${paths}`,
+      `Vitest 설정의 \`test.exclude\`에 하네스 경로를 더한다(기본 include가 하네스의 \`*.test.ts\`까지 돌린다. 기본 제외 목록이 사라지지 않게 \`configDefaults.exclude\`와 함께 적는다): ${paths}`,
+    );
+  if (has(/^jest\./, ['jest']))
+    add(
+      2,
+      `Jest 설정의 \`testPathIgnorePatterns\`에 하네스 경로를 루트 기준 패턴으로 더한다(기본 testMatch가 하네스의 \`*.test.ts\`까지 돌린다. 기본값 \`/node_modules/\`도 함께 적는다): ${
+        plan.harnessPaths.length
+          ? plan.harnessPaths.map((p) => code(`<rootDir>${p}`)).join(', ')
+          : '(없음)'
+      }`,
     );
   const ts = f.toolConfigs.filter((x) => /^tsconfig/.test(x));
   if (ts.length)
@@ -305,16 +311,21 @@ export function renderSetupDoc(plan: AdoptPlan, items: TodoItem[], when: string)
   ].join('\n');
 }
 
-/** 검사마다 하나. 검사 함수가 예외를 던졌으면 ok: false이고 lines에 `예외: <메시지>` 한 줄 */
+/**
+ * 검사마다 하나. status: 통과, 오류(검사가 찾은 문제), 예외(검사 함수가 던졌다), 건너뜀(설정을 읽지 못했거나 읽기를 거절했다).
+ * labels는 문서에도 적는 글로, 하네스가 정한 글과 코드 스팬으로 적은 대상 경로만 든다: 문제마다 규칙 이름, 예외의 이름, 건너뛴 이유.
+ * lines는 출력에만 내는 원문(문제 문구, 예외 메시지)이다. 대상 문서의 링크·값이 그대로 들 수 있어 커밋될 문서에 옮기지 않는다(PR #302 원장 F2)
+ */
 export interface CheckResult {
   name: 'config' | 'doc-lint' | 'codeowners';
-  ok: boolean;
+  status: 'pass' | 'error' | 'threw' | 'skipped';
+  labels: string[];
   lines: string[];
 }
 export type PostCheck = CheckResult[];
 
-/** 설정을 읽지 못해 설정이 필요한 검사를 돌리지 않았을 때의 한 줄(원장 F8) */
-export const SKIPPED = '설정을 읽지 못해 건너뛰었다';
+/** 설정을 읽지 못해 설정이 필요한 검사를 돌리지 않았을 때의 이유(원장 F8) */
+export const SKIPPED = '설정을 읽지 못했다';
 
 const CHECK_NAME: Record<CheckResult['name'], string> = {
   config: '설정(harness.config.json)',
@@ -322,33 +333,36 @@ const CHECK_NAME: Record<CheckResult['name'], string> = {
   codeowners: 'CODEOWNERS',
 };
 
-/** `doc-lint: 통과`, `doc-lint: 오류 N건`, `doc-lint: 예외`, `doc-lint: 건너뜀` */
+/** `doc-lint: 통과`, `doc-lint: 오류 N건(`규칙` N건, …)`, `doc-lint: 예외(`이름`)`, `doc-lint: 건너뜀(이유)`. labels만 쓴다 */
 export function checkSummary(c: CheckResult): string {
-  const what = c.ok
-    ? '통과'
-    : c.lines[0]?.startsWith('예외: ')
-      ? '예외'
-      : c.lines[0] === SKIPPED
-        ? '건너뜀'
-        : `오류 ${c.lines.length}건`;
+  const counts = new Map<string, number>();
+  for (const l of c.labels) counts.set(l, (counts.get(l) ?? 0) + 1);
+  const what = {
+    pass: () => '통과',
+    error: () =>
+      `오류 ${c.labels.length}건(${[...counts].map(([l, n]) => `${code(l)} ${n}건`).join(', ')})`,
+    threw: () => `예외(${c.labels.map(code).join(', ')})`,
+    skipped: () => `건너뜀(${c.labels.join(' ')})`,
+  }[c.status]();
   return `${CHECK_NAME[c.name]}: ${what}`;
 }
 
-/** `## 적용 직후 점검` 절. 오류 문구는 코드 블록 안에 둔다(링크로 읽히지 않게. 백틱 세 개 이상은 글자로 펼친다) */
+/** 터미널 출력: 검사마다 요약 한 줄과 그 아래 들여 쓴 원문 */
+export function checkLines(r: PostCheck): string[] {
+  return r.flatMap((c) => [
+    checkSummary(c),
+    ...c.lines.flatMap((l) => l.split('\n')).map((l) => `  ${l}`),
+  ]);
+}
+
+/** 사람 할 일 문서 끝의 `## 적용 직후 점검` 절. 요약(checkSummary)만 적는다 */
 export function renderCheck(r: PostCheck): string {
-  const out = [
+  return [
     '## 적용 직후 점검',
     '',
-    '`adopt`가 파일을 쓴 직후 대상에서 함수로 부른 검사의 결과다(대상의 명령은 실행하지 않았다). 오류가 있으면 2절의 마지막 항목대로 고친다.',
+    '`adopt`가 파일을 쓴 직후 대상에서 함수로 부른 검사의 결과다(대상의 명령은 실행하지 않았다). 오류가 있으면 2절의 마지막 항목대로 고친다. 오류의 원문은 대상 문서의 링크·값을 담을 수 있어 이 문서에 옮기지 않았다: `adopt` 출력이나 대상에서 `node scripts/harness.ts check`로 본다.',
     '',
-  ];
-  for (const c of r) {
-    out.push(`- ${checkSummary(c)}`);
-    if (!c.lines.length) continue;
-    const body = c.lines
-      .flatMap((l) => l.split('\n'))
-      .map((l) => `  ${l.replace(/`{3,}/g, (m) => '\\u{60}'.repeat(m.length))}`);
-    out.push('', '  ```text', ...body, '  ```', '');
-  }
-  return out.join('\n') + '\n';
+    ...r.map((c) => `- ${checkSummary(c)}`),
+    '',
+  ].join('\n');
 }

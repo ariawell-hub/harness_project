@@ -2,19 +2,22 @@
 // 대상을 모두 검사하고 할 일을 정한 뒤에만 쓴다. 대상의 git 상태(인덱스·설정·브랜치)는 바꾸지 않고,
 // 대상의 git은 모두 targetGit으로 부른다(대상 설정이 정한 프로그램을 실행하지 않고 인덱스를 다시 쓰지 않는다).
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import {
   closeSync,
   constants,
   fchmodSync,
   fstatSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
   realpathSync,
+  renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
-  writeSync,
   type BigIntStats,
   type Stats,
 } from 'node:fs';
@@ -31,13 +34,14 @@ import {
   type HarnessConfig,
 } from '../lib/config.ts';
 import { git } from '../lib/git.ts';
-import { formatProblem, log, showPath } from '../lib/util.ts';
+import { formatProblem, log, showPath, type Problem } from '../lib/util.ts';
 import { adoptConfig, type WebProfile } from './config.ts';
 import { DetectError, detectProject, targetGit, type ProjectFacts } from './detect.ts';
 import {
   AGENTS_HEADING,
   agentsMd,
   architectureMd,
+  code,
   importsAgents,
   indexEntries,
   indexMd,
@@ -50,7 +54,7 @@ import {
   SETUP_DOC,
   SETUP_TITLE,
   SKIPPED,
-  checkSummary,
+  checkLines,
   opLabel,
   renderCheck,
   renderSetupDoc,
@@ -149,6 +153,25 @@ function readRegular(p: string): { data: Buffer; st: BigIntStats } | null {
   } finally {
     closeSync(fd);
   }
+}
+
+/**
+ * 루트 기준 경로 가운데 대상 안의 일반 파일이 아닌 것(PR #302 원장 F1). 구간마다 lstat으로 보아 상위 경로나 파일 자체가
+ * 링크(Windows의 junction 포함)이거나, 상위 경로가 폴더가 아니거나, 파일이 일반 파일이 아니면 고른다. 없는 파일은 고르지 않는다
+ */
+function notPlain(root: string, rels: string[]): string[] {
+  return rels.filter((rel) => {
+    let cur = root;
+    const segs = rel.split('/');
+    for (let i = 0; i < segs.length; i++) {
+      cur = path.join(cur, segs[i]);
+      const st = lstatOf(cur);
+      if (!st) return false;
+      if (st.isSymbolicLink() || !(i < segs.length - 1 ? st.isDirectory() : st.isFile()))
+        return true;
+    }
+    return false;
+  });
 }
 
 /** 실제 경로(Windows의 대소문자·짧은 이름까지 맞춘다). 경로를 견줄 때 쓴다 */
@@ -772,7 +795,7 @@ function inChain(ids: Id[]): boolean {
  * 구간마다 lstat으로 링크가 아닌 폴더인지 보고, 들어간 뒤 현재 폴더가 확인한 체인 그대로일 때만 나아간다.
  * 그 사이 구간이 다른 폴더나 링크로 바뀌거나 대상 밖으로 옮겨지면 아무것도 만들기 전에 멈춘다(PR #301 원장 F1)
  */
-function enterParent(t: Target, rel: string): void {
+function enterParent(t: Target, rel: string): Id[] {
   process.chdir(t.root);
   const ids: Id[] = [t.id];
   if (!inChain(ids)) throw new Error('대상 루트가 그 사이 바뀌었다(아무것도 쓰지 않았다)');
@@ -797,21 +820,69 @@ function enterParent(t: Target, rel: string): void {
         `상위 폴더(${showPath(s)})가 그 사이 바뀌었다(다른 폴더·링크가 놓였거나 대상 밖으로 옮겨졌다. 아무것도 쓰지 않았다)`,
       );
   }
+  return ids;
+}
+
+/**
+ * 고칠 파일(현재 폴더 안의 이름 하나)을 새 내용으로 바꿔 넣는다(PR #302 원장 F3). 연 파일의 정체·링크 수와 지금 바이트가
+ * 계획 때와 같은지 본 뒤, 같은 폴더의 새 파일에 새 내용 전체를 원래 권한으로 쓰고, 바꿔 넣기 직전에 그 이름이 여전히 그 파일이고
+ * 현재 폴더가 확인한 체인 그대로인지 다시 본다. 원래 파일에는 쓰지 않아 쓰다 멈춰도 원래 바이트가 남는다
+ * (git이 무시하는 파일은 git으로 되돌릴 수 없다). 멈추면 만든 새 파일을 지운다
+ */
+function replaceFile(name: string, b: NonNullable<FileOp['base']>, c: Buffer, ids: Id[]): void {
+  const fd = openSync(name, constants.O_RDONLY | NOFOLLOW | NONBLOCK);
+  let mode: number;
+  try {
+    const st = fstatSync(fd, { bigint: true });
+    if (!st.isFile() || !sameId(st, b) || st.nlink !== 1n)
+      throw new Error('고칠 파일이 계획한 뒤 바뀌었다(정체·링크 수가 다르다. 쓰지 않았다)');
+    if (!readFileSync(fd).equals(b.data))
+      throw new Error(
+        '고칠 파일의 내용이 계획한 뒤 바뀌었다(쓰지 않았다. 다시 실행해 새로 계획한다)',
+      );
+    mode = Number(st.mode & 0o777n);
+  } finally {
+    closeSync(fd);
+  }
+  const tmp = `.${name}.adopt-${randomBytes(6).toString('hex')}`;
+  const out = openSync(
+    tmp,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW,
+    0o600,
+  );
+  try {
+    try {
+      writeFileSync(out, c);
+      fchmodSync(out, mode);
+      fsyncSync(out);
+    } finally {
+      closeSync(out);
+    }
+    const now = lstatSync(name, { bigint: true });
+    if (!now.isFile() || !sameId(now, b) || !inChain(ids))
+      throw new Error('고칠 파일이나 그 폴더가 쓰는 사이 바뀌었다(원래 파일은 그대로다)');
+    renameSync(tmp, name);
+  } catch (e) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // 지우지 못한 새 파일은 대상의 git status에 보인다. 원래 파일은 그대로다
+    }
+    throw e;
+  }
 }
 
 /**
  * 할 일 하나를 쓴다(검사와 쓰기 사이에 경로가 바뀌는 경우, PR #301 원장 F1·F4). 경로를 다시 검사한 뒤,
  * 확인하며 들어간 상위 폴더 안에서 파일을 한 구간 이름으로만 연다.
- * 새 파일은 O_EXCL로 만든다. 고칠 파일은 연 파일의 정체·링크 수와 지금 바이트가 계획 때와 같을 때만 쓰고 잘라내지 않는다:
- * 새 내용이 원래 바이트로 시작하면 원래 끝부터 덧붙이고, 아니면(앞에 붙이기) 처음부터 새 내용 전체를 쓴다.
- * 새 내용은 원래 바이트를 품고 그보다 길어 남는 바이트가 없다
+ * 새 파일은 O_EXCL로 만든다. 고칠 파일은 replaceFile로 바꿔 넣는다
  */
 function writeOp(t: Target, o: FileOp): void {
   checkWritePath(t, o.path);
   const name = o.path.split('/').at(-1)!;
   const back = process.cwd();
   try {
-    enterParent(t, o.path);
+    const ids = enterParent(t, o.path);
     if (o.action === 'create') {
       const fd = openSync(
         name,
@@ -825,23 +896,7 @@ function writeOp(t: Target, o: FileOp): void {
       }
       return;
     }
-    const fd = openSync(name, constants.O_RDWR | NOFOLLOW | NONBLOCK);
-    try {
-      const st = fstatSync(fd, { bigint: true });
-      const b = o.base!;
-      const c = o.content!;
-      if (!st.isFile() || !sameId(st, b) || st.nlink !== 1n)
-        throw new Error('고칠 파일이 계획한 뒤 바뀌었다(정체·링크 수가 다르다. 쓰지 않았다)');
-      if (!readFileSync(fd).equals(b.data))
-        throw new Error(
-          '고칠 파일의 내용이 계획한 뒤 바뀌었다(쓰지 않았다. 다시 실행해 새로 계획한다)',
-        );
-      const at = c.subarray(0, b.data.length).equals(b.data) ? b.data.length : 0;
-      if (writeSync(fd, c, at, c.length - at, at) !== c.length - at)
-        throw new Error('고칠 파일에 새 내용을 다 쓰지 못했다');
-    } finally {
-      closeSync(fd);
-    }
+    replaceFile(name, o.base!, o.content!, ids);
   } finally {
     process.chdir(back);
   }
@@ -888,38 +943,83 @@ function describe(plan: AdoptPlan): string[] {
   ];
 }
 
+/** doc-lint가 읽는 문서 목록(doc-lint의 문서 목록과 같은 git 명령)과 늘 읽는 AGENTS.md. 목록을 읽지 못하면 doc-lint가 그 실패를 낸다 */
+function docLintReads(root: string): string[] {
+  const r = targetGit(
+    ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '*.md'],
+    root,
+  );
+  return ['AGENTS.md', ...(r.ok ? r.stdout.split('\0').filter(Boolean) : [])];
+}
+
 /**
  * 적용 뒤 점검(step3): 대상에서 설정·doc-lint·CODEOWNERS 검사를 함수로 부른다(대상의 명령은 실행하지 않는다).
- * 검사마다 따로 예외를 잡아 그 검사의 실패(`예외: <이름>: <메시지>`)로 모은다. 설정을 읽지 못하면 나머지 둘은 건너뛴다(원장 F8).
- * doc-lint는 `check`와 같은 진입점(docLintGate)을 쓴다: 커밋이 없는 대상은 커밋 시각 검사만 건너뛰고, git 읽기 실패를 오류 한 건으로 낸다
+ * - 검사가 읽을 파일이 대상 안의 일반 파일이 아니면 그 검사를 부르지 않고 건너뛴다(링크를 따라 대상 밖이나 FIFO를 읽지 않는다, PR #302 원장 F1)
+ * - 검사마다 따로 예외를 잡아 그 검사의 예외로 모은다. 설정을 읽지 못하면 나머지 둘은 건너뛴다(원장 F8)
+ * - doc-lint는 `check`와 같은 진입점(docLintGate)을 쓴다: 커밋이 없는 대상은 커밋 시각 검사만 건너뛰고, git 읽기 실패를 오류 한 건으로 낸다
  */
 function postCheck(root: string): PostCheck {
-  const thrown = (e: unknown) => [
-    `예외: ${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}`,
-  ];
   const out: CheckResult[] = [];
-  let cfg: HarnessConfig | null = null;
-  try {
-    cfg = loadConfig(root);
-    out.push({ name: 'config', ok: true, lines: [] });
-  } catch (e) {
-    out.push({
-      name: 'config',
-      ok: false,
-      lines: e instanceof ConfigError ? [e.message] : thrown(e),
-    });
-  }
-  const check = (name: CheckResult['name'], f: (c: HarnessConfig) => string[]) => {
-    if (!cfg) return out.push({ name, ok: false, lines: [SKIPPED] });
+  const found = (ps: Problem[]) => ps.map((p) => ({ label: p.rule, line: formatProblem(p) }));
+  const run = (
+    name: CheckResult['name'],
+    reads: string[],
+    f: () => { label: string; line: string }[],
+  ) => {
+    const bad = notPlain(root, reads);
+    if (bad.length)
+      return out.push({
+        name,
+        status: 'skipped',
+        labels: [`대상 안의 일반 파일이 아니어서 읽지 않았다: ${bad.map(code).join(', ')}`],
+        lines: [],
+      });
     try {
-      const lines = f(cfg);
-      out.push({ name, ok: lines.length === 0, lines });
+      const xs = f();
+      out.push({
+        name,
+        status: xs.length ? 'error' : 'pass',
+        labels: xs.map((x) => x.label),
+        lines: xs.map((x) => x.line),
+      });
     } catch (e) {
-      out.push({ name, ok: false, lines: thrown(e) });
+      out.push({
+        name,
+        status: 'threw',
+        labels: [e instanceof Error ? e.name : typeof e],
+        lines: [e instanceof Error ? `${e.name}: ${e.message}` : String(e)],
+      });
     }
   };
-  check('doc-lint', (c) => docLintGate(root, c).errors.map(formatProblem));
-  check('codeowners', (c) => codeownersProblems(root, c, { missingOk: true }).map(formatProblem));
+  const loaded: { cfg?: HarnessConfig } = {};
+  run('config', [CONFIG_FILE], () => {
+    try {
+      loaded.cfg = loadConfig(root);
+      return [];
+    } catch (e) {
+      if (!(e instanceof ConfigError)) throw e;
+      return [{ label: e.name, line: e.message }];
+    }
+  });
+  const cfg = loaded.cfg;
+  const needsConfig = (
+    name: CheckResult['name'],
+    reads: () => string[],
+    f: (c: HarnessConfig) => Problem[],
+  ) => {
+    if (!cfg) return out.push({ name, status: 'skipped', labels: [SKIPPED], lines: [] });
+    run(name, reads(), () => found(f(cfg)));
+  };
+  needsConfig(
+    'doc-lint',
+    () => docLintReads(root),
+    (c) => docLintGate(root, c).errors,
+  );
+  needsConfig(
+    'codeowners',
+    () => [CODEOWNERS_FILE],
+    (c) => codeownersProblems(root, c, { missingOk: true }),
+  );
   return out;
 }
 
@@ -973,7 +1073,7 @@ export function adopt(templateRoot: string, targetRoot: string, opts: AdoptOptio
     process.stderr.write(
       `adopt: 쓰는 중에 멈췄다: ${e.message}\n` +
         '고치는 법: 대상 폴더를 바꾸는 다른 프로세스가 없는지, 쓸 권한이 있는지 확인한다. 이미 쓴 파일은 대상에서 git status로 확인해 치운 뒤 다시 실행한다\n' +
-        `이미 쓴 파일: ${e.written}개(멈춘 파일은 빈 채로 남았을 수 있다). 대상: ${where(targetRoot)}\n`,
+        `이미 쓴 파일: ${e.written}개(새로 만들던 파일은 일부만 쓴 채 남았을 수 있다. 고치던 파일은 원래대로다). 대상: ${where(targetRoot)}\n`,
     );
     return 1;
   }
@@ -982,13 +1082,10 @@ export function adopt(templateRoot: string, targetRoot: string, opts: AdoptOptio
     '대상의 git 상태(인덱스·브랜치·설정)는 바꾸지 않았다. 바뀐 파일을 검토하고 브랜치에 커밋한다.',
   );
   for (const line of todoLines(items)) log(line);
-  if (fresh) {
-    log(`사람 할 일: ${where(path.join(plan.target.root, ...SETUP_DOC.split('/')))}`);
-    log('적용 직후 점검:');
-    for (const c of checks) log(`  ${checkSummary(c)}`);
-  } else {
-    log(EXISTS);
-    log(renderCheck(checks));
-  }
+  log(
+    fresh ? `사람 할 일: ${where(path.join(plan.target.root, ...SETUP_DOC.split('/')))}` : EXISTS,
+  );
+  log('적용 직후 점검:');
+  for (const line of checkLines(checks)) log(`  ${line}`);
   return 0;
 }

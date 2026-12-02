@@ -1,7 +1,16 @@
 // adopt 문서 골격·사람 할 일·적용 뒤 점검(Issue #295, 계획 20261201-harness-adopt step3).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, type Dirent } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+  type Dirent,
+} from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { adopt, planAdoption, type AdoptOptions } from '../adopt/apply.ts';
@@ -202,9 +211,58 @@ test('프로젝트 문서가 doc-lint를 어기면 적용은 성공하고 점검
   assert.equal(r.code, 0, r.err);
   const setup = read(root, SETUP);
   const check = setup.slice(setup.indexOf('## 적용 직후 점검'));
-  assert.match(check, /doc-lint: 오류 \d+건/);
-  assert.match(check, /docs\/guide\.md/);
+  assert.match(check, /doc-lint: 오류 \d+건\(.*`R8 색인 누락` 1건/);
+  // 문서에는 규칙과 건수만, 원문(그 파일의 경로가 든 문구)은 출력에만 나온다(PR #302 원장 F2)
   assert.match(r.out, /doc-lint: 오류 \d+건/);
+  assert.match(r.out, /docs\/guide\.md가 docs\/index\.md에도/);
+});
+
+test('점검 오류의 원문(링크의 값·이메일)을 사람 할 일 문서에 옮기지 않는다(PR #302 원장 F2)', () => {
+  const href = 'missing.md?token=SECRET-F2&to=someone@example.com';
+  const root = target({ ...PNPM_FILES, 'README.md': `# shop\n\n[설치](${href})\n` });
+  const r = run(root);
+  assert.equal(r.code, 0, r.err);
+  const setup = read(root, SETUP);
+  assert.match(setup, /^- doc-lint: 오류 1건\(`R8 깨진 링크` 1건\)$/m);
+  assert.ok(!setup.includes('SECRET-F2'), setup);
+  assert.doesNotMatch(setup, /[\w.+-]+@[\w-]+\.[a-z]/i);
+  assert.ok(r.out.includes(href), '원문은 출력에 나온다');
+});
+
+test('적용 뒤 점검은 대상 밖을 가리키는 링크를 따라 읽지 않는다(PR #302 원장 F1)', () => {
+  const away = tmp('adopt-away-');
+  writeFileSync(path.join(away, 'leak.md'), '[x](none.md?k=SECRET-F1)\n');
+  // Windows: git이 junction 안의 파일을 일반 파일로 추적한다(상위 경로가 링크). 그 밖: 추적된 파일 심볼릭 링크
+  const root = target(PNPM_FILES, (r) => {
+    mkdirSync(path.join(r, 'docs'));
+    if (process.platform === 'win32') symlinkSync(away, path.join(r, 'docs/ext'), 'junction');
+    else symlinkSync(path.join(away, 'leak.md'), path.join(r, 'docs/leak.md'));
+  });
+  const r = run(root);
+  assert.equal(r.code, 0, r.err);
+  const check = read(root, SETUP).slice(read(root, SETUP).indexOf('## 적용 직후 점검'));
+  assert.match(
+    check,
+    /^- doc-lint: 건너뜀\(대상 안의 일반 파일이 아니어서 읽지 않았다: `docs\/(ext\/)?leak\.md`\)$/m,
+  );
+  assert.match(check, /CODEOWNERS: 통과/);
+  assert.ok(!(r.out + r.err + check).includes('SECRET-F1'));
+});
+
+test('이미 있는 파일은 같은 폴더의 새 파일에 쓴 뒤 바꿔 넣는다(원래 파일에 쓰지 않는다, PR #302 원장 F3)', () => {
+  const agents = '# 우리 지침\n';
+  const root = target({ ...PNPM_FILES, 'AGENTS.md': agents });
+  const ino = (rel: string) => statSync(path.join(root, rel), { bigint: true }).ino;
+  const before = { agents: ino('AGENTS.md'), ignore: ino('.gitignore') };
+  assert.equal(run(root).code, 0);
+  assert.ok(read(root, 'AGENTS.md').endsWith(`\n${agents}`));
+  assert.notEqual(ino('AGENTS.md'), before.agents);
+  assert.notEqual(ino('.gitignore'), before.ignore);
+  assert.deepEqual(
+    readdirSync(root).filter((f) => f.includes('.adopt-')),
+    [],
+    '새 파일이 남지 않는다',
+  );
 });
 
 test('검사 함수가 예외를 던져도 사람 할 일 문서를 끝까지 쓰고 종료 코드는 0이다(원장 F8)', () => {
@@ -214,10 +272,12 @@ test('검사 함수가 예외를 던져도 사람 할 일 문서를 끝까지 �
   const setup = read(root, SETUP);
   for (const s of SECTIONS) assert.match(setup, new RegExp(`^## ${s.replace('.', '\\.')}`, 'm'), s);
   const check = setup.slice(setup.indexOf('## 적용 직후 점검'));
-  assert.match(check, /doc-lint: 예외/);
-  assert.match(check, /예외: URIError/);
+  assert.match(check, /^- doc-lint: 예외\(`URIError`\)$/m);
   assert.match(check, /설정\(harness\.config\.json\): 통과/);
   assert.match(check, /CODEOWNERS: 통과/);
+  // 예외 메시지는 출력에만 나온다(PR #302 원장 F2)
+  assert.doesNotMatch(check, /URI malformed/);
+  assert.match(r.out, /URIError: URI malformed/);
 });
 
 test('Node가 아닌 프로젝트: 감지한 스택과 표준 명령 채우기를 적고 Node 도구 항목은 없다', () => {
@@ -256,6 +316,31 @@ test('npm 프로젝트: 의존성 통제·Node 경고·기본 브랜치·원래 
   assert.ok(todo(scripts).some((t) => /원래 `scripts\/`/.test(t)));
 });
 
+test('테스트 러너마다 하네스 경로를 빼는 설정을 안내한다: Vitest는 test.exclude, Jest는 testPathIgnorePatterns(PR #302 원장 F4)', () => {
+  const vitest = todo(target(PNPM_FILES));
+  assert.ok(
+    vitest.some((t) => /Vitest[^\n]*`test\.exclude`[^\n]*`scripts\/`/.test(t)),
+    vitest.join('\n'),
+  );
+  assert.ok(!vitest.some((t) => /testPathIgnorePatterns/.test(t)));
+  const jest = todo(
+    target({
+      'package.json': pkg({
+        name: 'api',
+        type: 'module',
+        scripts: { test: 'jest' },
+        devDependencies: { jest: '29.7.0' },
+      }),
+      'jest.config.js': 'export default {};\n',
+    }),
+  );
+  assert.ok(
+    jest.some((t) => /Jest[^\n]*`testPathIgnorePatterns`[^\n]*`<rootDir>\/scripts\/`/.test(t)),
+    jest.join('\n'),
+  );
+  assert.ok(!jest.some((t) => /exclude/.test(t)), jest.join('\n'));
+});
+
 test('dry-run: 대상의 파일을 바꾸지 않고 사람 할 일을 출력한다', () => {
   const root = target(PNPM_FILES);
   const before = state(root);
@@ -264,7 +349,7 @@ test('dry-run: 대상의 파일을 바꾸지 않고 사람 할 일을 출력한�
   assert.equal(state(root), before);
   assertTodoOutput(r.out);
   assert.match(r.out, /^적용하면 docs\/harness-setup\.md에 적는다$/m);
-  assert.doesNotMatch(r.out, /^## 적용 직후 점검$/m);
+  assert.doesNotMatch(r.out, /^적용 직후 점검:$/m);
 });
 
 test('이미 추적된 docs/harness-setup.md는 바이트를 그대로 두고 사람 할 일과 점검 결과를 출력으로만 낸다(원장 F10)', () => {
@@ -281,7 +366,7 @@ test('이미 추적된 docs/harness-setup.md는 바이트를 그대로 두고 �
     r.out,
     /docs\/harness-setup\.md가 이미 있어 바꾸지 않는다\. 사람 할 일은 이 출력에만 있다/,
   );
-  assert.match(r.out, /^## 적용 직후 점검$/m);
+  assert.match(r.out, /^적용 직후 점검:$/m);
   for (const c of [/설정\(harness\.config\.json\): /, /doc-lint: /, /CODEOWNERS: /])
     assert.match(r.out, c);
   assert.ok(!existsSync(path.join(root, 'docs/harness-setup-2.md')));
