@@ -11,6 +11,7 @@ import {
   readdirSync,
   readlinkSync,
   renameSync,
+  rmdirSync,
   statSync,
   symlinkSync,
   unlinkSync,
@@ -648,6 +649,45 @@ test('쓰는 중에 검사한 경로나 파일이 바뀌면 그 자리에서 멈
   symlinkSync(outside, path.join(c, '.gitignore'));
   assert.throws(() => writePlan(planC), WriteStop);
   assert.equal(readFileSync(outside, 'utf8'), 'dist/\n');
+});
+
+test('상위 폴더가 확인과 들어가기 사이에 대상 밖 링크로 바뀌어도 밖에 아무것도 만들지 않는다(PR #301 원장 F1)', () => {
+  const root = target();
+  const plan = planAdoption(HARNESS_ROOT, root, {});
+  const away = tmp('adopt-away-');
+  const real = process.chdir;
+  let swapped = false;
+  // writePlan이 막 만들고 lstat으로 확인한 scripts 폴더를, 그 안으로 들어가기 직전에 대상 밖 junction으로 바꾼다
+  process.chdir = ((dir: string) => {
+    if (dir === 'scripts' && !swapped) {
+      swapped = true;
+      rmdirSync(path.join(root, 'scripts'));
+      symlinkSync(away, path.join(root, 'scripts'), 'junction');
+    }
+    real.call(process, dir);
+  }) as typeof process.chdir;
+  try {
+    assert.throws(
+      () => writePlan(plan),
+      (e: unknown) =>
+        e instanceof WriteStop && /상위 폴더\(scripts\)가 그 사이 바뀌었다/.test(e.message),
+    );
+  } finally {
+    process.chdir = real;
+  }
+  assert.ok(swapped);
+  assert.deepEqual(readdirSync(away), []);
+});
+
+test('병합 대상의 내용이 계획 뒤 같은 크기로 바뀌면 덧붙이지 않고 멈춘다(PR #301 원장 F4)', () => {
+  const root = target({ ...NODE_FILES, '.gitignore': '#abc\n' });
+  const plan = planAdoption(HARNESS_ROOT, root, {});
+  writeFileSync(path.join(root, '.gitignore'), '.env\n');
+  assert.throws(
+    () => writePlan(plan),
+    (e: unknown) => e instanceof WriteStop && /내용이 계획한 뒤 바뀌었다/.test(e.message),
+  );
+  assert.equal(readFileSync(path.join(root, '.gitignore'), 'utf8'), '.env\n');
 });
 
 test('거절: 고칠 .gitignore가 대상 밖 파일과 하드 링크로 이어져 있다', () => {

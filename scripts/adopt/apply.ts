@@ -56,6 +56,8 @@ export interface Target {
   root: string;
   /** 대상의 git 디렉터리와 공용 git 디렉터리(실제 경로) */
   gitDirs: string[];
+  /** 대상 루트 폴더의 정체(장치·아이노드 번호). 쓸 때 들어간 폴더가 그것인지 본다 */
+  id: { dev: bigint; ino: bigint };
 }
 
 export interface AdoptPlan {
@@ -329,7 +331,8 @@ function inspectTarget(templateRoot: string, targetRoot: string): Target {
       '대상의 작업 트리가 깨끗하지 않다(커밋하지 않은 변경이나 추적하지 않는 파일이 있다)',
       '대상의 변경을 커밋하거나 치운 뒤 다시 실행한다(adopt는 대상의 git 상태를 바꾸지 않는다)',
     );
-  return { root, gitDirs: [realpathSync(gitDir), realpathSync(common)] };
+  const { dev, ino } = statSync(root, { bigint: true });
+  return { root, gitDirs: [realpathSync(gitDir), realpathSync(common)], id: { dev, ino } };
 }
 
 const abs = (t: Target, rel: string) => path.join(t.root, ...rel.split('/'));
@@ -595,65 +598,78 @@ export class WriteStop extends Error {
   }
 }
 
-/** 없는 상위 폴더를 하나씩 만든다. 만든 뒤에도 링크가 아닌 폴더여야 한다 */
-function makeParents(t: Target, rel: string): void {
-  let cur = t.root;
+const sameId = (a: { dev: bigint; ino: bigint }, b: { dev: bigint; ino: bigint }) =>
+  a.dev === b.dev && a.ino === b.ino;
+
+/**
+ * 대상 루트에서 상위 폴더로 한 구간씩 들어간다(없으면 만든다). 현재 폴더를 폴더 핸들처럼 쓴다(Node에는 openat이 없다).
+ * 구간마다 lstat으로 링크가 아닌 폴더인지 보고, 들어간 뒤 `.`의 정체가 그것과 같을 때만 나아간다.
+ * 그 사이 구간이 링크로 바뀌면 들어간 곳의 정체가 달라 아무것도 만들기 전에 멈춘다(PR #301 원장 F1)
+ */
+function enterParent(t: Target, rel: string): void {
+  process.chdir(t.root);
+  if (!sameId(statSync('.', { bigint: true }), t.id))
+    throw new Error('대상 루트가 그 사이 바뀌었다(아무것도 쓰지 않았다)');
   for (const s of rel.split('/').slice(0, -1)) {
-    cur = path.join(cur, s);
-    if (!lstatOf(cur)) {
+    // 한 구간 이름이라 현재 폴더(확인한 폴더) 안에만 만든다. 그 자리가 링크면 mkdir은 따라가지 않고 EEXIST다
+    if (!lstatOf(s)) {
       try {
-        mkdirSync(cur);
+        mkdirSync(s);
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
       }
     }
-    if (!lstatOf(cur)?.isDirectory())
-      throw new Error(`상위 경로가 폴더가 아니게 됐다: ${where(cur)}`);
+    const st = lstatSync(s, { bigint: true });
+    if (!st.isDirectory())
+      throw new Error(
+        `상위 경로(${showPath(s)})가 링크가 아닌 폴더가 아니다(아무것도 쓰지 않았다)`,
+      );
+    process.chdir(s);
+    if (!sameId(statSync('.', { bigint: true }), st))
+      throw new Error(`상위 폴더(${showPath(s)})가 그 사이 바뀌었다(아무것도 쓰지 않았다)`);
   }
 }
 
 /**
- * 할 일 하나를 쓴다. 쓰기 직전에 경로를 다시 검사하고, 연 파일이 검사한 자리의 그 파일인지 정체로 확인한 뒤에만 내용을 쓴다
- * (검사와 쓰기 사이에 경로가 링크로 바뀌는 경우, PR #301 원장 F1).
- * 새 파일은 O_EXCL로 만들고, 고칠 파일은 잘라내지 않고 계획 때 읽은 바이트 뒤에 덧붙이기만 한다
+ * 할 일 하나를 쓴다(검사와 쓰기 사이에 경로가 바뀌는 경우, PR #301 원장 F1·F4). 경로를 다시 검사한 뒤,
+ * 확인하며 들어간 상위 폴더 안에서 파일을 한 구간 이름으로만 연다.
+ * 새 파일은 O_EXCL로 만든다. 고칠 파일은 연 파일의 정체·링크 수와 지금 바이트가 계획 때와 같을 때만, 잘라내지 않고 덧붙인다
  */
 function writeOp(t: Target, o: FileOp): void {
-  const p = abs(t, o.path);
   checkWritePath(t, o.path);
-  if (o.action === 'create') {
-    makeParents(t, o.path);
-    const fd = openSync(p, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW);
+  const name = o.path.split('/').at(-1)!;
+  const back = process.cwd();
+  try {
+    enterParent(t, o.path);
+    if (o.action === 'create') {
+      const fd = openSync(
+        name,
+        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW,
+      );
+      try {
+        writeFileSync(fd, o.content!);
+        if (o.executable) fchmodSync(fd, 0o755);
+      } finally {
+        closeSync(fd);
+      }
+      return;
+    }
+    const fd = openSync(name, constants.O_RDWR | constants.O_APPEND | NOFOLLOW | NONBLOCK);
     try {
-      // 상위 경로가 그 사이 링크로 바뀌었다면 다른 곳에 빈 파일이 생겼다. 내용을 쓰지 않고 멈춘다
-      checkWritePath(t, o.path);
-      const here = lstatSync(p, { bigint: true });
       const st = fstatSync(fd, { bigint: true });
-      if (here.dev !== st.dev || here.ino !== st.ino)
+      const b = o.base!;
+      if (!st.isFile() || !sameId(st, b) || st.nlink !== 1n)
+        throw new Error('고칠 파일이 계획한 뒤 바뀌었다(정체·링크 수가 다르다. 쓰지 않았다)');
+      if (!readFileSync(fd).equals(o.content!.subarray(0, b.size)))
         throw new Error(
-          '연 파일이 검사한 자리의 파일이 아니다(그 사이 경로가 바뀌었다. 내용은 쓰지 않았다)',
+          '고칠 파일의 내용이 계획한 뒤 바뀌었다(쓰지 않았다. 다시 실행해 새로 계획한다)',
         );
-      writeFileSync(fd, o.content!);
-      if (o.executable) fchmodSync(fd, 0o755);
+      writeFileSync(fd, o.content!.subarray(b.size));
     } finally {
       closeSync(fd);
     }
-    return;
-  }
-  const fd = openSync(p, constants.O_WRONLY | constants.O_APPEND | NOFOLLOW);
-  try {
-    const st = fstatSync(fd, { bigint: true });
-    const b = o.base!;
-    if (
-      !st.isFile() ||
-      st.dev !== b.dev ||
-      st.ino !== b.ino ||
-      st.size !== BigInt(b.size) ||
-      st.nlink !== 1n
-    )
-      throw new Error('고칠 파일이 계획한 뒤 바뀌었다(정체·크기·링크 수가 다르다. 쓰지 않았다)');
-    writeFileSync(fd, o.content!.subarray(b.size));
   } finally {
-    closeSync(fd);
+    process.chdir(back);
   }
 }
 
