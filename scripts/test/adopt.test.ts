@@ -679,6 +679,34 @@ test('상위 폴더가 확인과 들어가기 사이에 대상 밖 링크로 바
   assert.deepEqual(readdirSync(away), []);
 });
 
+test('확인한 상위 폴더가 들어가기 직전에 대상 밖으로 옮겨지고 그 자리에 링크가 놓여도 밖에 쓰지 않는다(PR #301 원장 F1 3라운드)', () => {
+  const root = target();
+  const plan = planAdoption(HARNESS_ROOT, root, {});
+  const moved = path.join(tmp('adopt-away-'), 'moved');
+  const real = process.chdir;
+  let swapped = false;
+  // 막 만들고 lstat으로 확인한 scripts 폴더를 그대로 대상 밖으로 옮기고, 원래 자리에 그 폴더를 가리키는 링크를 둔다(정체가 같다)
+  process.chdir = ((dir: string) => {
+    if (dir === 'scripts' && !swapped) {
+      swapped = true;
+      renameSync(path.join(root, 'scripts'), moved);
+      symlinkSync(moved, path.join(root, 'scripts'), 'junction');
+    }
+    real.call(process, dir);
+  }) as typeof process.chdir;
+  try {
+    assert.throws(
+      () => writePlan(plan),
+      (e: unknown) =>
+        e instanceof WriteStop && /상위 폴더\(scripts\)가 그 사이 바뀌었다/.test(e.message),
+    );
+  } finally {
+    process.chdir = real;
+  }
+  assert.ok(swapped);
+  assert.deepEqual(readdirSync(moved), []);
+});
+
 test('병합 대상의 내용이 계획 뒤 같은 크기로 바뀌면 덧붙이지 않고 멈춘다(PR #301 원장 F4)', () => {
   const root = target({ ...NODE_FILES, '.gitignore': '#abc\n' });
   const plan = planAdoption(HARNESS_ROOT, root, {});

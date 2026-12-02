@@ -598,18 +598,33 @@ export class WriteStop extends Error {
   }
 }
 
-const sameId = (a: { dev: bigint; ino: bigint }, b: { dev: bigint; ino: bigint }) =>
-  a.dev === b.dev && a.ino === b.ino;
+type Id = { dev: bigint; ino: bigint };
+const sameId = (a: Id, b: Id) => a.dev === b.dev && a.ino === b.ino;
+
+/**
+ * 현재 폴더가 확인한 폴더 체인(첫째가 대상 루트, 마지막이 현재 폴더) 그대로인지 본다(PR #301 원장 F1).
+ * `.`은 링크가 아닌 폴더이고 정체가 마지막과 같아야 한다. Windows는 상대 경로를 현재 폴더의 경로 문자열로 풀므로
+ * 그 자리가 링크인지를 본다. 들어간 뒤에는 그 폴더와 상위 폴더를 다른 프로세스가 옮기지 못한다(EBUSY·EPERM).
+ * `..`을 하나씩 올라가며 정체가 체인과 같아야 한다. Linux 등은 현재 폴더가 폴더 자체에 묶여, 폴더가 대상 밖으로
+ * 옮겨졌으면 `..`이 달라진다
+ */
+function inChain(ids: Id[]): boolean {
+  const here = lstatSync('.', { bigint: true });
+  if (!here.isDirectory() || !sameId(here, ids.at(-1)!)) return false;
+  for (let k = 1; k < ids.length; k++)
+    if (!sameId(statSync('../'.repeat(k), { bigint: true }), ids.at(-1 - k)!)) return false;
+  return true;
+}
 
 /**
  * 대상 루트에서 상위 폴더로 한 구간씩 들어간다(없으면 만든다). 현재 폴더를 폴더 핸들처럼 쓴다(Node에는 openat이 없다).
- * 구간마다 lstat으로 링크가 아닌 폴더인지 보고, 들어간 뒤 `.`의 정체가 그것과 같을 때만 나아간다.
- * 그 사이 구간이 링크로 바뀌면 들어간 곳의 정체가 달라 아무것도 만들기 전에 멈춘다(PR #301 원장 F1)
+ * 구간마다 lstat으로 링크가 아닌 폴더인지 보고, 들어간 뒤 현재 폴더가 확인한 체인 그대로일 때만 나아간다.
+ * 그 사이 구간이 다른 폴더나 링크로 바뀌거나 대상 밖으로 옮겨지면 아무것도 만들기 전에 멈춘다(PR #301 원장 F1)
  */
 function enterParent(t: Target, rel: string): void {
   process.chdir(t.root);
-  if (!sameId(statSync('.', { bigint: true }), t.id))
-    throw new Error('대상 루트가 그 사이 바뀌었다(아무것도 쓰지 않았다)');
+  const ids: Id[] = [t.id];
+  if (!inChain(ids)) throw new Error('대상 루트가 그 사이 바뀌었다(아무것도 쓰지 않았다)');
   for (const s of rel.split('/').slice(0, -1)) {
     // 한 구간 이름이라 현재 폴더(확인한 폴더) 안에만 만든다. 그 자리가 링크면 mkdir은 따라가지 않고 EEXIST다
     if (!lstatOf(s)) {
@@ -625,8 +640,11 @@ function enterParent(t: Target, rel: string): void {
         `상위 경로(${showPath(s)})가 링크가 아닌 폴더가 아니다(아무것도 쓰지 않았다)`,
       );
     process.chdir(s);
-    if (!sameId(statSync('.', { bigint: true }), st))
-      throw new Error(`상위 폴더(${showPath(s)})가 그 사이 바뀌었다(아무것도 쓰지 않았다)`);
+    ids.push(st);
+    if (!inChain(ids))
+      throw new Error(
+        `상위 폴더(${showPath(s)})가 그 사이 바뀌었다(다른 폴더·링크가 놓였거나 대상 밖으로 옮겨졌다. 아무것도 쓰지 않았다)`,
+      );
   }
 }
 
