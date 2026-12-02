@@ -87,6 +87,7 @@ claimed_at: 2026-12-01T14:50:20+09:00 # new-task가 채운다
 - 2026-12-02: step0 PR #296이 제작자 head 승인 뒤 병합됐다(`e602c32`). step1 config를 구현했다. `scripts/test/adopt-config.test.ts`(12개)를 먼저 써서 모듈이 없어 실패하는 것을 확인한 뒤 `scripts/adopt/config.ts`를 만들어 통과시켰다. `riskPaths` 합치기를 "처음 것만 남기기"로 바꾸면 F7 테스트 2개(합친 목록, `security/` 변경의 `assessRisk` high 판정)가 실패하는 것도 확인했다.
 - 2026-12-02T10:08:36+09:00 step1 재작업: PR #297 검증 1라운드(head a516e57)에서 codex P1 1건(F1: 이름이 영문자와 콜론으로 시작하거나 역슬래시가 든 폴더의 테스트 glob을 testEffect.files에 그대로 넣어 loadConfig가 설정 전체를 거부한다)을 받아 config.ts를 고친다
 - 2026-12-02: PR #297 원장 F1을 고쳤다. 회귀 테스트(`a:ui/`, `x\y/`, `..\t/` 폴더의 테스트 glob)를 먼저 더해 실패하는 것(glob이 그대로 남는다)을 확인한 뒤 `testEffect.files`만 바꿔 넣게 했다(아래 의사결정 로그). codex의 재현 시나리오도 그대로 실행해 `loadConfig` 통과를 확인했다. 로컬 결과: 13개 통과.
+- 2026-12-02T10:48:58+09:00 step1 재작업: PR #297 검증 2라운드(head c7a35ad)에서 codex P1 1건(F2: 역슬래시를 **로 바꾼 테스트 glob이 detect가 제외한 e2e/ 시나리오까지 실효성 검사에 넣는다)을 받아 config.ts를 고친다
 
 ## 의사결정 로그
 
