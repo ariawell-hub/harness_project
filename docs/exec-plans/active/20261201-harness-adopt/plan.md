@@ -85,6 +85,7 @@ claimed_at: 2026-12-01T14:50:20+09:00 # new-task가 채운다
 - 2026-12-01T17:53:15+09:00 step0 재작업: PR #296 검증 6라운드(head dd9cc66)에서 codex P1 3건(F13 package.json 심볼릭 링크를 따라 읽는다, F14 --short가 로컬 브랜치 이름과 겹치면 원격 기본 브랜치를 놓친다, F15 원격 URL의 쿼리를 리포 이름에 넣는다)을 받아 detect.ts를 고친다
 - 2026-12-01: F13~F15를 고쳤다. 테스트를 먼저 더해 F14·F15가 실패하는 것(`'trunk' !== 'main'`, `repo: 'shop?view=summary'`)을 확인한 뒤 고쳤다. F13 테스트(심볼릭 링크 `package.json`)는 이 Windows PC에서 링크를 만들 수 없어 건너뛰어졌다(`init.test.ts`와 같은 방식). 링크를 만들 수 있는 CI(Linux)의 `check`에서 돈다. 로컬 결과: 16개 가운데 통과 15, 건너뜀 1.
 - 2026-12-02: step0 PR #296이 제작자 head 승인 뒤 병합됐다(`e602c32`). step1 config를 구현했다. `scripts/test/adopt-config.test.ts`(12개)를 먼저 써서 모듈이 없어 실패하는 것을 확인한 뒤 `scripts/adopt/config.ts`를 만들어 통과시켰다. `riskPaths` 합치기를 "처음 것만 남기기"로 바꾸면 F7 테스트 2개(합친 목록, `security/` 변경의 `assessRisk` high 판정)가 실패하는 것도 확인했다.
+- 2026-12-02T10:08:36+09:00 step1 재작업: PR #297 검증 1라운드(head a516e57)에서 codex P1 1건(F1: 이름이 영문자와 콜론으로 시작하거나 역슬래시가 든 폴더의 테스트 glob을 testEffect.files에 그대로 넣어 loadConfig가 설정 전체를 거부한다)을 받아 config.ts를 고친다
 
 ## 의사결정 로그
 
