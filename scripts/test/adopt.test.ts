@@ -275,9 +275,9 @@ test('적용: 하네스 파일을 HEAD의 바이트로 복사하고 설정·CODE
     '- 병합: .prettierignore',
   ])
     assert.ok(r.out.split('\n').includes(l), l);
-  // 문서 골격은 step3이 만든다. 대상의 원래 파일은 그대로다
+  // 문서 골격(step3, 내용은 adopt-docs.test.ts가 본다)
   for (const rel of ['AGENTS.md', 'CLAUDE.md', 'ARCHITECTURE.md', 'docs/index.md'])
-    assert.equal(existsSync(path.join(root, rel)), false, rel);
+    assert.ok(r.out.split('\n').includes(`- 생성: ${rel}`), rel);
   assert.equal(readFileSync(path.join(root, 'src/a.ts'), 'utf8'), NODE_FILES['src/a.ts']);
 });
 
@@ -573,11 +573,19 @@ test('거절: 쓸 파일의 상위 경로가 파일이거나 놓일 자리가 �
 });
 
 test('거절: 아직 없는 두 목적지가 대소문자만 다르다(PR #301 원장 F2)', () => {
-  // 작은 템플릿: 설정·웹 프로파일과, 대소문자만 다른 두 파일(git 인덱스에는 둘 다 넣을 수 있다)
+  // 작은 템플릿: 설정·웹 프로파일·문서 골격의 원본과, 대소문자만 다른 두 파일(git 인덱스에는 둘 다 넣을 수 있다)
   const tpl = path.join(tmp('adopt-tpl-'), 'tpl');
   gitInit(tpl);
-  write(tpl, 'harness.config.json', blob('harness.config.json').toString('utf8'));
-  write(tpl, 'profiles/web/profile.json', blob('profiles/web/profile.json').toString('utf8'));
+  for (const rel of [
+    'harness.config.json',
+    'profiles/web/profile.json',
+    'profiles/web/templates/PRD.md',
+    'profiles/web/templates/ADR.md',
+    'AGENTS.md',
+    'CLAUDE.md',
+    'docs/exec-plans/tech-debt-tracker.md',
+  ])
+    write(tpl, rel, blob(rel).toString('utf8'));
   write(tpl, 'scripts/example.ts', 'export {};\n');
   commitAll(tpl);
   const id = sh('git', ['rev-parse', 'HEAD:scripts/example.ts'], tpl);
