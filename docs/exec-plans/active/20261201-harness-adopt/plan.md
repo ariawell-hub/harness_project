@@ -2,7 +2,7 @@
 id: 20261201-harness-adopt
 issue: 295 # GitHub Issue 번호
 type: feat # 브랜치 접두어: feat | fix | chore | docs | refactor | test
-status: completed # draft | active | blocked | completed | abandoned
+status: active # draft | active | blocked | completed | abandoned
 size: large # small | medium | large (4.3절)
 risk: high # low | normal | high (10.1절)
 author: claude-code # claude-code | codex | <사람>
@@ -148,6 +148,15 @@ claimed_at: 2026-12-01T14:50:20+09:00 # new-task가 채운다
 - 2026-12-04: step4 skill을 구현했다.
   - `scripts/test/adopt-skill.test.ts`(3개)를 먼저 써서 스킬 파일이 없어 실패하는 것을 확인했다. 그 뒤 `.claude/skills/harness/SKILL.md`를 만들어 통과시켰다.
   - 문서: README "기존 프로젝트에 적용하기", 설계서 16절 "기존 프로젝트"(하는 일·하지 않는 일·거절), 구조 문서의 `adopt/` 레이어 줄과 모듈 표, `adopt` 도움말(사람 할 일·스킬), 변경 조각.
+- 2026-12-04: step4 PR #303 검증 1라운드(head `69b6a95`): claude 승인(지적 없음), codex 수정 요청 P1 3건(원장 F1~F3). 모두 받아들여 고쳤다.
+  - F1: 스킬이 템플릿을 원격 main과 견주는 방법으로 `start`를 적었는데, `start`는 fetch·fast-forward·worktree 정리·선점 해제로 템플릿과 원격의 상태를 바꾼다. 읽기만으로 보게 고쳤다(`git rev-parse HEAD`와 `git ls-remote origin refs/heads/main`을 견주고, 다르면 알리고 멈춘다).
+  - F2: 분류표가 `scripts/**`를 복사해 스킬 테스트가 대상에 들어가는데, 그 테스트가 요구하는 스킬 파일은 건너뛴다. 스킬 테스트도 건너뛰게 했다.
+  - F3: README 예제의 `<대상 폴더>`와 `[--owner …]`를 Bash에 그대로 붙이면 리디렉션·글자로 읽힌다. 따옴표로 감싼 예시 경로를 쓰고 계정 옵션은 블록 밖에서 설명했다.
+  - 회귀 테스트
+    - F1: 스킬 본문에 `harness.ts start`가 없고 `ls-remote`가 있다.
+    - F2: 분류표가 `scripts/test/adopt-skill.test.ts`를 skip으로 분류한다. codex의 재현 테스트와 같은 단언이다. 분류표 테스트에도 다른 adopt 테스트는 그대로 복사된다는 단언을 더했다.
+  - 두 테스트를 먼저 고쳐 실패하는 것(`스킬이 상태를 바꾸는 start를 부른다`, 분류 단언)을 확인한 뒤 고쳤다.
+- 2026-12-04T10:44:14+09:00 step4 재작업: PR #303 검증 1라운드 codex 수정 요청(원장 F1~F3)
 
 ## 의사결정 로그
 
