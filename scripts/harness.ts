@@ -208,7 +208,8 @@ CI(gates 워크플로, 10.4절):
   adopt --repo <대상 폴더> [--owner <제작자 계정>] [--bot <봇 계정>] [--dry-run]
                                            기존 프로젝트에 하네스를 들인다. 이 리포 HEAD의 하네스 파일을 복사·병합하고 설정을 만든다.
                                            대상의 작업 트리가 깨끗해야 하고, 이미 있는 파일은 덮어쓰지 않는다(대상의 git 상태는 바꾸지 않는다).
-                                           --dry-run: 파일을 쓰지 않고 분석 결과와 파일별 할 일만 출력한다
+                                           남은 사람 할 일은 출력하고 대상의 docs/harness-setup.md에 적는다. Claude Code에서는 /harness 스킬로 부른다.
+                                           --dry-run: 파일을 쓰지 않고 분석 결과·파일별 할 일·사람 할 일만 출력한다
 `;
 
 type OptionKind = 'string' | 'boolean';
