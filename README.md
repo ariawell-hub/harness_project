@@ -33,6 +33,23 @@
    - 라벨: `needs-human`, `priority:high|medium|low`, `size:small|medium|large`, `risk:low|high`, `bug`.
 3. 작업은 GitHub Issue로 넣는다.
 
+## 기존 프로젝트에 적용하기
+
+이미 코드가 있는 프로젝트 폴더에는 이 템플릿 리포에서 하네스를 들인다. Claude Code에서는 `/harness <대상 폴더>`를 입력한다. 스킬이 아래 명령을 dry-run → 확인 → 적용 순서로 부르고 결과를 요약한다.
+
+```bash
+# 예: 대상이 이 리포 옆의 my-app 폴더일 때
+node scripts/harness.ts adopt --repo "../my-app" --dry-run   # 쓰지 않고 분석 결과·파일별 할 일·사람 할 일만 본다
+node scripts/harness.ts adopt --repo "../my-app"             # 적용한다
+```
+
+- 설정에 들어갈 제작자·봇 계정은 기본으로 이 리포의 설정 값을 쓴다. 다르면 적용 줄에 `--owner`와 `--bot`에 각 계정 이름을 붙여 넘긴다.
+- 복사 원본은 이 리포의 HEAD 커밋이다. 대상은 git 리포의 최상위이고 작업 트리가 깨끗해야 한다(커밋하지 않은 변경이 있으면 아무것도 쓰지 않고 거절한다).
+- 대상에 이미 있는 파일은 덮어쓰지 않는다. `.gitignore`·`.prettierignore`는 빠진 줄을 덧붙이고, `AGENTS.md`·`CLAUDE.md`는 하네스 내용 뒤에 원래 내용을 그대로 두며, `docs/index.md`에는 하네스 절을 덧붙인다. 설정(`harness.config.json`, `stage: build`)과 문서 골격을 만든다.
+- 대상의 git 상태(브랜치·커밋)와 GitHub 설정은 바꾸지 않는다. 남은 일(도구 설정, GitHub 준비, 도입 PR, 운영 전환)은 대상의 `docs/harness-setup.md`에 체크리스트로 적힌다.
+- 표준 명령은 Node 프로젝트(pnpm·npm·yarn)만 자동으로 채운다. 그 밖의 스택은 감지 결과만 보이고 명령은 사람 할 일로 넘긴다.
+- 자세한 순서는 설계서(`docs/harness/design.md`) 16절 "기존 프로젝트"에 있다.
+
 ## 실행
 
 ```bash

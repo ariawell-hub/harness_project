@@ -28,7 +28,8 @@
     {
       "step": 4,
       "name": "skill",
-      "status": "pending"
+      "status": "completed",
+      "completed_at": "2026-12-04T10:44:22+09:00"
     }
   ]
 }

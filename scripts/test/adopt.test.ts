@@ -195,6 +195,8 @@ test('분류표: 템플릿 HEAD의 모든 파일이 분류돼 있고, 복사·�
     'docs/exec-plans/TEMPLATE-step.md': 'copy',
     'docs/SECURITY.md': 'copy',
     '.claude/skills/harness/SKILL.md': 'skip',
+    'scripts/test/adopt-skill.test.ts': 'skip',
+    'scripts/test/adopt-detect.test.ts': 'copy',
     'docs/exec-plans/active/x/plan.md': 'skip',
     '.github/workflows/q10-trial.yml': 'skip',
     'README.md': 'skip',
