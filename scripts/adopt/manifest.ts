@@ -8,9 +8,10 @@ const group = (kind: Kind, globs: string[]) => globs.map((glob) => ({ glob, kind
 
 /** 위에서부터 처음 맞는 항목이 분류를 정한다. glob은 리포 상대, `**`는 0개 이상의 구간 */
 export const MANIFEST: readonly { glob: string; kind: Kind }[] = [
-  // 템플릿 리포 자신의 기록·도구 설정과, 템플릿 리포에서만 쓰는 스킬
+  // 템플릿 리포 자신의 기록·도구 설정과, 템플릿 리포에서만 쓰는 스킬(그 파일을 요구하는 테스트도)
   ...group('skip', [
     '.claude/skills/harness/**',
+    'scripts/test/adopt-skill.test.ts',
     'docs/exec-plans/active/**',
     'docs/exec-plans/completed/**',
     'docs/harness/background/**',

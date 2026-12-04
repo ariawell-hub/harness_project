@@ -5,9 +5,11 @@ description: 기존 프로젝트 폴더에 하네스를 들일 때 사용한다.
 
 # harness
 
-실제 동작은 `scripts/adopt/`(명령 `node scripts/harness.ts adopt`)가 한다. 이 스킬은 언제·어떻게 부르는지만 알려 준다. 이 템플릿 리포에서만 쓴다(대상에는 복사되지 않는다). 복사 원본은 이 리포의 HEAD 커밋이므로 main 체크아웃이 `origin/main`과 같은지 먼저 본다(`node scripts/harness.ts start`).
+실제 동작은 `scripts/adopt/`(명령 `node scripts/harness.ts adopt`)가 한다. 이 스킬은 언제·어떻게 부르는지만 알려 준다. 이 템플릿 리포에서만 쓴다(대상에는 복사되지 않는다).
 
 1. 인자에서 대상 폴더 경로를 받는다. 없으면 사용자에게 묻는다.
+   - 복사 원본은 이 리포의 HEAD 커밋이다. HEAD가 원격 main과 같은지 읽기만으로 본다: `git rev-parse HEAD`와 `git ls-remote origin refs/heads/main`의 커밋을 견준다.
+   - 다르면 두 커밋을 사용자에게 알리고 멈춘다. 이 스킬에서 `start`·`pull`·`fetch`로 맞추지 않는다(템플릿과 원격의 상태를 바꾼다). 맞출지는 사용자가 정한다.
 2. 템플릿 리포의 main 체크아웃에서 dry-run을 실행한다(대상의 파일을 만들거나 바꾸지 않는다).
    ```bash
    node scripts/harness.ts adopt --repo "<대상 폴더>" --dry-run

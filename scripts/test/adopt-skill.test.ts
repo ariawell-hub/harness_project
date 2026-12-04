@@ -28,10 +28,16 @@ test('harness 스킬: 이름과 설명이 있고 본문이 adopt의 dry-run·사
   assert.ok((meta.get('description') ?? '').length > 0, 'description이 비었다');
   for (const needle of ['adopt --repo', '--dry-run', 'harness-setup.md'])
     assert.ok(body.includes(needle), `스킬 본문에 ${needle}이 없다`);
+  // 템플릿이 원격 main과 같은지는 읽기만으로 본다. `start`는 fetch·fast-forward·worktree 정리·선점 해제로
+  // 템플릿과 원격의 상태를 바꾼다(PR #303 원장 F1)
+  assert.ok(!body.includes('harness.ts start'), '스킬이 상태를 바꾸는 start를 부른다');
+  assert.ok(body.includes('ls-remote'), '스킬 본문에 원격 main을 읽기만으로 보는 방법이 없다');
 });
 
-test('harness 스킬은 대상에 복사되지 않는다(분류표가 건너뛴다)', () => {
+test('harness 스킬과 그 테스트는 대상에 복사되지 않는다(분류표가 건너뛴다)', () => {
   assert.equal(classify(SKILL), 'skip');
+  // 스킬 파일이 없는 대상에서 이 테스트를 돌리면 실패한다(PR #303 원장 F2)
+  assert.equal(classify('scripts/test/adopt-skill.test.ts'), 'skip');
 });
 
 test('도움말에 adopt 명령이 있다', () => {

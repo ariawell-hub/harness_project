@@ -2,7 +2,7 @@
 
 ## CHANGELOG
 
-- Claude Code 스킬 `/harness`를 더했다(Issue #295, 계획 `20261201-harness-adopt` step4). 템플릿 리포에서 `/harness <대상 폴더>`로 부르면 `adopt --dry-run` → 결과 요약 → 적용 확인 → `adopt` → 사람 할 일 요약 순서로 진행한다. 실제 동작은 `scripts/adopt/`가 하고, 스킬은 대상에 직접 쓰거나 대상의 git·GitHub을 다루지 않는다. 스킬은 대상에 복사되지 않는다. README에 "기존 프로젝트에 적용하기", 구조 문서에 `adopt/` 모듈을 더했고, `adopt` 도움말에 사람 할 일과 스킬을 적었다
+- Claude Code 스킬 `/harness`를 더했다(Issue #295, 계획 `20261201-harness-adopt` step4). 템플릿 리포에서 `/harness <대상 폴더>`로 부르면 `adopt --dry-run` → 결과 요약 → 적용 확인 → `adopt` → 사람 할 일 요약 순서로 진행한다. 실제 동작은 `scripts/adopt/`가 하고, 스킬은 대상에 직접 쓰거나 대상의 git·GitHub을 다루지 않는다. 템플릿이 원격 main과 같은지는 읽기만으로 보고 다르면 멈춘다. 스킬과 그 테스트는 대상에 복사되지 않는다. README에 "기존 프로젝트에 적용하기", 구조 문서에 `adopt/` 모듈을 더했고, `adopt` 도움말에 사람 할 일과 스킬을 적었다
 
 ## 설계서 변경 이력
 
