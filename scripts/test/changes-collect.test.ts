@@ -142,6 +142,9 @@ function problemsOf(r: unknown): string {
 function repo(fragments: { rel: string; text: string }[] = [A, B]): string {
   const root = path.join(tmp(), 'r');
   gitInit(root);
+  // Git for Windows는 이 설정 없이 MAX_PATH(260)를 넘는 경로를 색인하지 못한다(255바이트 이름 조각, Issue #286).
+  // 이 리포의 로컬 설정이라 그 리포에서 도는 명령의 git 호출에도 같게 걸리고, POSIX에서는 효과가 없다
+  sh('git', ['config', 'core.longpaths', 'true'], root);
   write(
     root,
     'harness.config.json',
@@ -948,7 +951,7 @@ test('changes-collect #257 (카): 지우기가 실패하고 원래 이름에 새
   assert.equal(read(root, A.rel), newer, '되돌려도 새 조각이 남는다');
 });
 
-test('changes-collect #257 (타): 255바이트 이름의 조각도 끝까지 모은다', () => {
+test('changes-collect #257 (타): 255바이트 이름의 조각도 끝까지 모은다', (t) => {
   // (타) 255바이트 이름의 조각(만들 수 없는 환경이면 건너뛴다)
   const stem = `20261124-${'a'.repeat(255 - '20261124-'.length - '.md'.length)}`;
   const long = { rel: `${DIR}/${stem}.md`, text: frag(stem, ['긴 이름 조각']) };
@@ -964,6 +967,8 @@ test('changes-collect #257 (타): 255바이트 이름의 조각도 끝까지 모
     assert.equal(done.code, 0, done.out);
     assert.deepEqual(readdirSync(path.join(longRoot, DIR)), []);
     assert.match(read(longRoot, CHANGELOG_PATH), /- 긴 이름 조각/);
+    // 본문의 단언을 모두 마친 뒤에만 남긴다. step AC가 이 줄로 본문이 돌았는지 본다(Issue #286)
+    t.diagnostic('255바이트 이름 조각 본문 통과');
   }
 });
 

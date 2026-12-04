@@ -26,7 +26,7 @@ review_cycle: on-change
 ## 결정
 
 - **지원 OS**: 에이전트가 실행되는 머신은 macOS와 Windows 네이티브다. CI 러너는 Linux다.
-- **Windows 전제 조건**: Git for Windows(Git Bash 포함), Node 22.18 이상. 에이전트 CLI는 셸 없이 실행할 수 있는 네이티브 실행 파일(`.exe`)로 설치하거나 `harness.config.json`의 `agents.<도구>.cmd`에 `.exe` 경로를 적는다.
+- **Windows 전제 조건**: Git for Windows(Git Bash 포함), Node 22.18 이상. 에이전트 CLI는 셸 없이 실행할 수 있는 네이티브 실행 파일(`.exe`)로 설치하거나, 머신별 환경 변수 `HARNESS_CLAUDE_CMD`·`HARNESS_CODEX_CMD`에 `.exe` 경로를 지정한다(runner가 설정값보다 먼저 쓴다). `harness.config.json`의 `agents.<도구>.cmd`는 모든 머신이 함께 쓰므로, 한 머신의 Windows 경로를 적으면 다른 머신이 깨진다(Issue #284).
 - **명령 문자열의 셸**: step AC와 프로파일 표준 명령은 POSIX `sh` 문법 하나로 쓴다. macOS·Linux는 `/bin/sh`, Windows는 Git Bash로 실행한다. Git Bash를 찾지 못하면 실행하지 않는다(cmd.exe로 대신 실행하지 않는다). WSL의 `bash.exe`는 Windows 네이티브가 아니므로 쓰지 않는다.
 - **줄바꿈**: 텍스트 파일은 LF로 고정한다(`.gitattributes`의 `* text=auto eol=lf`). `.gitattributes`는 보호 경로다.
 - **L1 훅의 셸 방언**: 훅은 POSIX, PowerShell, cmd 방언을 해석한다. `powershell -Command`, `pwsh -c`, `-EncodedCommand`, `cmd /c` 안의 명령도 재귀로 본다. 명령 이름은 대소문자와 `.exe` 등 확장자를 무시하고 비교한다. Claude Code `PowerShell` 도구는 PowerShell로, Windows에서 그 밖의 셸 도구(Codex)는 형식을 실측하기 전이므로 POSIX와 PowerShell 두 방식으로 모두 판정해 하나라도 걸리면 막는다. runner의 Claude 세션은 Windows에서도 `Bash` 도구(Git Bash)만 쓴다.
@@ -47,11 +47,14 @@ review_cycle: on-change
 ## 남은 위험과 확인 항목
 
 - 이 결정을 만든 세션은 macOS에서만 검증했다. Windows 분기는 플랫폼·환경을 주입한 단위 테스트로만 확인했다. Windows 머신에서 처음 작업하기 전에 실측한다(TD-14): 훅이 실제로 실행되고 종료 코드 2로 막는지(`PowerShell` 도구 matcher, `$CLAUDE_PROJECT_DIR` 확장), runner가 Git Bash로 AC를 실행하는지, 하드 링크 대체, `.gitattributes` 아래 `fmt --check`.
+  - 2026-11-30 제작자 Windows PC에서 실측했다(Issue #283, 결과는 TD-14): 훅 프로세스의 PowerShell·cmd·POSIX 방언 차단, Claude Code의 Bash·Write 도구 차단(`$CLAUDE_PROJECT_DIR` 확장), Git Bash 실행, 하드 링크 대체, `fmt --check`가 통과했다. npm으로 설치한 Codex(codex-cli 0.167.2, `%APPDATA%\npm`)는 PATH에서 래퍼 `codex.cmd`가 먼저 걸려 runner의 `resolveAgentCommand('codex')`가 거부했다(Issue #284. PR #285부터 `HARNESS_CODEX_CMD`에 패키지 안 `codex.exe`를 지정한다).
+  - 같은 날 제작자가 남은 두 항목을 확인했다(Issue #290, 결과는 TD-14): `CLAUDE_CODE_USE_POWERSHELL_TOOL=1`로 켠 `PowerShell` 도구도 훅이 R14로 막았다. 그 도구를 켜면 `Bash(...)` deny 규칙은 걸리지 않고 L1 훅만 남는다. Codex 훅은 막지 못했다(아래 줄, Issue #289).
 - **Windows에서 훅 자체가 실행되지 못하면 막지 못한다.** 예를 들어 훅 명령의 셸이 `node`를 못 찾으면 종료 코드가 2가 아니라서 Claude Code는 경고만 하고 도구를 실행한다. 이 경우 R20은 E5로만 지켜진다.
-- Codex의 Windows 훅 지원과 셸 도구 페이로드 형식은 확인 전이다(TD-8과 함께 확인).
+- **제작자 Windows PC의 Codex 세션에서 L1 훅이 막지 못했다**(2026-11-30 실측, Issue #289). 관측 조건: main 체크아웃, 프로젝트 훅(`.codex/hooks.json`) 신뢰가 저장된 대화형 Codex(TUI 0.172.0), Windows PowerShell 5.1. 훅 신뢰가 저장된 상태에서도 훅은 불렸고 `guard.ts`가 R14 메시지를 냈지만, 종료 코드 2가 PowerShell 5.1의 `-Command`를 거치며 1로 바뀌어 명령이 실행됐다. 원인 재현(`powershell -Command`만 2를 1로 바꾸고 `node` 직접·`cmd /c`는 2)으로 보면 Codex가 훅을 PowerShell 5.1로 실행하는 다른 Windows 세션(무인 `codex exec` 포함)도 같을 것으로 보이나 확인하지 않았다. 고칠 때까지 Windows의 Codex는 R20을 E5에 기댄다. 셸 도구 페이로드 형식의 나머지는 TD-8과 함께 본다.
 - L0(샌드박스)의 Windows 지원은 4단계 전에 확인한다(Q4).
 - CI는 Linux 러너만 쓴다. 하네스 스크립트의 Windows·macOS 회귀는 CI가 잡지 못한다(TD-15, 비용 Q16).
 
 ## 검토 기록
 
 - 2026-11-12 (Issue #37): R8 검토. Git Bash 실행·WSL bash 거부(`lib/exec.ts`), `.cmd` 래퍼 거부(`runner/agents.ts`), PowerShell·cmd 방언과 Windows 규칙(`hooks/`), `.env` 하드 링크 대체(`commands/task.ts`), runner 권한 프로필의 `PowerShell` 거부가 그대로다. ADR 뒤 변경(#14~#34)은 Windows 결정과 무관하다. 결정 유효, 본문 수정 없음. Windows 실측은 여전히 TD-14.
+- 2026-11-30 (Issue #284): "Windows 전제 조건"에 머신별 환경 변수 `HARNESS_CLAUDE_CMD`·`HARNESS_CODEX_CMD`를 더했다(`runner/agents.ts`의 `resolveAgentCommand`, `lib/exec.ts`의 `envGet` 내보내기). 제작자 Windows PC에서 npm으로 설치한 Codex의 `codex.cmd`가 PATH에서 먼저 걸려 runner가 `--tool codex`로 시작하지 못했다(Issue #283 실측). `.cmd` 래퍼 거부는 그대로다.

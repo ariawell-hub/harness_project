@@ -287,7 +287,7 @@ test('CLI --dry-run: 값을 붙이거나 init이 아닌 명령에 주면 실행 
   for (const cmd of ['codeowners', 'fmt', 'start']) {
     const r = cli([cmd, '--dry-run'], root);
     assert.equal(r.code, 2, `${cmd}: ${r.stdout}`);
-    assert.match(r.stderr, /--dry-run은 init에서만 쓴다/);
+    assert.match(r.stderr, /--dry-run은 init·adopt에서만 쓴다/);
   }
   assert.equal(cfgText(root), before);
   assert.deepEqual(snapshot(root), listed);

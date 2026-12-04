@@ -7,6 +7,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { ledgerData, parseLedger, parseLedgerData } from '../ci/ledger.ts';
 import {
   recordReview,
@@ -105,14 +106,52 @@ function reset() {
   state.gqlFail = false;
 }
 
+/**
+ * 인자를 명령줄 대신 파일로 넘겨야 하는가. Windows의 명령줄 상한(32,767자)을 넘는 인자만 그렇다(Issue #286).
+ * Linux·macOS는 실제 판정 워크플로처럼 명령줄로 넘긴다
+ */
+function needsArgvFile(platform: NodeJS.Platform, args: string[]): boolean {
+  return platform === 'win32' && args.join(' ').length > 30_000;
+}
+
+/** 인자를 JSON 파일에 쓰고, `process.argv`를 채운 뒤 harness.ts를 불러오는 시작 스크립트의 경로 */
+function argvFileBootstrap(args: string[]): string {
+  const dir = tmp('harness-argv-');
+  const argsFile = path.join(dir, 'args.json');
+  writeFileSync(argsFile, JSON.stringify(args));
+  const script = path.join(dir, 'boot.mjs');
+  // harness.ts는 불러올 때 main(process.argv.slice(2))를 돌리므로 명령줄로 넘긴 것과 같은 코드가 돈다
+  writeFileSync(
+    script,
+    `import { readFileSync } from 'node:fs';
+process.argv = [process.argv[0], ${JSON.stringify(HARNESS)}, ...JSON.parse(readFileSync(${JSON.stringify(argsFile)}, 'utf8'))];
+await import(${JSON.stringify(pathToFileURL(HARNESS).href)});
+`,
+  );
+  return script;
+}
+
+test('needsArgvFile: Windows에서 명령줄 상한을 넘을 때만 인자를 파일로 넘긴다', () => {
+  const long = ['--round-changed', 'x'.repeat(100_000)];
+  assert.equal(needsArgvFile('linux', long), false);
+  assert.equal(needsArgvFile('darwin', long), false);
+  assert.equal(needsArgvFile('win32', long), true);
+  assert.equal(needsArgvFile('win32', ['--round-changed', 'x'.repeat(29_000)]), false);
+  assert.equal(needsArgvFile('win32', ['a', 'x'.repeat(29_998)]), false, '이은 길이 30,000자');
+  assert.equal(needsArgvFile('win32', ['a', 'x'.repeat(29_999)]), true, '이은 길이 30,001자');
+});
+
 /** 서버가 같은 프로세스에 있어 동기 실행은 쓸 수 없다 */
 function run(
   args: string[],
   env: Record<string, string>,
   cwd = HARNESS_ROOT,
 ): Promise<{ code: number; out: string }> {
+  const argv = needsArgvFile(process.platform, args)
+    ? [argvFileBootstrap(args)]
+    : [HARNESS, ...args];
   return new Promise((resolve) => {
-    const p = spawn(process.execPath, [HARNESS, ...args], {
+    const p = spawn(process.execPath, argv, {
       cwd,
       env: { ...process.env, GITHUB_API_URL: api, ...env },
     });

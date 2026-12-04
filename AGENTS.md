@@ -38,6 +38,14 @@ Claude Code 대화 세션은 SessionStart 훅이 이 명령을 실행해 결과�
 - 제작자가 대화로 직접 지시한 일은 묻지 않고 봇이 Issue를 등록해 시작한다([workflow.md](docs/harness/workflow.md) 1절).
 - 위험도 high는 기준(보안·인증·마이그레이션·데이터 스크립트)에 해당하는 작업에만 붙인다. 애매하면 high다([workflow.md](docs/harness/workflow.md) 1절).
 
+## 언어 규칙
+
+코드 자체를 뺀 모든 출력은 한국어로 쓴다.
+
+- 한국어로 쓰는 것: 대화 응답·질문·진행 보고, 계획 파일, 코드 주석, 커밋 메시지, PR 제목·본문, Issue, 문서, 도구 실행 설명
+- 원문 그대로 두는 것: 식별자·문법·키워드, 셸 명령, 설정 키, 로그·에러 원문, 기존 문자열 리터럴, Conventional Commits 접두어(`fix:` 등)와 `Co-Authored-By` 같은 트레일러
+- 기술 용어는 자연스러우면 영어 원어를 괄호로 함께 적는다. 예: 상태 관리(state management)
+
 ## 명령 작성 규칙
 
 - `check`·`test`의 출력을 `| tail`, `| head`, `| grep`으로 자르지 않는다. 실패가 가려진다. 출력은 파일로 보낸다.

@@ -1,0 +1,11 @@
+{
+  "plan": "20261130-win-test-compat",
+  "steps": [
+    {
+      "step": 0,
+      "name": "win-tests",
+      "status": "completed",
+      "completed_at": "2026-11-30T13:13:01+09:00"
+    }
+  ]
+}
