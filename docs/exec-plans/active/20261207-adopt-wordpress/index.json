@@ -1,0 +1,10 @@
+{
+  "plan": "20261207-adopt-wordpress",
+  "steps": [
+    {
+      "step": 0,
+      "name": "wordpress",
+      "status": "pending"
+    }
+  ]
+}
