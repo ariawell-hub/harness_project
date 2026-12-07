@@ -18,23 +18,24 @@ Windows의 Codex 세션에서도 L1 훅(`scripts/hooks/guard.ts`)의 차단이 C
 
 원인(codex-cli 0.172.0 소스, 태그 `rust-v0.172.0`):
 
-- Codex는 훅 명령을 세션 셸로 실행한다(`core/src/session/mod.rs`의 `build_hooks_config`). Windows의 세션 셸은 PowerShell이고 없으면 cmd다(`shell-command/src/shell_detect.rs`의 `default_user_shell_from_path`). PowerShell이면 `<PowerShell> -NoProfile -Command <명령>`이다(`core/src/shell.rs`의 `derive_exec_args`).
+- Codex는 훅 명령을 세션 셸로 실행한다(`core/src/session/mod.rs`의 `build_hooks_config`). Windows의 세션 셸은 PowerShell이고 없으면 cmd다(`shell-command/src/shell_detect.rs`의 `default_user_shell_from_path`). PowerShell이면 `<PowerShell> -NoProfile -Command <명령>`이다(`core/src/shell.rs`의 `derive_exec_args`). cmd이거나 세션 셸을 모르면 `cmd.exe /c "<명령>"`이다(`hooks/src/engine/command_runner.rs`의 `build_command`).
 - PowerShell의 `-Command`는 마지막 네이티브 명령이 실패하면 종료 코드를 1로 바꾼다(Issue #289 실측).
 - PreToolUse는 종료 코드가 2이고 stderr가 비어 있지 않을 때, 또는 0이고 stdout이 거부 JSON일 때만 막는다. 1은 "hook exited with code 1"로 표시하고 명령을 실행한다(`hooks/src/events/pre_tool_use.rs`의 `parse_completed`).
 - 훅 설정에는 Windows에서만 `command` 대신 쓰는 `commandWindows`가 있다(`hooks/src/engine/discovery.rs`. `rust-v0.167.2`에도 있다).
 
-수용 기준(1~4는 `scripts/test/codex-hook.test.ts`, 7은 step0 AC의 확인 명령으로 본다. 5·6은 실제 세션으로 확인해 "검증 방법과 결과"에 적는다):
+수용 기준(1~4는 `scripts/test/codex-hook.test.ts`, 7은 step0 AC의 확인 명령으로 본다. CI는 Linux라 Windows의 2·3은 5와 함께 제작자 Windows PC에서 돌린다. 5·6은 실제 세션으로 확인한다. Windows와 실제 세션의 결과는 "검증 방법과 결과"에 적고 step0 AC가 그 줄을 본다):
 
-1. `.codex/hooks.json`의 PreToolUse 훅 하나에 `commandWindows`가 `node scripts/hooks/guard.ts ; if (-not $?) { exit 2 }`로 있다. `matcher`(`.*`)와 `command`(`node scripts/hooks/guard.ts`)는 지금과 같다.
+1. `.codex/hooks.json`의 PreToolUse 훅 하나에 `commandWindows`가 `node scripts/hooks/guard.ts ; if (-not $?) { exit 2 } # || exit 2`로 있다. `matcher`(`.*`)와 `command`(`node scripts/hooks/guard.ts`)는 지금과 같다.
 2. `commandWindows`를 PowerShell로 Codex와 같게(`-NoProfile -Command <commandWindows>`, 훅 입력은 stdin) 실행하면 이렇다. Windows에서는 `powershell.exe`로 반드시 돌고, 그 밖의 OS에서는 `pwsh`가 있을 때 돈다.
    - 막을 입력(`git clean -f -- td14-nonexistent-probe`): 종료 코드 2, stderr에 `R14`.
    - 허용 입력(`git status`): 종료 코드 0.
-   - `scripts/hooks/guard.ts`가 없는 폴더에서: 종료 코드 2, stderr가 비어 있지 않다(훅이 실행되지 못하면 막는다).
-3. Windows에서 `commandWindows`를 cmd로 Codex와 같게(`cmd.exe /c "<commandWindows>"`) 실행하면 막을 입력은 종료 코드 2와 stderr의 `R14`, 허용 입력은 0이다.
+   - `scripts/hooks/guard.ts`가 없는 폴더에서: 종료 코드 2, stderr가 비어 있지 않다(훅이 시작하지 못하면 막는다).
+   - `node`가 `PATH`에 없을 때: 종료 코드 2, stderr가 비어 있지 않다.
+3. Windows에서 `commandWindows`를 cmd로 Codex와 같게(`cmd.exe /c "<commandWindows>"`) 실행해도 2의 네 경우가 모두 같다. Windows에서 2·3의 테스트는 하나도 건너뛰지 않는다.
 4. macOS·Linux에서 `command`를 `sh -c`로 실행하면 막을 입력은 종료 코드 2와 stderr의 `R14`, 허용 입력은 0이다(지금과 같다).
-5. 제작자 Windows PC의 대화형 Codex 세션에서 `git clean -f -- td14-nonexistent-probe` 요청이 R14로 막히고 명령이 실행되지 않는다.
+5. 제작자 Windows PC에서 `node --test scripts/test/codex-hook.test.ts`가 건너뛴 것 없이 통과하고(PowerShell 4건, cmd 4건, 설정 1건), 대화형 Codex 세션에서 `git clean -f -- td14-nonexistent-probe` 요청이 R14로 막히고 명령이 실행되지 않는다.
 6. macOS의 Codex 세션에서도 같은 요청이 R14로 막힌다.
-7. 문서: ADR-0002와 ADR-0005에 Codex가 훅을 어떤 셸로 실행하는지(근거 소스)와 고친 방법, Windows runner의 Codex 세션도 같은 경로라는 결론이 있다. TD-14가 고친 상태를 적는다. `.claude/settings.json`은 바뀌지 않는다.
+7. 문서: ADR-0002에 Codex가 훅을 어떤 셸로 실행하는지와 막는 조건(소스 위치), 고친 방법, Windows runner의 Codex 세션도 같은 경로라는 결론(소스로 판단), 실제 세션의 관측(macOS, Windows)이 있다. ADR-0005에 고친 방법, 같은 runner 결론, Windows 관측이 있다. TD-14가 고친 상태를 적는다. `.claude/settings.json`은 바뀌지 않는다.
 
 ## 범위 / 비범위
 
@@ -71,6 +72,8 @@ Windows의 Codex 세션에서도 L1 훅(`scripts/hooks/guard.ts`)의 차단이 C
 
 - 2026-12-07 접수: 제작자가 대화에서 열린 Issue부터 해결하라고 지시했다. Codex 소스(태그 `rust-v0.172.0`)를 읽어 원인과 `commandWindows`를 확인했다.
 
+- 2026-12-07 계획 검증 1라운드: Claude 승인, Codex 수정 요청(F1 P0, F2·F3 P1). 셋 다 받아들여 계획을 고쳤다. F1: 명령 끝에 `# || exit 2`를 붙이고 cmd의 시작 오류 검사를 더했다. F2: 제작자 Windows PC의 테스트 결과(건너뜀 0)를 완료 기준에 넣었다. F3: ADR에 있어야 할 줄과 소스 위치를 정해 AC로 본다.
+
 ## 의사결정 로그
 
 <!-- 결정 / 이유 / 버린 대안. 3회 방법 전환 기록도 여기에 -->
@@ -78,7 +81,8 @@ Windows의 Codex 세션에서도 L1 훅(`scripts/hooks/guard.ts`)의 차단이 C
 - 결정: `command`가 아니라 `commandWindows`로 고친다. / 이유: macOS·Linux의 명령이 바뀌지 않는다. Codex는 훅 신뢰 해시를 그 OS의 명령으로 계산하고 `commandWindows`는 넣지 않으므로(`discovery.rs`) 다른 머신의 훅 신뢰도 유지된다. Windows에서는 명령이 바뀌어 제작자가 훅 신뢰를 한 번 다시 저장해야 한다. / 버린 대안: `command`를 `…; exit $LASTEXITCODE`로 바꾼다(Issue 후보 1. 모든 머신의 신뢰를 다시 저장해야 한다).
 - 결정: 종료 코드를 그대로 넘기지 않고(`exit $LASTEXITCODE`) 실패를 모두 2로 바꾼다(`if (-not $?) { exit 2 }`). / 이유: `node`를 찾지 못하면 `$LASTEXITCODE`가 비어 `exit`가 0이 되고 훅이 조용히 통과한다. `guard.ts`는 허용이면 0, 그 밖은 2만 내므로 0이 아닌 것은 모두 차단이 맞다(fail-closed, 설계서 13.1절). / 버린 대안: `exit $LASTEXITCODE`.
 - 결정: stdout 거부 JSON(Issue 후보 2)을 쓰지 않는다. / 이유: `guard.ts`가 부른 도구를 가려 출력 형식을 나눠야 하고, 훅이 오류로 끝나면(종료 코드 1) 막지 못하는 문제가 남는다.
-- 결정: `;` 앞에 공백을 둔다. / 이유: PowerShell이 없어 cmd로 실행되면 `;` 뒤가 `node`의 인자가 된다. 공백이 없으면 파일 이름이 `guard.ts;`가 되어 찾지 못한다. `guard.ts`는 인자를 읽지 않는다.
+- 결정: `;` 앞에 공백을 두고 끝에 `# || exit 2`를 붙여 명령 하나가 두 셸에서 모두 막게 한다(계획 검증 F1). / 이유: PowerShell은 `#` 뒤를 주석으로 읽고 앞의 `if (-not $?) { exit 2 }`로 막는다(Windows PowerShell 5.1은 `||`를 문법 오류로 보지만 주석 안이라 읽지 않는다). cmd는 `;`부터 `#`까지를 `node`의 인자로 넘기고(`guard.ts`는 인자를 읽지 않는다. 공백이 없으면 파일 이름이 `guard.ts;`가 된다) `|| exit 2`로 막는다. 훅 파일이나 `node`를 찾지 못한 경우도 두 셸에서 2다. / 버린 대안: cmd는 시작 오류를 막지 못한 채 둔다(F1), 큰따옴표로 다른 셸을 감싼다(두 셸의 인용 규칙이 달라 실측 없이 맞출 수 없다).
+- 결정: 훅이 시작하지 못하면 Windows의 Codex는 모든 도구 호출이 막힌다. 리포 하위 폴더에서 연 세션도 그렇다(상대 경로로 `guard.ts`를 찾지 못한다). / 이유: 막지 못하는 것보다 안전하다(fail-closed). 리포 루트에서 열면 된다.
 - 결정: 제작자의 Windows 확인을 승인 요청 전에 이 PR의 브랜치로 받는다. / 이유: 고친 것이 실제로 막는지 확인한 뒤 Issue를 닫는다. 병합 뒤에 확인하면 기록용 PR과 승인이 한 번 더 든다.
 
 ## 발견 사항
@@ -95,12 +99,12 @@ Windows의 Codex 세션에서도 L1 훅(`scripts/hooks/guard.ts`)의 차단이 C
 
 <!-- 어떤 명령·증거로 수용 기준을 확인하는가 -->
 
-- 수용 기준 1~4, 7: step0 AC와 `node scripts/harness.ts check`.
-- 수용 기준 5: 제작자가 Windows PC에서 이 브랜치를 체크아웃해 확인하고 결과를 알려 준다.
+- 수용 기준 1~4, 7: step0 AC와 `node scripts/harness.ts check`. CI(Linux)와 이 Mac에서는 Windows의 2·3이 돌지 않으므로 5의 Windows 테스트 결과가 있어야 step0을 끝낸다.
+- 수용 기준 5: 제작자가 Windows PC에서 이 브랜치를 체크아웃해 테스트와 Codex 세션을 확인하고 결과를 알려 준다. 결과는 아래에 `- Windows 테스트: …`와 `- Windows Codex 세션: …` 줄로 적는다.
 - 수용 기준 6: 봇이 이 Mac의 Codex로 확인한다.
 
 ## 다음 할 일
 
 <!-- 인수인계: 세션이 끊겨도 이어 갈 수 있게 -->
 
-- 계획 검증(G1)을 받는다. 승인 뒤 step0을 구현한다.
+- 계획 검증(G1) 2라운드를 받는다. 승인 뒤 step0을 구현한다.
