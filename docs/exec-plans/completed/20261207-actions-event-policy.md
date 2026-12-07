@@ -40,6 +40,7 @@ claimed_at: 2026-12-07T10:14:24+09:00
 - 2026-12-07 접수: 제작자가 대화에서 열린 Issue부터 해결하라고 지시했다. 가장 작은 #304부터 시작했다.
 - 2026-12-07 조사: GitHub 문서(securely-using-pull_request_target, about-actions-policies, control-workflow-execution, REST actions/policies)를 읽었다. 기본 차단은 공개 리포에만 있다. "Restrict events"는 허용 목록(allowlist)이라고 적혀 있다. 정책 조회 API는 봇 토큰에 404였다(문서에 필요한 권한이 적혀 있지 않다).
 - 2026-12-07 구현: 문서 네 곳을 고치고 변경 조각을 더했다.
+- 2026-12-07 판정 1라운드: Claude 승인, Codex 수정 요청(F1 P1). 확인 절차가 `startup_failure`만 봐서 job이 모두 건너뛰어진 실행(포크 PR)도 통과했다. 같은 리포의 PR에서 `evaluate`·`record`의 성공과 게이트 상태의 기록까지 보도록 고쳤다. 새 절차의 명령은 실행 47317367969·47328749987·47728656245에서 확인했다.
 
 ## 의사결정 로그
 

@@ -222,7 +222,13 @@ GitHub은 공개 리포에서 `pull_request_target` 이벤트로 도는 워크�
 
 `pull_request_target`을 허용해도 되는 근거는 설계서 10.4절의 격리다. `gates`는 main의 정의로 돌고 포크 PR은 판정하지 않는다. PR 코드를 실행하는 자체 테스트 job에는 비밀도 쓰기 권한도 없고, 검증 App 키를 가진 기록 job은 PR 코드를 실행하지 않는다.
 
-확인: 다음 PR에서 `gh run list --workflow gates.yml --event pull_request_target`의 새 실행이 `startup_failure`가 아니다. 이 리포는 정책을 만들기 전의 실행 47250894439가 `startup_failure`였고, 만든 뒤의 실행 47317367969(PR #307)와 47328749987(PR #280)은 성공했다. 정책 자체는 봇이 읽을 수 없어(`GET repos/<리포>/actions/policies`가 Write 권한 봇 토큰에 404, 2026-12-07) `ops-check`가 확인하지 않는다. `gates`가 `startup_failure`로 끝나기 시작하면 이 정책부터 본다.
+확인: 하네스와 검증 App을 준비한 뒤, 같은 리포의 브랜치에서 main으로 연 다음 PR로 한다. 포크 PR은 `gates`가 job을 모두 건너뛰어 확인이 되지 않는다.
+
+1. `gh run list --workflow gates.yml --event pull_request_target --branch <PR 브랜치>`에서 그 PR의 마지막 커밋으로 돈 가장 새 실행의 번호를 찾는다(커밋은 `--json databaseId,headSha,conclusion`으로 본다).
+2. `gh run view <실행 번호> --json jobs --jq '.jobs[] | "\(.name) \(.conclusion)"'`에서 `evaluate`와 `record`가 모두 `success`다. 실행이 `startup_failure`로 끝났거나 두 job이 `skipped`면 확인되지 않은 것이다.
+3. `node scripts/harness.ts pr-state --pr <번호>`에서 위 게이트 상태 다섯 개가 모두 기록돼 있다(`missing`이 없다). 값이 `failure`인 것은 게이트의 판정이라 여기서는 상관없다.
+
+이 리포는 정책을 만들기 전의 실행 47250894439가 `startup_failure`였고, 만든 뒤의 실행 47317367969(PR #307)와 47328749987(PR #280)은 성공했다. 정책 자체는 봇이 읽을 수 없어(`GET repos/<리포>/actions/policies`가 Write 권한 봇 토큰에 404, 2026-12-07) `ops-check`가 확인하지 않는다. `gates`가 `startup_failure`로 끝나기 시작하면 이 정책부터 본다.
 
 ## 봇 토큰의 `workflow` 권한 회수 (제작자, 운영 전환)
 
