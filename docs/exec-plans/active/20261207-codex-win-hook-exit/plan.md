@@ -74,6 +74,8 @@ Windows의 Codex 세션에서도 L1 훅(`scripts/hooks/guard.ts`)의 차단이 C
 
 - 2026-12-07 계획 검증 1라운드: Claude 승인, Codex 수정 요청(F1 P0, F2·F3 P1). 셋 다 받아들여 계획을 고쳤다. F1: 명령 끝에 `# || exit 2`를 붙이고 cmd의 시작 오류 검사를 더했다. F2: 제작자 Windows PC의 테스트 결과(건너뜀 0)를 완료 기준에 넣었다. F3: ADR에 있어야 할 줄과 소스 위치를 정해 AC로 본다.
 - 2026-12-07 계획 검증 2라운드: Claude 승인. Codex는 F1·F2를 닫고 F3만 남겼다(핵심 단어만 확인해 결론이 빠져도 통과한다). ADR에 들어갈 문장을 정해 AC가 한 줄 전체를 글자 그대로 확인하게 했다.
+- 2026-12-07 계획 검증 3라운드: 두 검증자가 승인했다(해시 `6810777b8c78`).
+- 2026-12-07 구현: 테스트를 먼저 썼다. `commandWindows`를 넣기 전 `.codex/hooks.json`에서 설정 테스트가 실패했고, 넣은 뒤 통과했다. 이 Mac에는 `pwsh`가 없어 PowerShell 4건은 건너뛰었다(CI와 제작자 Windows PC에서 돈다). 이 Mac의 Codex 세션이 R14로 막는 것을 확인했다.
 
 ## 의사결정 로그
 
@@ -90,6 +92,9 @@ Windows의 Codex 세션에서도 L1 훅(`scripts/hooks/guard.ts`)의 차단이 C
 
 <!-- 예상과 달랐던 것 → 처리: [문서](경로) | #Issue | TD-N | 해당 없음 -->
 
+- macOS의 `codex exec` 세션도 프로젝트 훅을 불러 막았다(TD-8이 묻던 것의 일부다) → 처리: [ADR-0002](../../../decisions/ADR-0002-codex-hooks-sandbox.md)
+- 리포 하위 폴더에서 연 Codex는 훅 파일을 상대 경로로 찾지 못한다 → 처리: TD-78
+
 ## 열린 질문
 
 <!-- 선택지 + 추천안 (9.1절) -->
@@ -103,9 +108,10 @@ Windows의 Codex 세션에서도 L1 훅(`scripts/hooks/guard.ts`)의 차단이 C
 - 수용 기준 1~4, 7: step0 AC와 `node scripts/harness.ts check`. CI(Linux)와 이 Mac에서는 Windows의 2·3이 돌지 않으므로 5의 Windows 테스트 결과가 있어야 step0을 끝낸다.
 - 수용 기준 5: 제작자가 Windows PC에서 이 브랜치를 체크아웃해 테스트와 Codex 세션을 확인하고 결과를 알려 준다. 결과는 아래에 `- Windows 테스트: …`와 `- Windows Codex 세션: …` 줄로 적는다.
 - 수용 기준 6: 봇이 이 Mac의 Codex로 확인한다.
+- macOS Codex 세션: 2026-12-07, codex-cli 0.172.0(`codex exec`, 읽기 전용 샌드박스), R14로 막힘. Codex의 로그에 `Command blocked by PreToolUse hook`이 남았다.
 
 ## 다음 할 일
 
 <!-- 인수인계: 세션이 끊겨도 이어 갈 수 있게 -->
 
-- 계획 검증(G1) 3라운드를 받는다. 승인 뒤 step0을 구현한다.
+- 제작자의 Windows 확인(수용 기준 5)을 받는다. 결과를 "검증 방법과 결과", ADR-0002·ADR-0005, TD-14에 적고 AC를 모두 돌린 뒤 완료 처리한다.
