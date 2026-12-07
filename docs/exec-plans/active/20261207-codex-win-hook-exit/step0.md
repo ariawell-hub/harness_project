@@ -21,14 +21,9 @@
    - `- Windows 테스트: <날짜>, <PowerShell 버전>, tests 9, pass 9, fail 0, skipped 0`
    - `- Windows Codex 세션: <날짜>, <Codex 버전>, R14로 막힘`과 `- macOS Codex 세션: <날짜>, <Codex 버전>, R14로 막힘`
    - 결과가 다르면 이 줄을 적지 말고 원인을 고친다.
-4. **문서**: 아래 줄을 그 머리말로 적는다(한 항목은 한 줄).
-   - ADR-0002에 `## Windows의 Codex 훅 (Issue #289)` 절:
-     - `- 셸 선택(소스로 확인): …` 태그 `rust-v0.172.0`과 `build_hooks_config`·`default_user_shell_from_path`·`derive_exec_args`·`build_command`의 파일, 어떤 때 PowerShell이고 어떤 때 cmd인지
-     - `- 막는 조건(소스로 확인): …` `parse_completed`의 파일, 종료 코드 2와 stderr, PowerShell `-Command`가 2를 1로 바꾸는 것
-     - `- 고친 방법: …` `commandWindows`의 글, 두 셸에서 막는 방법, 훅 신뢰와의 관계(`discovery.rs`)
-     - `- Windows runner(소스로 판단, 실행하지 않음): …` `codex exec`도 같은 코드라 같은 경로라는 결론
-     - `- 실제 세션(관측, macOS): …`과 `- 실제 세션(관측, Windows): …` 3의 결과
-   - ADR-0005의 Issue #289 줄 아래에 `- 고친 방법: …`, `- Windows runner(소스로 판단, 실행하지 않음): …`, `- 실제 세션(관측, Windows): …`
+4. **문서**: ADR의 글은 AC가 한 줄 전체를 글자 그대로 확인한다. AC에 적힌 줄을 그대로 옮긴다.
+   - ADR-0002에 `## Windows의 Codex 훅 (Issue #289)` 절: `셸 선택`(어느 셸로 실행하는지와 소스 위치), `막는 조건`(종료 코드 2와 stderr, 소스 위치), `고친 방법`, `Windows runner`(같은 경로라는 결론)의 네 줄과, 3의 결과를 적은 `실제 세션(관측, macOS)`·`실제 세션(관측, Windows)`의 두 줄
+   - ADR-0005의 Issue #289 줄 아래에 `고친 방법`, `Windows runner`, `실제 세션(관측, Windows)`의 세 줄
    - TD-14: 고친 방법을 적는다. 남은 것이 없으면 해결로, 있으면 남은 것만 적는다.
    - 하위 폴더에서 연 Codex의 상대 경로 문제를 새 TD로 등록한다.
    - 변경 조각 `docs/harness/changes/20261207-codex-win-hook-exit-s0.md`(`## CHANGELOG` 한 줄. 설계서는 고치지 않는다).
@@ -42,15 +37,16 @@ node --test scripts/test/guard.test.ts
 grep -qE '^- Windows 테스트: 20[0-9]{2}-[0-9]{2}-[0-9]{2}, .*tests 9, pass 9, fail 0, skipped 0' docs/exec-plans/active/20261207-codex-win-hook-exit/plan.md
 grep -qE '^- Windows Codex 세션: 20[0-9]{2}-[0-9]{2}-[0-9]{2}, .*R14로 막힘' docs/exec-plans/active/20261207-codex-win-hook-exit/plan.md
 grep -qE '^- macOS Codex 세션: 20[0-9]{2}-[0-9]{2}-[0-9]{2}, .*R14로 막힘' docs/exec-plans/active/20261207-codex-win-hook-exit/plan.md
-grep -E '^ *- 셸 선택\(소스로 확인\): ' docs/decisions/ADR-0002-codex-hooks-sandbox.md | grep -F 'rust-v0.172.0' | grep -F 'build_hooks_config' | grep -F 'default_user_shell_from_path' | grep -F 'derive_exec_args' | grep -qF 'build_command'
-grep -E '^ *- 막는 조건\(소스로 확인\): ' docs/decisions/ADR-0002-codex-hooks-sandbox.md | grep -qF 'parse_completed'
-grep -E '^ *- 고친 방법: ' docs/decisions/ADR-0002-codex-hooks-sandbox.md | grep -F 'commandWindows' | grep -qF 'discovery.rs'
-grep -E '^ *- Windows runner\(소스로 판단, 실행하지 않음\): ' docs/decisions/ADR-0002-codex-hooks-sandbox.md | grep -qF 'codex exec'
-grep -qE '^ *- 실제 세션\(관측, macOS\): .*R14' docs/decisions/ADR-0002-codex-hooks-sandbox.md
-grep -qE '^ *- 실제 세션\(관측, Windows\): .*R14' docs/decisions/ADR-0002-codex-hooks-sandbox.md
-grep -E '^ *- 고친 방법: ' docs/decisions/ADR-0005-windows-native.md | grep -qF 'commandWindows'
-grep -E '^ *- Windows runner\(소스로 판단, 실행하지 않음\): ' docs/decisions/ADR-0005-windows-native.md | grep -qF 'codex exec'
-grep -qE '^ *- 실제 세션\(관측, Windows\): .*R14' docs/decisions/ADR-0005-windows-native.md
+grep -qxF -- '## Windows의 Codex 훅 (Issue #289)' docs/decisions/ADR-0002-codex-hooks-sandbox.md
+grep -qxF -- '- 셸 선택(소스로 확인): Codex는 훅 명령을 세션 셸로 실행한다(태그 `rust-v0.172.0`, `core/src/session/mod.rs`의 `build_hooks_config`). Windows의 세션 셸은 PowerShell이고 없으면 cmd다(`shell-command/src/shell_detect.rs`의 `default_user_shell_from_path`). PowerShell이면 `<PowerShell> -NoProfile -Command <명령>`으로(`core/src/shell.rs`의 `derive_exec_args`), cmd이거나 세션 셸을 모르면 `cmd.exe /c "<명령>"`으로 실행한다(`hooks/src/engine/command_runner.rs`의 `build_command`).' docs/decisions/ADR-0002-codex-hooks-sandbox.md
+grep -qxF -- '- 막는 조건(소스로 확인): PreToolUse는 종료 코드가 2이고 stderr가 비어 있지 않을 때, 또는 종료 코드가 0이고 stdout이 거부 JSON일 때만 막는다(`hooks/src/events/pre_tool_use.rs`의 `parse_completed`). PowerShell의 `-Command`는 훅의 종료 코드 2를 1로 바꾸고, 종료 코드 1은 막지 않는다.' docs/decisions/ADR-0002-codex-hooks-sandbox.md
+grep -qxF -- '- 고친 방법: `.codex/hooks.json`에 Windows 전용 명령 `commandWindows`(`node scripts/hooks/guard.ts ; if (-not $?) { exit 2 } # || exit 2`)를 둔다. 훅이 막거나 시작하지 못하면 PowerShell은 `if (-not $?) { exit 2 }`로, cmd는 `|| exit 2`로 종료 코드 2를 낸다. 훅 신뢰 해시는 그 OS의 명령으로만 계산하므로(`hooks/src/engine/discovery.rs`) macOS·Linux의 신뢰는 유지되고 Windows는 한 번 다시 저장한다.' docs/decisions/ADR-0002-codex-hooks-sandbox.md
+grep -qxF -- '- Windows runner(소스로 판단, 실행하지 않음): runner의 `codex exec` 세션도 같은 코드로 훅을 실행하므로 셸 선택과 막는 조건이 대화형 세션과 같고 `commandWindows`가 적용된다. runner에서 훅이 로드되고 신뢰되는지는 TD-8에 남아 있다.' docs/decisions/ADR-0002-codex-hooks-sandbox.md
+grep -qE '^- 실제 세션\(관측, macOS\): 20[0-9]{2}-[0-9]{2}-[0-9]{2}, .*R14로 막혔고 명령은 실행되지 않았다' docs/decisions/ADR-0002-codex-hooks-sandbox.md
+grep -qE '^- 실제 세션\(관측, Windows\): 20[0-9]{2}-[0-9]{2}-[0-9]{2}, .*R14로 막혔고 명령은 실행되지 않았다' docs/decisions/ADR-0002-codex-hooks-sandbox.md
+grep -qxF -- '  - 고친 방법(Issue #289): `.codex/hooks.json`의 Windows 전용 명령 `commandWindows`가 훅의 실패를 PowerShell과 cmd에서 모두 종료 코드 2로 낸다. 근거 소스는 ADR-0002의 "Windows의 Codex 훅" 절에 있다.' docs/decisions/ADR-0005-windows-native.md
+grep -qxF -- '  - Windows runner(소스로 판단, 실행하지 않음): runner의 `codex exec` 세션도 같은 셸로 훅을 실행하므로 `commandWindows`가 적용된다.' docs/decisions/ADR-0005-windows-native.md
+grep -qE '^  - 실제 세션\(관측, Windows\): 20[0-9]{2}-[0-9]{2}-[0-9]{2}, .*R14로 막혔고 명령은 실행되지 않았다' docs/decisions/ADR-0005-windows-native.md
 grep -E '^\| TD-14 ' docs/exec-plans/tech-debt-tracker.md | grep -qF 'commandWindows'
 grep -qE '^- .*commandWindows' docs/harness/changes/20261207-codex-win-hook-exit-s0.md
 git diff --quiet origin/main...HEAD -- .claude/settings.json
