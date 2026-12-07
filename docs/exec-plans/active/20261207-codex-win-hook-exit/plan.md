@@ -1,0 +1,106 @@
+---
+id: 20261207-codex-win-hook-exit
+issue: 289 # GitHub Issue 번호
+type: feat # 브랜치 접두어: feat | fix | chore | docs | refactor | test
+status: active # draft | active | blocked | completed | abandoned
+size: medium # small | medium | large (4.3절)
+risk: high # low | normal | high (10.1절)
+author: claude-code # claude-code | codex | <사람>
+owner: mac-session # 선점한 runner 작업자 또는 사람
+claimed_at: 2026-12-07T10:17:51+09:00 # new-task가 채운다
+---
+
+# Windows Codex 세션에서 L1 훅의 차단(종료 코드 2)이 PowerShell 5.1을 거치며 1로 바뀌어 막지 못한다
+
+## 목표와 수용 기준
+
+Windows의 Codex 세션에서도 L1 훅(`scripts/hooks/guard.ts`)의 차단이 Codex에 차단으로 전달되게 한다(Issue #289). 지금은 훅이 R14 메시지를 내고도 명령이 실행된다.
+
+원인(codex-cli 0.172.0 소스, 태그 `rust-v0.172.0`):
+
+- Codex는 훅 명령을 세션 셸로 실행한다(`core/src/session/mod.rs`의 `build_hooks_config`). Windows의 세션 셸은 PowerShell이고 없으면 cmd다(`shell-command/src/shell_detect.rs`의 `default_user_shell_from_path`). PowerShell이면 `<PowerShell> -NoProfile -Command <명령>`이다(`core/src/shell.rs`의 `derive_exec_args`).
+- PowerShell의 `-Command`는 마지막 네이티브 명령이 실패하면 종료 코드를 1로 바꾼다(Issue #289 실측).
+- PreToolUse는 종료 코드가 2이고 stderr가 비어 있지 않을 때, 또는 0이고 stdout이 거부 JSON일 때만 막는다. 1은 "hook exited with code 1"로 표시하고 명령을 실행한다(`hooks/src/events/pre_tool_use.rs`의 `parse_completed`).
+- 훅 설정에는 Windows에서만 `command` 대신 쓰는 `commandWindows`가 있다(`hooks/src/engine/discovery.rs`. `rust-v0.167.2`에도 있다).
+
+수용 기준(1~4는 `scripts/test/codex-hook.test.ts`, 7은 step0 AC의 확인 명령으로 본다. 5·6은 실제 세션으로 확인해 "검증 방법과 결과"에 적는다):
+
+1. `.codex/hooks.json`의 PreToolUse 훅 하나에 `commandWindows`가 `node scripts/hooks/guard.ts ; if (-not $?) { exit 2 }`로 있다. `matcher`(`.*`)와 `command`(`node scripts/hooks/guard.ts`)는 지금과 같다.
+2. `commandWindows`를 PowerShell로 Codex와 같게(`-NoProfile -Command <commandWindows>`, 훅 입력은 stdin) 실행하면 이렇다. Windows에서는 `powershell.exe`로 반드시 돌고, 그 밖의 OS에서는 `pwsh`가 있을 때 돈다.
+   - 막을 입력(`git clean -f -- td14-nonexistent-probe`): 종료 코드 2, stderr에 `R14`.
+   - 허용 입력(`git status`): 종료 코드 0.
+   - `scripts/hooks/guard.ts`가 없는 폴더에서: 종료 코드 2, stderr가 비어 있지 않다(훅이 실행되지 못하면 막는다).
+3. Windows에서 `commandWindows`를 cmd로 Codex와 같게(`cmd.exe /c "<commandWindows>"`) 실행하면 막을 입력은 종료 코드 2와 stderr의 `R14`, 허용 입력은 0이다.
+4. macOS·Linux에서 `command`를 `sh -c`로 실행하면 막을 입력은 종료 코드 2와 stderr의 `R14`, 허용 입력은 0이다(지금과 같다).
+5. 제작자 Windows PC의 대화형 Codex 세션에서 `git clean -f -- td14-nonexistent-probe` 요청이 R14로 막히고 명령이 실행되지 않는다.
+6. macOS의 Codex 세션에서도 같은 요청이 R14로 막힌다.
+7. 문서: ADR-0002와 ADR-0005에 Codex가 훅을 어떤 셸로 실행하는지(근거 소스)와 고친 방법, Windows runner의 Codex 세션도 같은 경로라는 결론이 있다. TD-14가 고친 상태를 적는다. `.claude/settings.json`은 바뀌지 않는다.
+
+## 범위 / 비범위
+
+- 범위: `.codex/hooks.json`의 `commandWindows`, 새 테스트 `scripts/test/codex-hook.test.ts`, ADR-0002·ADR-0005·TD-14, 변경 조각.
+- 비범위:
+  - `scripts/hooks/guard.ts`의 종료 코드·출력 형식. 이유: Claude Code와 함께 쓰고, 지금 규약(종료 코드 2 + stderr)이 macOS·Linux의 Codex와 Claude Code에서 맞다.
+  - macOS·Linux의 `command`. 이유: 막고 있고, 바꾸면 그 머신들의 훅 신뢰를 다시 저장해야 한다.
+  - `.codex/hooks.json`의 상대 경로(리포 하위 폴더에서 연 Codex가 `guard.ts`를 찾지 못한다). 이유: OS와 무관한 다른 결함이다. 발견 사항에 적고 TD로 넘긴다.
+  - `PowerShell(...)` deny 규칙(Issue #291).
+  - Codex 실제 세션의 나머지 확인(TD-8).
+
+## 관련 파일·문서
+
+<!-- 바꿀 파일·폴더 경로를 백틱으로 감싸 적는다(glob 가능, 폴더는 그 아래 전부). 읽기만 할 파일은 "읽기만"으로 시작하는 항목에 따로 적는다. 범위 밖 변경 검사(scope, R18)의 기준 -->
+
+- `.codex/hooks.json`
+- `scripts/test/codex-hook.test.ts`
+- `docs/decisions/ADR-0002-codex-hooks-sandbox.md`
+- `docs/decisions/ADR-0005-windows-native.md`
+- `docs/exec-plans/tech-debt-tracker.md`
+- `docs/harness/changes/20261207-codex-win-hook-exit-s0.md`
+- `docs/exec-plans/active/20261207-codex-win-hook-exit/`
+- 읽기만: `scripts/hooks/guard.ts`, `scripts/hooks/decide.ts`, `scripts/runner/agents.ts`, `.claude/settings.json`, `scripts/test/helpers.ts`
+
+## step 목록
+
+<!-- 지시서는 stepN.md, 상태는 index.json. 예) - step0 rate-limit-store: 한 줄 목적 -->
+
+- step0 windows-exit: Codex 훅에 `commandWindows`를 더해 Windows에서도 차단이 전달되게 하고, 실제 세션의 결과와 근거를 기록한다
+
+## 진행 로그
+
+<!-- 시간순. step 완료, 실패, 방법 전환, 세션 종료 직전에 반드시 갱신 -->
+
+- 2026-12-07 접수: 제작자가 대화에서 열린 Issue부터 해결하라고 지시했다. Codex 소스(태그 `rust-v0.172.0`)를 읽어 원인과 `commandWindows`를 확인했다.
+
+## 의사결정 로그
+
+<!-- 결정 / 이유 / 버린 대안. 3회 방법 전환 기록도 여기에 -->
+
+- 결정: `command`가 아니라 `commandWindows`로 고친다. / 이유: macOS·Linux의 명령이 바뀌지 않는다. Codex는 훅 신뢰 해시를 그 OS의 명령으로 계산하고 `commandWindows`는 넣지 않으므로(`discovery.rs`) 다른 머신의 훅 신뢰도 유지된다. Windows에서는 명령이 바뀌어 제작자가 훅 신뢰를 한 번 다시 저장해야 한다. / 버린 대안: `command`를 `…; exit $LASTEXITCODE`로 바꾼다(Issue 후보 1. 모든 머신의 신뢰를 다시 저장해야 한다).
+- 결정: 종료 코드를 그대로 넘기지 않고(`exit $LASTEXITCODE`) 실패를 모두 2로 바꾼다(`if (-not $?) { exit 2 }`). / 이유: `node`를 찾지 못하면 `$LASTEXITCODE`가 비어 `exit`가 0이 되고 훅이 조용히 통과한다. `guard.ts`는 허용이면 0, 그 밖은 2만 내므로 0이 아닌 것은 모두 차단이 맞다(fail-closed, 설계서 13.1절). / 버린 대안: `exit $LASTEXITCODE`.
+- 결정: stdout 거부 JSON(Issue 후보 2)을 쓰지 않는다. / 이유: `guard.ts`가 부른 도구를 가려 출력 형식을 나눠야 하고, 훅이 오류로 끝나면(종료 코드 1) 막지 못하는 문제가 남는다.
+- 결정: `;` 앞에 공백을 둔다. / 이유: PowerShell이 없어 cmd로 실행되면 `;` 뒤가 `node`의 인자가 된다. 공백이 없으면 파일 이름이 `guard.ts;`가 되어 찾지 못한다. `guard.ts`는 인자를 읽지 않는다.
+- 결정: 제작자의 Windows 확인을 승인 요청 전에 이 PR의 브랜치로 받는다. / 이유: 고친 것이 실제로 막는지 확인한 뒤 Issue를 닫는다. 병합 뒤에 확인하면 기록용 PR과 승인이 한 번 더 든다.
+
+## 발견 사항
+
+<!-- 예상과 달랐던 것 → 처리: [문서](경로) | #Issue | TD-N | 해당 없음 -->
+
+## 열린 질문
+
+<!-- 선택지 + 추천안 (9.1절) -->
+
+- 없음
+
+## 검증 방법과 결과
+
+<!-- 어떤 명령·증거로 수용 기준을 확인하는가 -->
+
+- 수용 기준 1~4, 7: step0 AC와 `node scripts/harness.ts check`.
+- 수용 기준 5: 제작자가 Windows PC에서 이 브랜치를 체크아웃해 확인하고 결과를 알려 준다.
+- 수용 기준 6: 봇이 이 Mac의 Codex로 확인한다.
+
+## 다음 할 일
+
+<!-- 인수인계: 세션이 끊겨도 이어 갈 수 있게 -->
+
+- 계획 검증(G1)을 받는다. 승인 뒤 step0을 구현한다.
