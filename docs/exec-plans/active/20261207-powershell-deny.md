@@ -16,8 +16,9 @@ claimed_at: 2026-12-07T10:23:02+09:00
 - 변경:
   - `.claude/settings.json`의 `permissions.deny`에 `PowerShell`을 더한다.
   - `scripts/test/guard.test.ts`: 두 권한 설정이 `PowerShell`을 통째로 거부하고 범위를 좁힌 `PowerShell(...)` 규칙이 없음을 확인한다.
+  - `scripts/test/session-hook.test.ts`: 권한 목록을 고정한 기대값에 `PowerShell`을 더한다.
   - 설계서 13.1절, ADR-0005, TD-14, 변경 조각.
-- 검증: `node --test scripts/test/guard.test.ts`, `node scripts/harness.ts doc-lint`. 전체 `check`는 push 직전 로컬(`&&`)과 PR의 필수 체크(CI)가 본다.
+- 검증: `node --test scripts/test/guard.test.ts scripts/test/session-hook.test.ts`, `node scripts/harness.ts doc-lint`. 전체 `check`는 push 직전 로컬(`&&`)과 PR의 필수 체크(CI)가 본다.
 
 ## 수용 기준
 
@@ -30,6 +31,7 @@ claimed_at: 2026-12-07T10:23:02+09:00
 
 - `.claude/settings.json`
 - `scripts/test/guard.test.ts`
+- `scripts/test/session-hook.test.ts`
 - `docs/harness/design.md`
 - `docs/decisions/ADR-0005-windows-native.md`
 - `docs/exec-plans/tech-debt-tracker.md`
@@ -41,6 +43,7 @@ claimed_at: 2026-12-07T10:23:02+09:00
 - 2026-12-07 접수: 제작자가 대화에서 열린 Issue부터 해결하라고 지시했다.
 - 2026-12-07 조사: Claude Code 문서(tools-reference, permissions)를 읽었다. `Bash(...)` deny 규칙은 `PowerShell` 도구를 막지 않고, 범위를 좁힌 `PowerShell(...)` 규칙을 두면 꺼져 있던 도구가 켜진다.
 - 2026-12-07 구현: 테스트를 먼저 썼다. 고치기 전 설정에서 새 테스트가 `.claude/settings.json: PowerShell 도구를 쓰지 않는다`로 실패했고, 설정에 `PowerShell`을 더한 뒤 통과했다.
+- 2026-12-07 첫 `check`가 실패했다: `scripts/test/session-hook.test.ts`가 `.claude/settings.json`의 권한 목록을 글자 그대로 고정해 두었다. 거부 규칙을 일부러 더한 것이므로 기대값에 `PowerShell`을 더했다.
 
 ## 의사결정 로그
 
@@ -54,5 +57,5 @@ claimed_at: 2026-12-07T10:23:02+09:00
 
 ## 검증 결과
 
-- 수용 기준 1: `node --test scripts/test/guard.test.ts` 통과.
+- 수용 기준 1: `node --test scripts/test/guard.test.ts scripts/test/session-hook.test.ts` 통과.
 - 수용 기준 2: `node scripts/harness.ts doc-lint` 통과.
