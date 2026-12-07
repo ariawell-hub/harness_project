@@ -67,7 +67,7 @@ const STACKS: [string, (f: string) => boolean][] = [
   ['go', (f) => f === 'go.mod'],
   ['rust', (f) => f === 'Cargo.toml'],
   ['java', (f) => ['pom.xml', 'build.gradle', 'build.gradle.kts'].includes(f)],
-  ['dotnet', (f) => /^[^/]+\.(csproj|sln)$/.test(f)],
+  ['dotnet', (f) => /^[^/]*\.(csproj|sln)$/.test(f)],
   ['php', (f) => f === 'composer.json' || WORDPRESS.test(f)],
   ['wordpress', (f) => WORDPRESS.test(f)],
   ['ruby', (f) => f === 'Gemfile'],

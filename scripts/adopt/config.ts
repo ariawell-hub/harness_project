@@ -144,7 +144,9 @@ export function adoptConfig(i: AdoptConfigInput): Json {
   if (facts.git.defaultBranch) github.defaultBranch = facts.git.defaultBranch;
   github.collaborators = [];
   const protectedPaths = template.protectedPaths as string[];
-  const docLint = base.docLint as HarnessConfig['docLint'];
+  // exclude는 없을 수 있다(doc-lint가 빈 목록으로 본다). 더할 것이 없으면 템플릿의 값 그대로 둔다(PR #310 원장 F7)
+  const docLint = base.docLint as { exclude?: string[] };
+  const docGlobs = thirdPartyDocGlobs(facts);
   const webTestEffect = web.config.testEffect as Json;
   const testFiles = testEffectFiles(facts.testGlobs);
   // 테스트 실효성 래퍼(profiles/web/test-effect)는 Vitest 전용이다
@@ -163,10 +165,9 @@ export function adoptConfig(i: AdoptConfigInput): Json {
       ...protectedPaths,
       ...facts.toolConfigs.filter((f) => !protectedPaths.includes(f)),
     ],
-    docLint: {
-      ...docLint,
-      exclude: [...new Set([...docLint.exclude, ...thirdPartyDocGlobs(facts)])],
-    },
+    docLint: docGlobs.length
+      ? { ...docLint, exclude: [...new Set([...(docLint.exclude ?? []), ...docGlobs])] }
+      : docLint,
     testEffect: vitest ? { ...webTestEffect, files: testFiles } : null,
     // 템플릿의 재현 설정은 이 리포의 scripts/test와 node --test용이다
     ci: { ...(template.ci as Json), repro: null },

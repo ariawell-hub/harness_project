@@ -118,6 +118,9 @@ test('Node가 아닌 프로젝트와 여러 스택', () => {
     repo({ 'go.mod': '', 'package.json': pkg({}), Gemfile: '', 'App.csproj': '' }),
   );
   assert.deepEqual(multi.stacks, ['node', 'go', 'dotnet', 'ruby']);
+  // 이름이 확장자뿐인 루트 파일도 같다(PR #310 원장 F8)
+  for (const f of ['.sln', '.csproj', 'App.sln'])
+    assert.deepEqual(detectProject(repo({ [f]: '' })).stacks, ['dotnet'], f);
 });
 
 test('소스 폴더: 코드가 든 최상위 폴더만, 문서·테스트·숨은 폴더는 뺀다', () => {

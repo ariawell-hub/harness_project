@@ -211,6 +211,13 @@ test('docLint.exclude: 템플릿 목록 뒤에 서드파티로 보이는 폴더�
     facts: factsOf({ thirdPartyDirs: ['vendor'] }),
   });
   assert.deepEqual((dup.docLint as { exclude: string[] }).exclude, ['vendor/**']);
+  // 템플릿에 exclude가 없어도 된다(doc-lint가 빈 목록으로 본다). 더할 것이 없으면 그대로 둔다(PR #310 원장 F7)
+  const bare = { ...template, docLint: { agentsMdMaxLines: 100 } };
+  assert.deepEqual(adoptConfig({ template: bare, web, facts: factsOf() }).docLint, bare.docLint);
+  assert.deepEqual(
+    adoptConfig({ template: bare, web, facts: factsOf({ thirdPartyDirs: ['vendor'] }) }).docLint,
+    { agentsMdMaxLines: 100, exclude: ['vendor/**'] },
+  );
   assert.deepEqual(template, before);
   assert.deepEqual(loadConfig(loads(on)).docLint, on.docLint);
 });
