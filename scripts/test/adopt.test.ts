@@ -495,8 +495,20 @@ test('거절: 깨끗하지 않은 작업 트리, 하위 폴더, git 리포가 �
   refused(path.join(sub, 'src'), /최상위가 아니다/, { root: sub });
   const plain = tmp('adopt-plain-');
   write(plain, 'a.txt', 'a\n');
-  // 임시 폴더의 상위가 git 리포인 PC에서는 최상위가 아니라는 이유로 거절된다
-  refused(plain, /git 리포가 아니다|최상위가 아니다/);
+  // 임시 폴더의 상위가 git 리포인 PC에서도 같은 이유로 거절되게 상위를 찾지 않게 한다
+  const ceiling = process.env.GIT_CEILING_DIRECTORIES;
+  process.env.GIT_CEILING_DIRECTORIES = path.dirname(plain);
+  try {
+    const err = refused(plain, /git 리포가 아니다/);
+    // 고치는 법이 첫 커밋에 비밀이 들어가지 않게 안내한다(Issue #305)
+    assert.match(
+      err,
+      /^고치는 법: .*첫 커밋 전에 비밀\(\.env, wp-config\.php 등\)·로그·백업 파일을 \.gitignore에 적는다/m,
+    );
+  } finally {
+    if (ceiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES;
+    else process.env.GIT_CEILING_DIRECTORIES = ceiling;
+  }
   const missing = path.join(tmp('adopt-missing-'), 'none');
   for (const dryRun of [true, false]) {
     const r = run(missing, { dryRun });

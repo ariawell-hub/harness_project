@@ -35,6 +35,7 @@ const factsOf = (over: Partial<ProjectFacts> = {}): ProjectFacts => ({
   sourceDirs: ['src'],
   testGlobs: [],
   highRiskGlobs: [],
+  thirdPartyDirs: [],
   toolConfigs: [],
   git: { remote: null, defaultBranch: null },
   ...over,
@@ -183,6 +184,35 @@ test('그 밖의 키는 템플릿 위에 웹 프로파일을 덮은 값 그대�
   assert.deepEqual(cfg.guard, web.config.guard);
   assert.deepEqual(cfg.bypass, web.config.bypass);
   assert.deepEqual(cfg.docLint, template.docLint);
+});
+
+test('docLint.exclude: 템플릿 목록 뒤에 서드파티로 보이는 폴더를 더한다. riskPaths는 달라지지 않는다(Issue #305)', () => {
+  const thirdPartyDirs = ['wp-admin', 'wp-content/plugins'];
+  const highRiskGlobs = ['wp-content/plugins/seo-kit/auth/**'];
+  const before = structuredClone(template);
+  const on = adoptConfig({ template, web, facts: factsOf({ thirdPartyDirs, highRiskGlobs }) });
+  const off = adoptConfig({ template, web, facts: factsOf({ highRiskGlobs }) });
+  const tpl = template.docLint as { exclude: string[] };
+  assert.deepEqual(on.docLint, {
+    ...tpl,
+    exclude: [...tpl.exclude, 'wp-admin/**', 'wp-content/plugins/**'],
+  });
+  assert.deepEqual(off.docLint, tpl);
+  assert.deepEqual(on.riskPaths, off.riskPaths);
+  assert.ok(
+    (on.riskPaths as { glob: string; risk: string }[]).some(
+      (r) => r.glob === highRiskGlobs[0] && r.risk === 'high',
+    ),
+  );
+  // 이미 있는 항목은 한 번만 적고, 입력을 바꾸지 않는다
+  const dup = adoptConfig({
+    template: { ...template, docLint: { ...tpl, exclude: ['vendor/**'] } },
+    web,
+    facts: factsOf({ thirdPartyDirs: ['vendor'] }),
+  });
+  assert.deepEqual((dup.docLint as { exclude: string[] }).exclude, ['vendor/**']);
+  assert.deepEqual(template, before);
+  assert.deepEqual(loadConfig(loads(on)).docLint, on.docLint);
 });
 
 test('riskPaths: src/**는 소스 폴더로, lockfile 항목은 감지한 것으로, 높은 위험 glob은 high로 더하고 같은 glob은 하나로 합친다', () => {

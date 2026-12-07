@@ -175,6 +175,88 @@ test('높은 위험 경로: 폴더 구간으로 찾고, 겹치지 않게, 대소
   ]);
 });
 
+test('WordPress: 코어·플러그인·테마 가운데 하나라도 추적하면 php와 wordpress다(Issue #305)', () => {
+  for (const f of [
+    'wp-includes/version.php',
+    'wp-content/plugins/shop-kit/shop-kit.php',
+    'wp-content/themes/mine/functions.php',
+  ])
+    assert.deepEqual(detectProject(repo({ [f]: '<?php\n' })).stacks, ['php', 'wordpress'], f);
+  // 차례: dotnet 뒤, ruby 앞
+  assert.deepEqual(
+    detectProject(
+      repo({ 'App.sln': '', Gemfile: '', 'composer.json': '{}', 'wp-includes/version.php': '' }),
+    ).stacks,
+    ['dotnet', 'php', 'wordpress', 'ruby'],
+  );
+  assert.deepEqual(detectProject(repo({ 'composer.json': '{}' })).stacks, ['php']);
+  // 아닌 것: 하위 폴더의 같은 경로, 이름이 비슷한 파일·폴더, 업로드만 있는 폴더, 하위 폴더의 manifest
+  for (const f of [
+    'site/wp-includes/version.php',
+    'wp-includes/version.php.bak',
+    'wp-includes/load.php',
+    'wp-content/uploads/a.php',
+    'wp-content/plugins.php',
+    'sub/composer.json',
+    'sub/App.csproj',
+  ])
+    assert.deepEqual(detectProject(repo({ [f]: '' })).stacks, [], f);
+});
+
+test('서드파티로 보이는 폴더: vendor·node_modules와 WordPress의 코어·플러그인(Issue #305)', () => {
+  const dirs = (...files: string[]) =>
+    detectProject(repo(Object.fromEntries(files.map((f) => [f, ''])))).thirdPartyDirs;
+  assert.deepEqual(dirs('src/a.ts'), []);
+  // 첫 vendor·node_modules까지의 경로, 이름순, 겹치지 않게
+  assert.deepEqual(
+    dirs(
+      'vendor/acme/vendor/x.php',
+      'vendor/acme/node_modules/y.js',
+      'packages/ui/node_modules/z/i.js',
+      'lib/a/vendor/b/c/d.go',
+      'lib/a/own.go',
+    ),
+    ['lib/a/vendor', 'packages/ui/node_modules', 'vendor'],
+  );
+  // 이름이 비슷한 폴더, 파일 이름, docs/ 아래는 아니다
+  assert.deepEqual(
+    dirs('vendors/a.php', 'src/Vendor/a.php', 'lib/vendor', 'my-vendor/a.php', 'docs/vendor/a.md'),
+    [],
+  );
+  // WordPress가 아니면 이름이 같은 폴더도 아니다
+  assert.deepEqual(dirs('wp-admin/a.php', 'wp-includes/load.php'), []);
+  assert.deepEqual(
+    dirs(
+      'wp-includes/version.php',
+      'wp-admin/index.php',
+      'wp-content/plugins/shop-kit/vendor/acme/x.php',
+      'wp-content/plugins.php',
+      'wp-content/themes/mine/functions.php',
+      'wp-content/themes/mine/vendor/acme/x.php',
+      'wp-content/uploads/a.jpg',
+    ),
+    ['wp-admin', 'wp-content/plugins', 'wp-content/themes/mine/vendor', 'wp-includes'],
+  );
+  // 추적 파일이 있는 폴더만
+  assert.deepEqual(dirs('wp-content/themes/mine/functions.php'), []);
+});
+
+test('높은 위험 경로: 서드파티로 보이는 폴더 아래의 것도 그대로 남는다(Issue #305)', () => {
+  const f = detectProject(
+    repo({
+      'wp-includes/version.php': '',
+      'wp-includes/Http/Auth/Basic.php': '',
+      'wp-content/plugins/seo-kit/vendor/acme/migration/Run.php': '',
+      'src/auth/login.php': '',
+    }),
+  );
+  assert.deepEqual(f.highRiskGlobs, [
+    'src/auth/**',
+    'wp-content/plugins/seo-kit/vendor/acme/migration/**',
+    'wp-includes/Http/Auth/**',
+  ]);
+});
+
 test('추적하지 않는 파일은 보지 않는다', () => {
   const root = repo({ 'package.json': pkg({}), 'src/a.ts': '' });
   write(root, 'node_modules/pkg/index.js', '');

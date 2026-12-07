@@ -45,6 +45,7 @@ node scripts/harness.ts adopt --repo "../my-app"             # 적용한다
 
 - 설정에 들어갈 제작자·봇 계정은 기본으로 이 리포의 설정 값을 쓴다. 다르면 적용 줄에 `--owner`와 `--bot`에 각 계정 이름을 붙여 넘긴다.
 - 복사 원본은 이 리포의 HEAD 커밋이다. 대상은 git 리포의 최상위이고 작업 트리가 깨끗해야 한다(커밋하지 않은 변경이 있으면 아무것도 쓰지 않고 거절한다).
+- 대상이 아직 git 리포가 아니면 먼저 `git init`을 하고, 첫 커밋 전에 비밀(`.env`, `wp-config.php` 등)·로그·백업 파일을 `.gitignore`에 적는다. 커밋한 비밀은 나중에 지워도 이력에 남는다.
 - 대상에 이미 있는 파일은 덮어쓰지 않는다. `.gitignore`·`.prettierignore`는 빠진 줄을 덧붙이고, `AGENTS.md`·`CLAUDE.md`는 하네스 내용 뒤에 원래 내용을 그대로 두며, `docs/index.md`에는 하네스 절을 덧붙인다. 설정(`harness.config.json`, `stage: build`)과 문서 골격을 만든다.
 - 대상의 git 상태(브랜치·커밋)와 GitHub 설정은 바꾸지 않는다. 남은 일(도구 설정, GitHub 준비, 도입 PR, 운영 전환)은 대상의 `docs/harness-setup.md`에 체크리스트로 적힌다.
 - 표준 명령은 Node 프로젝트(pnpm·npm·yarn)만 자동으로 채운다. 그 밖의 스택은 감지 결과만 보이고 명령은 사람 할 일로 넘긴다.

@@ -122,6 +122,10 @@ function testEffectFiles(globs: string[]): string[] {
   return [...new Set(globs.map((g) => g.replace(/^[A-Za-z]:/, '?:')))];
 }
 
+/** 대상의 doc-lint에서 뺄 glob: 서드파티로 보이는 폴더의 문서(남의 문서 때문에 대상의 check가 실패한다, Issue #305) */
+export const thirdPartyDocGlobs = (facts: ProjectFacts): string[] =>
+  facts.thirdPartyDirs.map((d) => `${d}/**`);
+
 /** 대상 리포의 harness.config.json 내용. 같은 입력이면 같은 값·같은 키 차례다. 입력을 바꾸지 않는다 */
 export function adoptConfig(i: AdoptConfigInput): Json {
   const { template, web, facts } = i;
@@ -140,6 +144,7 @@ export function adoptConfig(i: AdoptConfigInput): Json {
   if (facts.git.defaultBranch) github.defaultBranch = facts.git.defaultBranch;
   github.collaborators = [];
   const protectedPaths = template.protectedPaths as string[];
+  const docLint = base.docLint as HarnessConfig['docLint'];
   const webTestEffect = web.config.testEffect as Json;
   const testFiles = testEffectFiles(facts.testGlobs);
   // 테스트 실효성 래퍼(profiles/web/test-effect)는 Vitest 전용이다
@@ -158,6 +163,10 @@ export function adoptConfig(i: AdoptConfigInput): Json {
       ...protectedPaths,
       ...facts.toolConfigs.filter((f) => !protectedPaths.includes(f)),
     ],
+    docLint: {
+      ...docLint,
+      exclude: [...new Set([...docLint.exclude, ...thirdPartyDocGlobs(facts)])],
+    },
     testEffect: vitest ? { ...webTestEffect, files: testFiles } : null,
     // 템플릿의 재현 설정은 이 리포의 scripts/test와 node --test용이다
     ci: { ...(template.ci as Json), repro: null },
