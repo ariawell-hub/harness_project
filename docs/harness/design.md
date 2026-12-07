@@ -148,6 +148,7 @@ review_cycle: quarterly
   - 워크플로 기본 권한은 읽기 전용
   - "Actions가 PR을 만들고 승인하도록 허용" 끔
   - 리포 수준 시크릿은 두지 않는다. 모든 시크릿은 역할별 environment(10.4절)에 두고, 각 environment는 main 브랜치에서만 쓰도록 제한한다
+  - 공개 리포면 Actions 정책(Settings → Actions → Policies)의 "Restrict events"에서 하네스 워크플로가 쓰는 이벤트를 허용한다. GitHub이 공개 리포의 `pull_request_target`을 기본으로 막아, 허용하지 않으면 `gates`가 돌지 않는다(Issue #304). 절차와 이벤트 목록은 docs/SECURITY.md "Actions 이벤트 정책"
 - **일반**: 자동 병합 허용, "Automatically delete head branches" 켬, Dependabot 알림 켬
 - **GitHub App(2단계, 검증 App·인증 저장 App)**: 역할마다 App을 따로 만든다. webhook 끔, "이 계정에만 설치", 대상 리포에만 설치. 권한은 검증 App이 Commit statuses 쓰기·Pull requests 읽기와 쓰기(지적 원장 댓글, 10.2절 (4))·Contents 읽기(check run을 쓰면 Checks 쓰기), 인증 저장 App이 Environments 읽기·쓰기뿐이다(13.3절). environment에는 Client ID를 변수로, 개인 키를 시크릿으로 넣는다. 개인 키는 App 설정의 Credentials → Key pairs → New key에서 만든다. 옛 Callback URL 칸은 "Redirect URI"로 이름이 바뀌었고, 사용자 로그인을 쓰지 않으므로 필요 없다(2026-11 화면, Q20)
 - **협업자**: 외주 개발자만 초대한다. 외부 테스터는 초대하지 않는다(14.6절)
