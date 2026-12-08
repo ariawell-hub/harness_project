@@ -29,6 +29,7 @@
    - 원격 리포를 만들고 main을 push한 뒤 브랜치 보호: PR 필수, force push·삭제 금지, 관리자 우회 없음, 최신 브랜치 필수, stale 승인 무효화.
    - 승인 설정: 필수 승인 0, "Require approval of the most recent reviewable push" **끔**. 켜 두면 필수 승인이 0이어도 모든 PR에 사람 승인이 필요해 자동 병합이 멈춘다(설계서 0.2절).
    - Actions: 기본 권한 읽기 전용, "Actions가 PR 승인" 끔, 리포 수준 시크릿 없음. 자동 병합 허용, head 브랜치 자동 삭제.
+   - **공개 리포면** Actions 정책에서 하네스 워크플로가 쓰는 이벤트를 모두 허용한다([SECURITY.md](docs/SECURITY.md) "Actions 이벤트 정책"의 표). GitHub이 `pull_request_target`을 기본으로 막아, 그대로 두면 게이트 상태가 기록되지 않는다.
    - 필수 상태 체크 등록: `check`, `plan-gate`.
    - 라벨: `needs-human`, `priority:high|medium|low`, `size:small|medium|large`, `risk:low|high`, `bug`.
 3. 작업은 GitHub Issue로 넣는다.
