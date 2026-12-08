@@ -1565,6 +1565,7 @@ Tier 1의 웹 검증은 별도 시스템으로 만들지 않고 **스킬 하나*
     - 병합 대상 다섯 개만 원래 내용을 그대로 두고 고친다: `.gitignore`·`.prettierignore`는 빠진 줄 덧붙이기, `AGENTS.md`·`CLAUDE.md`는 하네스 내용 뒤에 원래 내용, `docs/index.md`는 하네스 절 덧붙이기.
     - 고치는 파일은 같은 폴더의 새 파일에 쓴 뒤 바꿔 넣는다.
   - 설정(`harness.config.json`)과 문서 골격(`ARCHITECTURE.md`, 기술 부채 표 등)을 만든다. 설정의 `stage`는 `build`다. 운영 전환(10.4절)은 사람 할 일의 마지막 묶음이다.
+  - 서드파티로 보이는 폴더(`vendor`·`node_modules`, WordPress의 코어와 플러그인 폴더)는 설정의 `docLint.exclude`에 넣어 남의 문서 때문에 `check`가 실패하지 않게 한다. 그 아래의 높은 위험 경로는 `riskPaths`에 `high`로 두고 사람 할 일로 확인하게 한다. 이름으로 어림한 것이라 위험 등급은 자동으로 낮추지 않는다(Issue #305).
   - 사람 할 일을 대상의 `docs/harness-setup.md`에 체크리스트로 적는다. 적용 직후 대상에서 설정·doc-lint·CODEOWNERS 검사를 불러 그 요약을 덧붙인다.
 - **하지 않는 일**
   - 대상의 git 작업(브랜치·커밋·push·PR)과 GitHub 설정(보호 규칙, App, environment, 라벨, 봇 초대). 제작자만 할 수 있거나(R20) 대상의 이력을 바꾸는 일이라, 순서와 방법을 사람 할 일에 적는다.

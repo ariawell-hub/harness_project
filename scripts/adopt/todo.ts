@@ -4,6 +4,7 @@
 // 링크는 docs/harness-setup.md 기준 상대 경로이고, 적용하면 대상에 있을 파일(복사하는 문서)만 가리킨다(doc-lint 1).
 import { STANDARD_COMMANDS, type CommandDef } from '../lib/config.ts';
 import type { AdoptPlan, FileOp } from './apply.ts';
+import { thirdPartyDocGlobs } from './config.ts';
 import { AGENTS_HEADING, code } from './docs.ts';
 
 export const SETUP_DOC = 'docs/harness-setup.md';
@@ -129,6 +130,18 @@ export function todoItems(plan: AdoptPlan): TodoItem[] {
         '`package.json`에 `type`이 없어 하네스 명령을 실행할 때마다 Node가 `MODULE_TYPELESS_PACKAGE_JSON` 경고를 낸다. `"type": "module"`을 넣으면 경고는 사라지지만 프로젝트의 `.js` 파일이 ESM으로 읽힌다',
       );
   }
+  // 이름으로 어림한 서드파티라 위험 등급은 낮추지 않고 사람이 정하게 한다(Issue #305)
+  const risky = f.highRiskGlobs.filter((g) => f.thirdPartyDirs.some((d) => g.startsWith(`${d}/`)));
+  if (risky.length)
+    add(
+      2,
+      `높은 위험 경로 가운데 서드파티 코드로 보이는 것을 확인한다: ${risky.map(code).join(', ')}. 남이 만든 코드면 \`harness.config.json\`의 \`riskPaths\`에서 그 항목을 뺀다(두면 그 코드를 업데이트하는 PR마다 제작자 승인이 필요하다. \`**/auth/**\`처럼 넓은 항목에도 맞는 경로는 빼도 \`high\`로 남는다). 직접 고치는 코드면 그대로 둔다`,
+    );
+  if (f.thirdPartyDirs.length)
+    add(
+      2,
+      `doc-lint가 검사하지 않는 서드파티 폴더(\`harness.config.json\`의 \`docLint.exclude\`)를 확인한다: ${thirdPartyDocGlobs(f).map(code).join(', ')}. 직접 쓴 문서가 그 안에 있으면 그 항목을 빼거나 좁힌다`,
+    );
   if (c.testEffect === null)
     add(
       2,
@@ -287,7 +300,7 @@ export function renderSetupDoc(plan: AdoptPlan, items: TodoItem[], when: string)
     '',
     '## 자동으로 한 것',
     '',
-    `- 분석: 스택 ${list(f.stacks)}, 패키지 관리자 ${node}, 소스 폴더 ${list(f.sourceDirs.map((d) => `${d}/`))}, 테스트 glob ${list(f.testGlobs)}, 높은 위험 경로 ${list(f.highRiskGlobs)}`,
+    `- 분석: 스택 ${list(f.stacks)}, 패키지 관리자 ${node}, 소스 폴더 ${list(f.sourceDirs.map((d) => `${d}/`))}, 테스트 glob ${list(f.testGlobs)}, 높은 위험 경로 ${list(f.highRiskGlobs)}, 서드파티로 보이는 폴더 ${list(f.thirdPartyDirs.map((d) => `${d}/`))}`,
     `- 파일: 복사 ${count('복사')} · 생성 ${count('생성')} · 병합 ${count('병합')} · 건너뜀(이미 있음) ${count('건너뜀(이미 있음)')}`,
     `- 병합한 파일(원래 내용은 그대로 남겼다): ${list(ops.filter((o) => opLabel(o) === '병합').map((o) => o.path))}`,
     `- 건너뛴 파일(이미 있어 바꾸지 않았다): ${list(ops.filter((o) => o.action === 'skip-exists').map((o) => o.path))}`,

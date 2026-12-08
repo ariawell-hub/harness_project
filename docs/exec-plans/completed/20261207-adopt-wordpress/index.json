@@ -1,0 +1,11 @@
+{
+  "plan": "20261207-adopt-wordpress",
+  "steps": [
+    {
+      "step": 0,
+      "name": "wordpress",
+      "status": "completed",
+      "completed_at": "2026-12-07T11:06:14+09:00"
+    }
+  ]
+}
