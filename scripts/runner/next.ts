@@ -46,7 +46,7 @@ import {
   type Frontmatter,
   type PlanRef,
 } from '../lib/plan.ts';
-import { isStale, prOpenIn, readTurn, releaseTurn } from '../lib/update-turn.ts';
+import { isStale, prOpenIn, readTurn, releaseTurn, type Turn } from '../lib/update-turn.ts';
 import { planApproved, readPrLedger } from './ledger-read.ts';
 import {
   classifyPr,
@@ -657,16 +657,48 @@ export function inPlanReview(l: LocalPlan): boolean {
 /**
  * 갱신 차례 정리(4.5절): 차례를 쥔 내 PR이 더 갱신할 상태가 아니면(`keepsTurn`) 푼다. 푼 PR 번호, 풀 것이 없으면 null.
  * 할 일을 만들지 않는 상태(승인 요청을 마친 승인 대기, 판정 없음)도 여기서 풀린다. 원격을 바꾸므로 runner와 `start`만
- * 부르고, 읽기만 하는 `pickNext`는 부르지 않는다. 조회 장애는 예외다
+ * 부르고, 읽기만 하는 `pickNext`는 부르지 않는다. 조회 장애는 예외다.
+ * `turn`은 `locals`보다 먼저 읽은 차례다. 그 끝이 그대로일 때만 푼다(`readAndSettle`)
  */
-export function settleTurn(env: NextEnv, locals: readonly LocalPlan[]): number | null {
-  const mine = locals.filter((l) => l.pr && String(l.fm.owner ?? '') === env.worker);
-  if (!mine.length) return null;
-  const held = readTurn(env.main, env.cfg.github.remote).holder?.pr;
-  const l = mine.find((x) => x.pr?.number === held);
+export function settleTurn(
+  env: NextEnv,
+  locals: readonly LocalPlan[],
+  turn: Turn = readTurn(env.main, env.cfg.github.remote),
+): number | null {
+  const held = turn.holder?.pr ?? null;
+  const l = locals.find(
+    (x) => x.pr && x.pr.number === held && String(x.fm.owner ?? '') === env.worker,
+  );
   if (!l?.pr || keepsTurn(l.pr, l.prState)) return null;
-  const o = { pr: l.pr.number, owner: env.worker, now: env.now?.() ?? Date.now() };
+  const o = { pr: l.pr.number, owner: env.worker, now: env.now?.() ?? Date.now(), turn };
   return releaseTurn(env.main, env.cfg, o) ? l.pr.number : null;
+}
+
+/**
+ * 계획 worktree를 읽고 내 PR의 갱신 차례를 정리한다(`settleTurn`). runner는 할 일을 고르기 전에, `start`는 정리에서 부른다.
+ * 차례를 PR 상태보다 먼저 읽는다: 상태를 읽은 뒤 같은 PR이 새로 잡은 차례를 옛 상태로 풀지 않는다.
+ * 차례를 읽거나 쓰지 못해도 계획은 돌려준다(`problem`에 이유). `freed`: 차례를 푼 PR
+ */
+export function readAndSettle(env: NextEnv): {
+  locals: LocalPlan[];
+  freed: number | null;
+  problem: string | null;
+} {
+  let turn: Turn | null = null;
+  let freed: number | null = null;
+  let problem: string | null = null;
+  try {
+    turn = readTurn(env.main, env.cfg.github.remote);
+  } catch (e) {
+    problem = firstLine(e);
+  }
+  const locals = readLocalPlans(env);
+  try {
+    if (turn) freed = settleTurn(env, locals, turn);
+  } catch (e) {
+    problem = firstLine(e);
+  }
+  return { locals, freed, problem };
 }
 
 export function pickNext(env: NextEnv, locals: LocalPlan[] = readLocalPlans(env)): Pick {

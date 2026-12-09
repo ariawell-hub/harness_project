@@ -36,6 +36,7 @@ import {
   ownerCommentRejection,
   pickNext,
   questionBase,
+  readAndSettle,
   readConflictState,
   readLocalPlans,
   readQuestionState,
@@ -656,6 +657,67 @@ test('settleTurn: 차례를 쥔 내 PR이 갱신할 상태가 아니면 풀고, 
     assert.deepEqual(settle({ ...mine, fm: { ...l.fm, owner: 'someone' } }), kept);
     assert.deepEqual(settle({ ...mine, pr: { ...pr, number: 999 } }), kept);
     assert.deepEqual(settle({ ...mine, pr: null }), kept);
+  });
+});
+
+test('settleTurn: 정리를 판단한 뒤 같은 PR이 새로 잡은 차례는 풀지 않는다(읽은 끝이 그대로일 때만 푼다)', async () => {
+  await pickWithPR('DIRTY', undefined, undefined, (x) => {
+    const { remote } = x.env.cfg.github;
+    const take = (now: number) => {
+      const o = { pr: x.pr, owner: 'runner-1', now, prOpen: () => true };
+      assert.equal(acquireTurn(x.fx.root, x.env.cfg, o).ok, true);
+      return readTurn(x.fx.root, remote);
+    };
+    const old = take(Date.now() - 91 * 60_000);
+    const locals = readLocalPlans(x.env);
+    const renewed = take(Date.now());
+    assert.notEqual(renewed.tip, old.tip, '낡은 차례를 새 커밋으로 다시 잡았다');
+    assert.equal(settleTurn(x.env, locals, old), null);
+    assert.deepEqual(readTurn(x.fx.root, remote), renewed);
+    // 지금 끝을 보고 판단하면 푼다
+    assert.equal(settleTurn(x.env, locals, renewed), x.pr);
+  });
+});
+
+test('readAndSettle: 차례를 PR 상태보다 먼저 읽어, 상태를 읽은 뒤 같은 PR이 새로 잡은 차례를 옛 상태로 풀지 않는다', async () => {
+  await pickWithPR('DIRTY', undefined, undefined, (x) => {
+    const { remote } = x.env.cfg.github;
+    const take = (now: number) => {
+      const o = { pr: x.pr, owner: 'runner-1', now, prOpen: () => true };
+      assert.equal(acquireTurn(x.fx.root, x.env.cfg, o).ok, true);
+    };
+    take(Date.now() - 91 * 60_000);
+    // PR 상태(충돌)를 읽은 직후 다른 세션이 같은 PR의 차례를 새로 잡는다
+    let renewed = '';
+    const gh: GitHubPort = Object.create(x.env.gh, {
+      findPRByBranch: {
+        value: (b: string) => {
+          const pr = x.gh.findPRByBranch(b);
+          take(Date.now());
+          renewed = readTurn(x.fx.root, remote).tip ?? '';
+          return pr;
+        },
+      },
+    });
+    const r = readAndSettle({ ...x.env, gh });
+    assert.equal(r.freed, null);
+    assert.equal(r.problem, null);
+    assert.equal(r.locals.length, 1);
+    assert.equal(readTurn(x.fx.root, remote).tip, renewed, '새로 잡은 차례가 그대로다');
+    // 다음 정리에서는 지금 상태로 푼다
+    const next = readAndSettle(x.env);
+    assert.equal(next.freed, x.pr);
+    assert.equal(readTurn(x.fx.root, remote).holder, null);
+  });
+});
+
+test('readAndSettle: 차례를 읽지 못해도 계획은 돌려주고 이유를 알린다', async () => {
+  await pickWithPR('DIRTY', undefined, undefined, (x) => {
+    sh('git', ['remote', 'set-url', 'origin', path.join(x.fx.dir, 'gone.git')], x.fx.root);
+    const r = readAndSettle(x.env);
+    assert.equal(r.locals.length, 1);
+    assert.equal(r.freed, null);
+    assert.match(r.problem ?? '', /갱신 차례/);
   });
 });
 

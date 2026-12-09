@@ -13,9 +13,8 @@ import {
   BOT_ISSUE_WAITING_REASON,
   pickNext,
   ownerCommentRejection,
-  readLocalPlans,
+  readAndSettle,
   sameLogin,
-  settleTurn,
   type ExcludedIssue,
   type NextEnv,
 } from '../runner/next.ts';
@@ -138,10 +137,10 @@ export function start(cwd: string, worker: string): number {
   log('\n## ② 정리');
   log(describeMainSync(sync, `${remote}/${defaultBranch}`));
   const env: NextEnv = { main, cfg, gh, worker };
-  const locals = readLocalPlans(env);
+  const { locals, freed, problem } = readAndSettle(env);
+  if (freed !== null) log(`- 갱신 차례 풀림: PR #${freed} — 더 갱신할 상태가 아니다`);
   try {
-    const freed = settleTurn(env, locals);
-    if (freed !== null) log(`- 갱신 차례 풀림: PR #${freed} — 더 갱신할 상태가 아니다`);
+    if (problem !== null) throw new Error(problem);
     const o = { owner: worker, now: Date.now(), prOpen: prOpenIn(gh) };
     const stale = releaseStaleTurn(main, cfg, o);
     if (stale) log(`- 갱신 차례 풀림: ${describeHolder(stale)} — 낡은 차례`);

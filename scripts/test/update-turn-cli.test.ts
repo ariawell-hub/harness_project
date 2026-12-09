@@ -5,8 +5,10 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { newTask } from '../commands/task.ts';
+import { updateTurn } from '../commands/update-turn.ts';
 import { loadConfig } from '../lib/config.ts';
 import { runSync } from '../lib/exec.ts';
+import type { GitHubPort } from '../lib/github.ts';
 import { FakeGitHub, initFakeState, type FakeState } from '../lib/github-fake.ts';
 import { acquireTurn } from '../lib/update-turn.ts';
 import { HARNESS_ROOT, advanceRemote, commitAll, makeFixture, sh, write } from './helpers.ts';
@@ -152,6 +154,30 @@ test('update-turn: 갱신할 때가 아닌 다른 분류도 그 분류를 알리
     x.gh.setCheck(head, { context: 'check', kind: 'check-run', appId: 15368 });
     x.gh.setCheck(head, { context: 'risk-gate', creator: BOT });
     expect(/분류: ready/);
+  } finally {
+    x.fx.cleanup();
+  }
+});
+
+test('update-turn: PR 조회가 옛 head를 주면(새 head가 push됐다) 옛 head의 체크로 잡지 않고 1이다', async () => {
+  const x = await setup();
+  try {
+    const stale = x.gh.findPRByBranch(x.t.branch)!;
+    write(x.t.worktree, 'note.txt', 'y\n');
+    commitAll(x.t.worktree, 'more');
+    sh('git', ['push', '-q', 'origin', x.t.branch], x.t.worktree);
+    const at = (github: GitHubPort) =>
+      updateTurn(x.t.worktree, { release: false, status: false, worker: 'w', github });
+    const late: GitHubPort = Object.create(x.gh, { findPRByBranch: { value: () => stale } });
+    assert.equal(at(late), 1, '옛 head는 필수 체크를 통과했지만 원격 브랜치는 새 head다');
+    assert.equal(x.tip(), '');
+    // PR에 새 head가 반영돼도 그 head의 필수 체크를 기다린다
+    assert.equal(at(x.gh), 1, '새 head는 필수 체크가 아직 없다');
+    assert.equal(x.tip(), '');
+    const head = sh('git', ['rev-parse', 'HEAD'], x.t.worktree);
+    x.gh.setCheck(head, { context: 'check', kind: 'check-run', appId: 15368 });
+    x.gh.setCheck(head, { context: 'risk-gate', creator: BOT });
+    assert.equal(at(x.gh), 0);
   } finally {
     x.fx.cleanup();
   }

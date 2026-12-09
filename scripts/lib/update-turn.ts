@@ -142,14 +142,17 @@ export function acquireTurn(
   };
 }
 
-/** 이 PR이 쥔 차례를 푼다. 쥐지 않았거나 그 사이 바뀌었으면 false. 조회 장애는 예외다 */
+/**
+ * 이 PR이 쥔 차례를 푼다. 쥐지 않았거나 그 사이 바뀌었으면 false. 조회 장애는 예외다.
+ * `turn`: 풀기로 판단할 때 본 차례. 주면 다시 읽지 않고 그 끝에서만 푼다: 판단한 뒤 같은 PR이 새로 잡은 차례는 풀지 않는다
+ */
 export function releaseTurn(
   cwd: string,
   cfg: HarnessConfig,
-  o: { pr: number; owner: string; now: number },
+  o: { pr: number; owner: string; now: number; turn?: Turn },
 ): boolean {
   const { remote } = cfg.github;
-  const turn = readTurn(cwd, remote);
+  const turn = o.turn ?? readTurn(cwd, remote);
   return turn.holder?.pr === o.pr && advance(cwd, remote, turn.tip, freeMessage(o));
 }
 

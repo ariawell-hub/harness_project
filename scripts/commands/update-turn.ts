@@ -3,8 +3,8 @@
 //   update-turn --release : 이 PR이 쥔 차례를 푼다
 //   update-turn --status  : 지금 차례만 보여 준다(원격을 바꾸지 않는다)
 import { loadConfig } from '../lib/config.ts';
-import { gitTry, repoInfo } from '../lib/git.ts';
-import { getGitHub } from '../lib/github.ts';
+import { gitTry, repoInfo, revParse } from '../lib/git.ts';
+import { getGitHub, type GitHubPort } from '../lib/github.ts';
 import {
   acquireTurn,
   describeHolder,
@@ -24,7 +24,7 @@ function refuse(message: string): number {
 
 export function updateTurn(
   cwd: string,
-  o: { release: boolean; status: boolean; worker: string },
+  o: { release: boolean; status: boolean; worker: string; github?: GitHubPort },
 ): number {
   if (o.release && o.status) {
     process.stderr.write('update-turn: --release와 --status는 함께 쓰지 않는다\n');
@@ -34,10 +34,16 @@ export function updateTurn(
   if (info.isMainCheckout || !info.branch)
     return refuse('작업 worktree 안에서 실행하라(main 체크아웃에서는 갱신하지 않는다)');
   const cfg = loadConfig(info.root);
-  const gh = getGitHub(info.root);
+  const gh = o.github ?? getGitHub(info.root);
+  const { remote, defaultBranch } = cfg.github;
+  // 뒤처짐과 PR head는 로컬의 원격 추적 브랜치로 본다. PR을 조회하기 전에 최신으로 받는다
+  if (!o.release && !o.status) {
+    const fetched = gitTry(['fetch', '--quiet', remote], info.root);
+    if (!fetched.ok)
+      return refuse(`원격(${remote}) fetch 실패: ${fetched.stderr.trim().split('\n')[0]}`);
+  }
   const pr = gh.findPRByBranch(info.branch);
   if (!pr || pr.state !== 'open') return refuse(`브랜치 ${info.branch}의 열린 PR이 없다`);
-  const { remote, defaultBranch } = cfg.github;
   const prOpen = prOpenIn(gh);
   const me = { pr: pr.number, owner: o.worker, now: Date.now() };
 
@@ -49,11 +55,12 @@ export function updateTurn(
   }
   if (o.release) {
     try {
-      if (readTurn(info.root, remote).holder?.pr !== pr.number) {
+      const turn = readTurn(info.root, remote);
+      if (turn.holder?.pr !== pr.number) {
         log(`PR #${pr.number}은 갱신 차례를 쥐고 있지 않다`);
         return 0;
       }
-      if (!releaseTurn(info.root, cfg, me))
+      if (!releaseTurn(info.root, cfg, { ...me, turn }))
         return refuse('차례를 풀지 못했다(그 사이 바뀌었거나 원격에 쓸 수 없다)');
     } catch (e) {
       return refuse((e as Error).message.split('\n')[0]);
@@ -62,10 +69,12 @@ export function updateTurn(
     return 0;
   }
 
-  // 뒤처짐은 로컬의 원격 추적 브랜치로 본다: 먼저 최신으로 받는다
-  const fetched = gitTry(['fetch', '--quiet', remote], info.root);
-  if (!fetched.ok)
-    return refuse(`원격(${remote}) fetch 실패: ${fetched.stderr.trim().split('\n')[0]}`);
+  // push한 head가 PR에 아직 반영되지 않았으면 옛 head의 체크로 판단하지 않는다(runner와 같다, 4.5절)
+  const pushed = revParse(`${remote}/${info.branch}`, info.root);
+  if (!pr.headSha || (pushed && pushed !== pr.headSha))
+    return refuse(
+      `PR #${pr.number}의 head(${pr.headSha.slice(0, 12) || '?'})가 원격 브랜치(${pushed?.slice(0, 12) ?? '?'})와 다르다. push한 커밋이 PR에 반영되고 필수 체크가 끝난 뒤 다시 실행하라`,
+    );
   // 필수 체크 설정이 없는 리포는 runner처럼 체크 요약의 실패를 먼저 본다
   if (cfg.ci.requiredChecks.length === 0 && pr.checks === 'failure')
     return refuse(`PR #${pr.number}의 체크가 실패했다: ${pr.failingChecks.join(', ')}`);
@@ -73,7 +82,7 @@ export function updateTurn(
   if (verdict.kind !== 'behind') {
     const next =
       verdict.kind === 'approval'
-        ? '제작자 승인 뒤에 갱신한다'
+        ? '제작자 승인 뒤에 갱신한다(main이 PR 파일을 바꿔 승인 요청 전에 병합해 두는 갱신은 차례 없이 한다, 절차서 5절)'
         : verdict.kind === 'conflict'
           ? '충돌은 차례 없이 바로 푼다(절차서 5절)'
           : '필수 체크가 모두 통과하고 main에 뒤처졌을 때만 차례를 잡는다';

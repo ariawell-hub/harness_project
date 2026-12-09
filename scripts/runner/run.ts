@@ -74,12 +74,12 @@ import {
   planReviewHash,
   pickNext,
   questionBase,
+  readAndSettle,
   readConflictState,
   readLocalPlans,
   readPrWait,
   readQuestionState,
   sameLogin,
-  settleTurn,
   writeConflictState,
   writePrWait,
   writeQuestionState,
@@ -2555,14 +2555,10 @@ export async function runRunner(o: RunnerOptions): Promise<StopReason> {
       // 전달이 끝나지 않은 질문을 할 일을 고르기 전에 다시 본다(Issue #211)
       const unposted = retryQuestions(ctx);
       const env: NextEnv = { main: main.mainRoot, cfg, gh, worker: o.worker };
-      const plans = readLocalPlans(env);
       // 할 일을 고르기 전에 내 PR이 쥔 갱신 차례를 정리한다. 실패해도 할 일은 고른다
-      try {
-        const freed = settleTurn(env, plans);
-        if (freed !== null) event(ctx, 'turn-released', { pr: freed });
-      } catch (e) {
-        warn(`갱신 차례 정리 실패: ${(e as Error).message.split('\n')[0]}`);
-      }
+      const { locals: plans, freed, problem } = readAndSettle(env);
+      if (freed !== null) event(ctx, 'turn-released', { pr: freed });
+      if (problem !== null) warn(`갱신 차례 정리 실패: ${problem}`);
       const pick = pickNext(env, plans);
       event(ctx, 'pick', { kind: pick.task.kind, reason: pick.reason });
       trackPrs(ctx, pick.locals);
