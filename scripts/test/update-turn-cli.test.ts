@@ -192,6 +192,32 @@ test('update-turn: PR 조회가 옛 head를 주면(새 head가 push됐다) 옛 h
   }
 });
 
+test('update-turn: 실행하는 사이 같은 브랜치의 PR이 새 PR로 바뀌어도, 판단한 PR의 번호로만 차례를 잡는다', async () => {
+  const x = await setup();
+  try {
+    let judged = 0;
+    const github: GitHubPort = Object.create(x.gh, {
+      findPRByBranch: {
+        value: (b: string) => {
+          const pr = x.gh.findPRByBranch(b)!;
+          // 첫 조회 바로 뒤에 그 PR이 닫히고 같은 브랜치로 새 PR이 열린다
+          if (judged === 0) {
+            x.patchPr(pr.number, { state: 'closed' });
+            x.gh.createPR({ head: b, base: 'main', title: 'again', body: '' });
+          }
+          judged = pr.number;
+          return pr;
+        },
+      },
+    });
+    const o = { release: false, status: false, worker: 'w', github };
+    assert.equal(updateTurn(x.t.worktree, o), 0);
+    assert.match(x.subject(), new RegExp(`^turn #${judged} by w at `));
+  } finally {
+    x.fx.cleanup();
+  }
+});
+
 test('update-turn: 필수 체크 설정이 없는 리포는 체크 요약이 실패면 1이고, 아니면 잡는다', async () => {
   const x = await setup([]);
   try {
