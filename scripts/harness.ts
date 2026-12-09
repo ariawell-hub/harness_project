@@ -75,6 +75,7 @@ import { runMetrics } from './commands/metrics.ts';
 import { formatOps, opsCheck } from './commands/ops-check.ts';
 import { describeFailure, runStandard } from './commands/standard.ts';
 import { describeExcluded, describeTask, start } from './commands/start.ts';
+import { MAX_TIMEOUT_MIN, parseTimeoutMin, preReview } from './commands/pre-review.ts';
 import { prReady } from './commands/pr-ready.ts';
 import { prState } from './commands/pr-state.ts';
 import { TaskError, claimHeartbeat, completeStep, newTask } from './commands/task.ts';
@@ -106,6 +107,9 @@ const HELP = `하네스 명령 (node scripts/harness.ts <명령>)
   new-task --plan <계획 id> --step <N>     다음 step의 브랜치·worktree
   complete-step                            계획 전용 커밋(현재 worktree의 step 완료 처리)
   pr-ready [--undo]                        승인 요청 전 조건 확인 뒤 PR 초안 해제(--undo: 초안으로 되돌림)
+  pre-review --worktree <경로> [--timeout-min <분>] [--probe-only]
+                                           main 체크아웃에서: push 전에 그 worktree HEAD를 CI와 같은 Codex 판정으로
+                                           로컬에서 먼저 본다(참고. 0 차단 지적 없음, 1 있음, 2 판정 못 함, 절차서 5절)
   pr-state [--pr <번호>]                   PR의 필수 체크를 출처와 함께 보이고 분류한다(읽기만. 번호가 없으면 현재 브랜치의 PR)
   claim-heartbeat --issue <N>              선점 생존 확인
   changes-collect                          변경 조각(docs/harness/changes/)을 CHANGELOG "다음 버전 (미배포)"와 설계서
@@ -254,6 +258,9 @@ const OPTIONS: Record<string, { type: OptionKind }> = {
   ci: { type: 'boolean' },
   'no-cache': { type: 'boolean' },
   undo: { type: 'boolean' },
+  'probe-only': { type: 'boolean' },
+  worktree: { type: 'string' },
+  'timeout-min': { type: 'string' },
   write: { type: 'boolean' },
   live: { type: 'boolean' },
   runs: { type: 'string' },
@@ -1228,6 +1235,24 @@ async function main(argv: string[]): Promise<number> {
     }
     case 'changes-collect':
       return runChangesCollect(repoInfo(cwd).root);
+    case 'pre-review': {
+      const wt = str('worktree');
+      const t = parseTimeoutMin(str('timeout-min'));
+      if (!wt || t === null) {
+        process.stderr.write(
+          `pre-review: --worktree <경로>가 필요하다(--timeout-min은 ${MAX_TIMEOUT_MIN} 이하의 양수인 분)\n`,
+        );
+        return 2;
+      }
+      const r = await preReview({
+        cwd,
+        worktree: wt,
+        timeoutMin: t,
+        probeOnly: flag('probe-only'),
+      });
+      for (const l of r.lines) log(l);
+      return r.code;
+    }
     case 'pr-ready': {
       const r = prReady(cwd, { undo: flag('undo') });
       log(
