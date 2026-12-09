@@ -27,7 +27,7 @@ node scripts/harness.ts new-task --issue 42 --slug login-rate-limit --size mediu
 - **대화 세션은 main 체크아웃에 머문 채** `new-task`가 출력한 worktree 경로의 파일을 고친다. 자기 계획(`owner`가 현재 작업자)의 worktree면 L1 훅이 허용하므로 `EnterWorktree`(사람 승인 필요)로 옮겨 갈 필요가 없다. 다른 작업자(runner 등)의 worktree는 막힌다.
   - 셸 명령은 `git -C <worktree> …` 또는 `cd <worktree> && …`로 실행한다.
   - push는 브랜치 이름을 적는다: `git -C <worktree> push -u origin <브랜치>`. 인자 없는 `git push`는 세션 위치(main) 기준으로 판정되어 R2로 막힌다.
-  - `start`는 병합된 worktree를 지우지만, 실행한 프로세스가 들어 있는 worktree는 "남김"으로 두고 이유를 출력한다. 다른 세션이 정리해서 세션이 있던 worktree가 사라졌다면(명령마다 "Working directory … was deleted") `ExitWorktree` 또는 main 체크아웃으로 `cd`해서 돌아온다.
+  - `start`는 병합된 worktree를 지우지만, 실행한 프로세스가 들어 있는 worktree는 "남김"으로 두고 이유를 출력한다. `git worktree remove`가 실패해도(Windows에서 다른 프로그램이 그 폴더를 쓰는 중 등) "남김"과 git의 오류를 출력한다. 그때는 그 폴더를 쓰는 프로그램을 닫고 `start`를 다시 실행한다. `git worktree list`에서 빠진 채 폴더가 남았으면 폴더와 브랜치는 제작자가 지운다(R14). Windows에서는 지우기 전에 `node_modules` 안의 링크(pnpm junction)를 먼저 푼다(Issue #293). 다른 세션이 정리해서 세션이 있던 worktree가 사라졌다면(명령마다 "Working directory … was deleted") `ExitWorktree` 또는 main 체크아웃으로 `cd`해서 돌아온다.
 - 규모(4.3절)는 아래 기준으로 정한다. 애매하면 큰 쪽을 고른다. 동작이 바뀌는 변경은 아무리 작아도 medium 이상이다.
 
 | 규모   | 예                       | 계획 형태                                                            |
@@ -165,7 +165,7 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
   - L1 훅이 순서를 지키게 한다: `gh pr ready` 직접 실행, 위험도 높음 계획의 초안 아닌 `gh pr create`, 승인 요청 표시가 있는 브랜치에 새 커밋을 올리는 push를 막는다. PR의 변경은 그대로 두고 `origin/main`만 병합한 push는 PR이 바꾼 파일을 main이 건드리지 않았으면 막지 않는다. 그사이 main이 PR 파일을 바꿨으면 막으므로 아래 `pr-ready --undo` 절차를 밟는다.
   - 승인 요청 뒤에 꼭 커밋을 올려야 하면 제작자에게 먼저 알리고 `node scripts/harness.ts pr-ready --undo`로 초안으로 되돌린 뒤 push한다. 끝나면 `pr-ready`로 다시 요청한다.
 - **운영 단계의 보호 경로 PR**: `harness.config.json`의 `stage`가 `operation`이면(이 리포는 2026-11-18부터) 보호 경로(`protectedPaths`)를 하나라도 바꾼 PR은 계획의 `risk`와 무관하게 위험도 높음이고 제작자 승인 대상이다.
-  - `risk-gate`가 `위험도 높음: 제작자 head 승인 필요 — 보호 경로(operation): <파일>`로 실패한 채 남고, 코드 오너(제작자) 리뷰가 있어야 병합된다(`.github/CODEOWNERS`, 설계서 10.4절). 두 검증자가 모두 판정하고, main 병합 갱신 뒤에도 승인을 이어받지 않고 다시 판정한다.
+  - `risk-gate`가 `위험도 높음: 제작자 head 승인 필요 — 보호 경로(operation): <파일>`로 실패한 채 남고, 코드 오너(제작자) 리뷰가 있어야 병합된다(`.github/CODEOWNERS`, 설계서 10.4절). 두 검증자가 모두 판정한다. main 병합 갱신 뒤의 판정 이어받기는 위험도와 무관하다(아래 "승인 이어받기").
   - 계획 `risk`가 low·normal이어도 초안으로 올리고(`gh pr create --draft`) 위 "승인 요청 전 조건"대로 `pr-ready`로 한 번만 승인을 요청한다. L1 훅은 계획 `risk: high`일 때만 초안을 강제하므로 이 경우는 스스로 지킨다.
   - 보호 경로 밖만 바꾼 PR은 그대로 자동 병합된다. 하네스 문서 한 줄(`docs/harness/`, `AGENTS.md` 등)도 보호 경로이므로, 급하지 않은 문서 보완은 승인이 필요한 다음 PR에 모은다.
   - 워크플로 파일(`.github/workflows/`)은 봇이 push할 수 없다(봇 토큰에 `workflow` 권한이 없어 GitHub이 거부한다). 봇이 올리는 push에 그 파일을 바꾼 커밋이 하나라도 들어 있으면 그 push 전체가 거부된다(다른 커밋도 함께 올라가지 않는다). 제작자가 원격 브랜치에 이미 올린 워크플로 커밋 위에, 봇이 다른 파일만 바꾼 커밋을 올리는 push는 받아들여진다. 워크플로를 바꿔야 하면 봇이 패치를 준비하고 제작자가 봇의 브랜치에 워크플로 커밋을 먼저 올린 뒤, 봇이 그 위에 새 구조를 단언하는 테스트와 나머지 변경을 올린다([SECURITY.md](../SECURITY.md) "워크플로 변경 절차").
@@ -211,7 +211,7 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
 - **교차 검증**(`review/claude`, `review/codex`): `check`가 통과하면 판정 워크플로(`judge-claude`, `judge-codex`)가 main의 정의로 돈다. 위험도 낮음은 작성 도구와 다른 검증자 1명, 보통·높음은 둘 다 판정하고, 돌지 않은 쪽은 "해당 없음(통과)"으로 기록된다. 승인이고 P0·P1 지적이 없어야 success다.
   - 지적 본문(근거·제안)은 판정 실행의 `record` job 로그(`record-review:` 줄)에서 본다. runner도 같은 줄을 읽어 지적 대응 세션에 데이터로 넘긴다. 실행은 PR head 커밋 상태의 링크로 찾는다(`workflow_run` 실행은 브랜치가 `main`으로 표시된다). P0·P1을 고쳐 push하면 `check` 통과 뒤 다시 판정한다.
   - `error`(판정 없음)는 검증자 장애다. 판정 job 로그의 오류 문구를 보고, 인증·한도 문제면 제작자에게 알린다. 다른 검증자로 대신하지 않는다.
-  - **승인 이어받기**: 위험도 낮음·보통 PR을 `origin/main` 병합으로 갱신했을 때, 변경이 그대로면(patch-id 같음, PR 파일이 바이트 단위로 같음, main에서 바뀐 파일과 겹치지 않음) 판정 없이 `이어받음 <sha>`가 기록된다. 위험도 높음과 그 밖의 경우는 다시 판정한다.
+  - **승인 이어받기**: PR을 `origin/main` 병합으로 갱신했을 때, 변경이 그대로면(patch-id 같음, PR 파일이 바이트 단위로 같음, main에서 바뀐 파일과 겹치지 않음) 판정 없이 `이어받음 <sha>`가 기록된다. 위험도 높음도 같다(ADR-0008 F4). 그 밖의 경우는 다시 판정한다.
   - 로컬 사전 점검: push 전에 CI 검증자의 지적을 미리 보려면 worktree에서 `review-plan`으로 입력 폴더(`.harness-review/`)를 만든 뒤 `judge-claude.yml`의 판정 단계와 같은 인자로 `claude -p`를 돌린다. 병합 판단에는 CI 결과만 쓴다.
 - 무관한 검사 실패는 별도 PR로 먼저 고친다. flaky 테스트는 같은 커밋에서 한 번만 재실행하고, 통과하면 TD로 등록한 뒤 격리한다.
 

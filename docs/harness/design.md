@@ -148,6 +148,7 @@ review_cycle: quarterly
   - 워크플로 기본 권한은 읽기 전용
   - "Actions가 PR을 만들고 승인하도록 허용" 끔
   - 리포 수준 시크릿은 두지 않는다. 모든 시크릿은 역할별 environment(10.4절)에 두고, 각 environment는 main 브랜치에서만 쓰도록 제한한다
+  - 공개 리포면 Actions 정책(Settings → Actions → Policies)의 "Restrict events"에서 하네스 워크플로가 쓰는 이벤트를 허용한다. GitHub이 공개 리포의 `pull_request_target`을 기본으로 막아, 허용하지 않으면 `gates`가 돌지 않는다(Issue #304). 절차와 이벤트 목록은 docs/SECURITY.md "Actions 이벤트 정책"
 - **일반**: 자동 병합 허용, "Automatically delete head branches" 켬, Dependabot 알림 켬
 - **GitHub App(2단계, 검증 App·인증 저장 App)**: 역할마다 App을 따로 만든다. webhook 끔, "이 계정에만 설치", 대상 리포에만 설치. 권한은 검증 App이 Commit statuses 쓰기·Pull requests 읽기와 쓰기(지적 원장 댓글, 10.2절 (4))·Contents 읽기(check run을 쓰면 Checks 쓰기), 인증 저장 App이 Environments 읽기·쓰기뿐이다(13.3절). environment에는 Client ID를 변수로, 개인 키를 시크릿으로 넣는다. 개인 키는 App 설정의 Credentials → Key pairs → New key에서 만든다. 옛 Callback URL 칸은 "Redirect URI"로 이름이 바뀌었고, 사용자 로그인을 쓰지 않으므로 필요 없다(2026-11 화면, Q20)
 - **협업자**: 외주 개발자만 초대한다. 외부 테스터는 초대하지 않는다(14.6절)
@@ -997,7 +998,7 @@ pnpm test src/auth/login-guard.spec.ts
 
 | 대상 | 묶는 기준 | 재검증 없이 이어받는 경우 |
 |---|---|---|
-| 코드 검증(`review/*`) | merge-base 대비 diff의 `git patch-id --stable` | main 병합으로 갱신한 뒤 다음을 모두 만족하면 기록 job이 새 head로 승인을 옮기고 `check`만 다시 실행: patch-id가 같다, 위험도가 낮음·보통이다, 이전 base 이후 main에서 바뀐 파일이 PR이 바꾼 파일과 겹치지 않는다, PR이 바꾼 파일의 내용이 옛 head와 바이트 단위로 같다. 위험도 높음은 patch-id가 같아도 다시 검증 |
+| 코드 검증(`review/*`) | merge-base 대비 diff의 `git patch-id --stable` | main 병합으로 갱신한 뒤 다음을 모두 만족하면 기록 job이 새 head로 승인을 옮기고 `check`만 다시 실행: patch-id가 같다, 이전 base 이후 main에서 바뀐 파일이 PR이 바꾼 파일과 겹치지 않는다, PR이 바꾼 파일의 내용이 옛 head와 바이트 단위로 같다. 위험도는 보지 않는다: 위험도 높음도 이 조건을 모두 만족하면 이어받는다(ADR-0008 F4). PR 파일과 겹치지 않는 main 변경과의 상호작용은 LLM이 다시 보지 않고 `check`의 테스트가 본다 |
 | 계획 전용 커밋 | — | 진행 로그·상태·위치만 바뀌었으면 LLM 재검증 없이 `plan-gate`만 실행 |
 | 계획 검증(G1) | 목표·수용 기준·범위·관련 파일 섹션과 모든 step 파일의 작업·AC·금지사항 섹션의 해시 | 이 중 하나라도 바뀌면 계획을 다시 검증 |
 | 제작자 승인(위험도 높음) | head SHA + GitHub의 오래된 승인 철회 규칙 세트(0.2절, `risk-gate`가 PR base 브랜치의 규칙을 확인) | 충돌 없이 `origin/main` 병합만 더한 갱신(PR 변경분이 그대로)은 GitHub이 승인을 유지하고 리뷰의 커밋을 새 head로 옮긴다(실측, `lab/approval-binding`, #253). 충돌을 풀며 PR 변경분이 바뀐 병합과 그 밖의 새 커밋은 GitHub이 승인을 철회할 수 있고(`DISMISSED`, 충돌 해결 병합은 재지 않았다), 철회되면 `risk-gate`가 실패하므로 현재 head를 다시 승인한다. 전환 시각(`github.dismissStaleSince`)보다 엄격히 뒤(초 단위)의 승인만 센다 |
@@ -1340,7 +1341,7 @@ Tier 1의 웹 검증은 별도 시스템으로 만들지 않고 **스킬 하나*
   - 명령 이름은 대소문자와 `.exe` 등 확장자를 무시하고 비교한다. Windows와 macOS 기본 파일 시스템은 대소문자를 구분하지 않아 `GIT`, `git.exe`도 `git`으로 실행되기 때문이다.
   - 명령 이름의 자리: 규칙은 셸이 실제로 실행하는 명령의 이름과 인자를 본다. 분석기는 명령 이름 앞의 리다이렉션(`>/dev/null git …`)을 인자 뒤로 옮기고, 이름에 붙은 리다이렉션(`git>/dev/null …`)을 떼고, 명령 앞에 서는 낱말을 벗긴다: bash의 예약어(`then`·`do`·`else`·`elif`·`if`·`while`·`until`·`!`·`coproc`)와 zsh의 명령 앞 수식어(`noglob`·`nocorrect`·`-`·`repeat N`). `[[ … ]]` 뒤에 이어진 낱말은 새 명령으로 본다(zsh의 짧은 꼴 `if [[ … ]] 명령`). 이름과 인자의 자리로 고르는 규칙(`git`·`gh`·삭제·운영 작용·자격증명 도구)은 리다이렉션을 뺀 인자로 판정하므로 인자 사이에 리다이렉션이 끼어도(`git >/dev/null push …`) 판정이 같다. 파일 이름을 보는 규칙(R10의 `.env`, 자격증명 파일)은 리다이렉션에 붙은 대상(`<.env`)도 본다. 이 꼴들에서 실제 bash와 zsh가 명령을 실행하는지를 테스트가 대조한다(그 셸이 있는 환경에서). 남는 틈: 훅이 모르는 실행기가 인자로 받아 실행하는 명령(`find -exec`, `ssh 호스트 명령`), cmd 방언의 `if`·`for … do` 뒤의 명령, 검사 순서 규칙(R4)이 `if`·`for` 안의 명령을 순서에 넣지 않는 것(TD-62).
   - 래퍼의 옵션: 다른 명령을 대신 실행하는 명령(`sudo`·`doas`·`nice`·`ionice`·`timeout`·`env`·`xargs`·`exec`·`command`·`builtin`·`nohup`·`time`·`stdbuf`·`setsid`·`caffeinate`·`arch`·`chrt`·`taskset`·`unbuffer`와 `g`가 붙은 이름)은 벗기고 그 뒤의 명령을 본다. 래퍼마다 옵션 표(`scripts/hooks/wrappers.ts`)가 있어 값을 받는 옵션의 값(`nice -n 5`, `sudo -u 사용자`, `timeout -s KILL 5`)과 옵션 뒤의 자리 인자(`timeout`의 시간)를 건너뛴다. 표에 없는 옵션을 만나면 값을 받는지 알 수 없으므로, 뒤의 낱말에서 시작하는 명령도 후보로 보아 규칙을 돌린다(막는 쪽으로 기운다. 후보는 한 명령에 8개까지). `env`의 낱말은 `env`의 구현 셋(GNU, macOS, uutils)이 같은 것을 실행하는 꼴만 읽는다(할당 뒤의 `-`로 시작하는 낱말은 명령 이름이다). 구현에 따라 실행 파일이나 인자가 달라지는 꼴, 표에 없는 `env`의 옵션, 문자열을 명령으로 나눠 실행하는 `env -S`(`--split-string`)는 읽지 못한 명령으로 보아 R4로 막는다(`env`에서는 후보를 내지 않는다). 검사 순서 규칙(R4)은 순서의 한 자리에서 주 해석과 후보를 함께 본다. 이 머신에 있는 래퍼로는 실제 실행과 대조한다(테스트).
-  - Claude Code는 Windows에서 Git Bash가 없으면 `PowerShell` 도구로 명령을 실행한다. 훅 matcher에 이 도구를 넣고 PowerShell로 해석한다. Windows에서 형식을 실측하지 않은 셸 도구(Codex)의 명령은 POSIX와 PowerShell 두 방식으로 모두 판정하고 하나라도 걸리면 막는다. runner의 Claude 세션은 Windows에서도 `Bash` 도구(Git Bash)만 허용한다.
+  - Claude Code의 `PowerShell` 도구는 대화 세션(`.claude/settings.json`)과 runner(`.claude/runner-settings.json`) 모두 `permissions.deny`의 `PowerShell`로 통째로 거부한다. `Bash(...)` deny 규칙이 이 도구에는 걸리지 않기 때문이다. `PowerShell(git push *)`처럼 범위를 좁힌 규칙은 두지 않는다: 그런 규칙이 있으면 `Bash(...)` deny 규칙 때문에 꺼져 있던 이 도구가 켜진다(Issue #291). 거부가 듣지 않는 경우에 대비해 훅 matcher에는 이 도구를 그대로 두고 PowerShell로 해석한다. Windows에서 형식을 실측하지 않은 셸 도구(Codex)의 명령은 POSIX와 PowerShell 두 방식으로 모두 판정하고 하나라도 걸리면 막는다. runner의 Claude 세션은 Windows에서도 `Bash` 도구(Git Bash)만 허용한다.
   - **남는 위험**: 훅 프로세스 자체가 뜨지 못하면(예: 훅 명령의 셸이 `node`를 못 찾음) 종료 코드가 2가 아니라서 막지 못한다. 프로세스가 뜬 뒤 훅 코드를 불러오지 못하는 오류는 진입 파일이 종료 코드 2로 막는다(위 "진입 파일"). 그래서 Windows 머신에서 처음 작업하기 전에 차단 동작을 실측한다(TD-14). 확인 전까지 그 머신의 R20은 E5에 기댄다.
 - **DB 금지 명령의 하위 명령 판정(R13, `guard.dbCommands`)**: L1 훅의 DB 규칙은 두 가지로 본다. 정규식 규칙(코어 목록과 `guard.dbPatterns`)은 인자를 공백으로 이은 글을 본다. 따옴표로 묶은 SQL 글 안의 `drop table`처럼 인자 안의 글을 잡는 데 쓴다. 도구의 하위 명령(`drizzle-kit push` 같은 것)은 `guard.dbCommands`(도구 이름 `tool`, 금지 하위 명령 `forbidden`)와 코어의 기본 항목으로, 인자 배열의 자리로 본다. 이은 글에서는 인자의 경계가 사라져 `--config "a b.ts" push`와 `--config "a b.ts push"`가 같은 글이 되기 때문이다.
   - 도구 자리: 인자의 경로 조각 가운데 하나가 도구 이름이거나 `이름@버전`이면 도구 자리다(패키지 실행기를 거친 호출, 버전을 붙인 호출, 실행 파일을 경로로 부르는 호출을 함께 잡는다).
@@ -1556,7 +1557,27 @@ Tier 1의 웹 검증은 별도 시스템으로 만들지 않고 **스킬 하나*
 
 ### 기존 프로젝트
 
-아래 순서로 점진 도입한다. 각 단계는 실행 계획으로 진행한다. 기존 프로젝트는 운영 단계로 도입하므로, 하네스 파일을 들이는 PR은 보호 경로 변경으로 보고 제작자 승인으로 병합한다.
+하네스 파일은 템플릿 리포에서 `node scripts/harness.ts adopt --repo <대상 폴더>`로 들인다. Claude Code 스킬 `/harness <대상 폴더>`가 이 명령을 dry-run → 제작자 확인 → 적용 순서로 부른다(Issue #295, 계획 `20261201-harness-adopt`).
+
+- **하는 일**
+  - 분석(읽기만): git이 추적하는 파일로 스택, Node 패키지 관리자와 lockfile, 표준 명령, 소스·테스트 위치, 높은 위험 경로, 도구 설정, 원격과 기본 브랜치를 알아낸다.
+  - 템플릿 HEAD 커밋의 하네스 파일을 복사한다. 이미 있는 파일은 덮어쓰지 않는다.
+    - 병합 대상 다섯 개만 원래 내용을 그대로 두고 고친다: `.gitignore`·`.prettierignore`는 빠진 줄 덧붙이기, `AGENTS.md`·`CLAUDE.md`는 하네스 내용 뒤에 원래 내용, `docs/index.md`는 하네스 절 덧붙이기.
+    - 고치는 파일은 같은 폴더의 새 파일에 쓴 뒤 바꿔 넣는다.
+  - 설정(`harness.config.json`)과 문서 골격(`ARCHITECTURE.md`, 기술 부채 표 등)을 만든다. 설정의 `stage`는 `build`다. 운영 전환(10.4절)은 사람 할 일의 마지막 묶음이다.
+  - 서드파티로 보이는 폴더(`vendor`·`node_modules`, WordPress의 코어와 플러그인 폴더)는 설정의 `docLint.exclude`에 넣어 남의 문서 때문에 `check`가 실패하지 않게 한다. 그 아래의 높은 위험 경로는 `riskPaths`에 `high`로 두고 사람 할 일로 확인하게 한다. 이름으로 어림한 것이라 위험 등급은 자동으로 낮추지 않는다(Issue #305).
+  - 사람 할 일을 대상의 `docs/harness-setup.md`에 체크리스트로 적는다. 적용 직후 대상에서 설정·doc-lint·CODEOWNERS 검사를 불러 그 요약을 덧붙인다.
+- **하지 않는 일**
+  - 대상의 git 작업(브랜치·커밋·push·PR)과 GitHub 설정(보호 규칙, App, environment, 라벨, 봇 초대). 제작자만 할 수 있거나(R20) 대상의 이력을 바꾸는 일이라, 순서와 방법을 사람 할 일에 적는다.
+  - 대상의 동작을 바꾸는 파일의 수정: `package.json`, lockfile, `tsconfig*.json`, ESLint·테스트 러너 설정, 이미 있는 워크플로·CODEOWNERS·`.claude/settings.json`. 무엇을 바꿔야 하는지 사람 할 일에 적는다.
+  - Node 밖 스택의 표준 명령 추론. 감지 결과만 보이고 명령은 사람 할 일로 넘긴다.
+- **거절**: 아래 경우에는 아무것도 쓰지 않는다. 전체 조건은 계획 `20261201-harness-adopt`의 수용 기준 2에 있다.
+  - 작업 트리가 깨끗하지 않다.
+  - 이미 하네스가 있다.
+  - 대상의 git 설정이 조회 중에 프로그램을 실행한다.
+  - 쓸 경로가 링크이거나 대상 밖이다.
+
+그 뒤 아래 순서로 점진 도입한다. 각 단계는 실행 계획으로 진행한다. 기존 프로젝트는 이미 제품 코드가 돌고 있으므로, 하네스 파일을 들이는 PR은 보호 경로 변경으로 보고 제작자 승인으로 병합한다. 그 PR에서는 `check`만 돈다. 판정·기록 워크플로는 하네스가 main에 들어간 뒤의 PR부터 돈다.
 
 1. 전제 조건(E1~E5)과 리포 설정(0.2절의 운영 단계 항목 포함)
 2. 문서: `AGENTS.md`, `docs/` 구조
