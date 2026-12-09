@@ -77,6 +77,7 @@ import { describeFailure, runStandard } from './commands/standard.ts';
 import { describeExcluded, describeTask, start } from './commands/start.ts';
 import { prReady } from './commands/pr-ready.ts';
 import { prState } from './commands/pr-state.ts';
+import { updateTurn } from './commands/update-turn.ts';
 import { TaskError, claimHeartbeat, completeStep, newTask } from './commands/task.ts';
 import { bypassScan } from './gates/bypass-scan.ts';
 import { conflictMarkers } from './gates/conflict-markers.ts';
@@ -107,6 +108,8 @@ const HELP = `하네스 명령 (node scripts/harness.ts <명령>)
   complete-step                            계획 전용 커밋(현재 worktree의 step 완료 처리)
   pr-ready [--undo]                        승인 요청 전 조건 확인 뒤 PR 초안 해제(--undo: 초안으로 되돌림)
   pr-state [--pr <번호>]                   PR의 필수 체크를 출처와 함께 보이고 분류한다(읽기만. 번호가 없으면 현재 브랜치의 PR)
+  update-turn [--release | --status]       뒤처진 PR의 갱신 차례를 잡는다(worktree 안, 절차서 5절. --release: 푼다,
+                                           --status: 지금 차례만 본다)
   claim-heartbeat --issue <N>              선점 생존 확인
   changes-collect                          변경 조각(docs/harness/changes/)을 CHANGELOG "다음 버전 (미배포)"와 설계서
                                            변경 이력으로 옮기고 조각을 지운다(모으기 PR, 절차서 5절). git은 읽기만 쓴다
@@ -322,6 +325,8 @@ const OPTIONS: Record<string, { type: OptionKind }> = {
   'no-claim': { type: 'boolean' },
   'no-setup': { type: 'boolean' },
   'no-github': { type: 'boolean' },
+  release: { type: 'boolean' },
+  status: { type: 'boolean' },
   worker: { type: 'string' },
   prefix: { type: 'string' },
   tool: { type: 'string' },
@@ -1237,6 +1242,8 @@ async function main(argv: string[]): Promise<number> {
       );
       return 0;
     }
+    case 'update-turn':
+      return updateTurn(cwd, { release: flag('release'), status: flag('status'), worker });
     case 'claim-heartbeat': {
       const info = repoInfo(cwd);
       claimHeartbeat(

@@ -161,7 +161,7 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
     - 그래서 뒤처진 사이 main이 PR 파일을 바꿨으면, 승인을 요청하기 전에 `origin/main`을 병합해 둔다.
     - 승인 뒤 막혔으면 제작자에게 먼저 알리고 `node scripts/harness.ts pr-ready --undo`로 승인 요청을 거둔 뒤 갱신하고(`check`·push), `pr-ready`로 다시 승인을 요청한다.
   - 이 PR에 반영해야 하는 제작자 작업(App ID 같은 설정값)을 먼저 받아 반영했다.
-  - `pr-ready`는 완료 처리, 커밋하지 않은 변경, push 여부, `origin/main` 병합 여부를 확인한다. 하나라도 안 되면 이유를 출력하고 PR은 그대로 둔다. 통과하면 초안을 해제하고 worktree에 승인 요청 표시(그때의 HEAD)를 남긴다.
+  - `pr-ready`는 완료 처리, 커밋하지 않은 변경, push 여부, main과의 충돌을 확인한다. 하나라도 안 되면 이유를 출력하고 PR은 그대로 둔다. 통과하면 초안을 해제하고 worktree에 승인 요청 표시(그때의 HEAD)를 남긴다.
   - L1 훅이 순서를 지키게 한다: `gh pr ready` 직접 실행, 위험도 높음 계획의 초안 아닌 `gh pr create`, 승인 요청 표시가 있는 브랜치에 새 커밋을 올리는 push를 막는다. PR의 변경은 그대로 두고 `origin/main`만 병합한 push는 PR이 바꾼 파일을 main이 건드리지 않았으면 막지 않는다. 그사이 main이 PR 파일을 바꿨으면 막으므로 아래 `pr-ready --undo` 절차를 밟는다.
   - 승인 요청 뒤에 꼭 커밋을 올려야 하면 제작자에게 먼저 알리고 `node scripts/harness.ts pr-ready --undo`로 초안으로 되돌린 뒤 push한다. 끝나면 `pr-ready`로 다시 요청한다.
 - **운영 단계의 보호 경로 PR**: `harness.config.json`의 `stage`가 `operation`이면(이 리포는 2026-11-18부터) 보호 경로(`protectedPaths`)를 하나라도 바꾼 PR은 계획의 `risk`와 무관하게 위험도 높음이고 제작자 승인 대상이다.
@@ -224,6 +224,7 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
 PR 브랜치는 `origin/main`을 병합해 갱신하고 일반 push로 올린다([ADR-0006](../decisions/ADR-0006-pr-update-merge.md)).
 
 ```bash
+node scripts/harness.ts update-turn        # worktree 안에서. 갱신 차례를 잡는다(충돌한 PR은 건너뛴다)
 git -C <worktree> fetch origin
 git -C <worktree> merge origin/main        # 충돌이면 파일을 고치고 git add 후 git commit
 node scripts/harness.ts check              # worktree 안에서
@@ -231,6 +232,11 @@ git -C <worktree> push origin <브랜치>
 ```
 
 - **언제 갱신하나**: 충돌은 바로 푼다(충돌한 PR에서는 `check`가 돌지 않는다). 뒤처지기만 했으면 필수 체크가 모두 통과한 뒤에 갱신한다. 위험도 높음 PR은 제작자 승인 뒤에 갱신한다(`risk-gate`가 승인 대기면 뒤처져도 두고 기다린다). 검증자가 수정을 요청했거나 판정 중일 때 갱신하면 승인을 이어받지 못해 판정이 한 번 더 돈다. runner도 이 순서로 한다.
+- **갱신 차례**: 뒤처진 PR(충돌 아님)은 `node scripts/harness.ts update-turn`이 종료 코드 0을 낸 뒤에만 갱신한다. 여러 PR을 함께 갱신하면 먼저 병합된 하나가 나머지를 다시 뒤처지게 한다(설계서 4.5절, ADR-0008 F3).
+  - 종료 코드 1이면 갱신하지 않는다. 다른 PR의 차례거나 승인 대기처럼 아직 갱신할 때가 아니다. 출력의 이유대로 기다리며 다른 일을 한다.
+  - 차례는 병합될 때까지 쥔다. 병합되거나 닫히면 `start`가 푼다. 갱신 뒤 승인 대기나 수정 요청으로 바뀌면 `node scripts/harness.ts update-turn --release`로 푼다(`pr-state`가 안내한다).
+  - 지금 차례는 `pr-state`나 `update-turn --status`로 본다. 쥔 지 90분(`limits.updateTurnMin`)이 지났거나 그 PR이 닫혔으면 다른 PR이 넘겨받는다.
+  - 원격 브랜치 `update-turn`을 손으로 지우거나 push하지 않는다.
 - **rebase하지 않는다.** 이미 push한 브랜치를 rebase하면 원격 갱신에 force push가 필요하고, R14가 막는다. squash 병합이라 PR의 병합 커밋은 main 이력에 남지 않는다.
 - 이미 로컬에서 rebase했다면 원격 이력을 부모로 연결한 뒤 일반 push한다. 트리는 rebase 결과 그대로다.
   ```bash

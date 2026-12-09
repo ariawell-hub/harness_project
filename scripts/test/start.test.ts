@@ -2,14 +2,21 @@
 // (listRemoteClaims·releaseClosedClaims) 단위 + `harness.ts start` 통합.
 // 원격 main은 bare 원격을 별도 clone에서 push해 앞서게 만든다(main 체크아웃을 되돌리지 않는다).
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { TaskError, claimIssue, listRemoteClaims, releaseClosedClaims } from '../commands/task.ts';
+import {
+  TaskError,
+  claimIssue,
+  listRemoteClaims,
+  newTask,
+  releaseClosedClaims,
+} from '../commands/task.ts';
 import { loadConfig, type HarnessConfig } from '../lib/config.ts';
 import { runSync } from '../lib/exec.ts';
 import { fastForwardMain } from '../lib/git.ts';
-import { FakeGitHub, addFakeIssue, initFakeState } from '../lib/github-fake.ts';
+import { FakeGitHub, addFakeIssue, initFakeState, type FakeState } from '../lib/github-fake.ts';
+import { acquireTurn } from '../lib/update-turn.ts';
 import {
   advanceRemote,
   commitAll,
@@ -373,6 +380,102 @@ test('start: 마지막 제작자 댓글을 다른 계정이 고쳤으면 답변 
     assert.equal(r.code, 0, r.out);
     assert.match(r.out, /- #1 Answered — 제작자 답변 있음/);
     assert.match(r.out, /- #2 Tampered — 답변 대기 \(.*harness-bot.*\)/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+// ---------- 갱신 차례 정리(ADR-0008 F3, 계획 20261129-update-turn step1) ----------
+
+const turnSubject = (fx: Fixture) =>
+  sh('git', ['log', '-1', '--format=%s', 'refs/heads/update-turn'], fx.remote);
+
+/** 가짜 PR 하나를 열고(`state`로 상태를 바꾼다) 그 PR이 `ageMin`분 전에 갱신 차례를 잡은 것으로 만든다 */
+function holdTurn(
+  fx: Fixture,
+  state: string,
+  o: { branch?: string; ageMin?: number; closed?: boolean } = {},
+): number {
+  const gh = new FakeGitHub(state);
+  const head = o.branch ?? 'feat/other';
+  const { number } = gh.createPR({ head, base: 'main', title: 'other', body: '' });
+  const now = Date.now() - (o.ageMin ?? 0) * 60_000;
+  const turn = { pr: number, owner: 'other', now, prOpen: () => true };
+  assert.equal(acquireTurn(fx.root, loadConfig(fx.root), turn).ok, true);
+  if (o.closed) {
+    const s = JSON.parse(readFileSync(state, 'utf8')) as FakeState;
+    s.prs.find((p) => p.number === number)!.state = 'closed';
+    writeFileSync(state, JSON.stringify(s));
+  }
+  return number;
+}
+
+test('start: 닫힌 PR의 갱신 차례와 시간이 지난 차례를 비우고 ② 정리에 알린다', () => {
+  for (const o of [{ closed: true }, { ageMin: 91 }]) {
+    const fx = makeFixture();
+    try {
+      const state = fakeState(fx);
+      const n = holdTurn(fx, state, o);
+      const r = runStart(fx, state);
+      assert.equal(r.code, 0, r.out);
+      assert.match(turnSubject(fx), /^free by start-test at /, r.out);
+      const tidy = r.out.slice(r.out.indexOf('## ②'), r.out.indexOf('## ③'));
+      assert.match(tidy, new RegExp(`- 갱신 차례 풀림: PR #${n} .*낡은 차례`));
+    } finally {
+      fx.cleanup();
+    }
+  }
+});
+
+test('start: 차례를 쥔 내 PR이 더 갱신할 상태가 아니면 풀고 ② 정리에 알린다', async () => {
+  const fx = makeFixture();
+  try {
+    const state = fakeState(fx);
+    const t = await newTask(fx.root, {
+      issue: 3,
+      slug: 'demo',
+      size: 'medium',
+      owner: 'start-test',
+      github: false,
+      date: '20261209',
+    });
+    const n = holdTurn(fx, state, { branch: t.branch });
+    const s = JSON.parse(readFileSync(state, 'utf8')) as FakeState;
+    s.prs.find((p) => p.number === n)!.mergeState = 'DIRTY';
+    writeFileSync(state, JSON.stringify(s));
+    const r = runStart(fx, state);
+    assert.equal(r.code, 0, r.out);
+    assert.match(turnSubject(fx), /^free by start-test at /, r.out);
+    assert.match(r.out, new RegExp(`- 갱신 차례 풀림: PR #${n} .*갱신할 상태가 아니다`));
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('start: 낡지 않은 남의 갱신 차례는 그대로 둔다', () => {
+  const fx = makeFixture();
+  try {
+    const state = fakeState(fx);
+    holdTurn(fx, state);
+    const before = turnSubject(fx);
+    const r = runStart(fx, state);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(turnSubject(fx), before);
+    assert.doesNotMatch(r.out, /갱신 차례/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('start: 갱신 차례 조회가 실패해도 경고만 내고 종료 코드는 0', () => {
+  const fx = makeFixture();
+  try {
+    const state = fakeState(fx);
+    sh('git', ['remote', 'set-url', 'origin', path.join(fx.dir, 'gone.git')], fx.root);
+    const r = runStart(fx, state);
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /갱신 차례 정리 건너뜀/);
+    assert.match(r.out, /## ③ 다음 할 일/);
   } finally {
     fx.cleanup();
   }

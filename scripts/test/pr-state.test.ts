@@ -1,7 +1,7 @@
 // PR 상태 판정(10.3절 "체크 요약 API는 출처를 보지 않는다"). 계획 20261115-runner-pr-flow step0.
 // 필수 체크는 설정의 context마다 기대 출처가 쓴 가장 최근 결과로 본다. 흉내 체크는 없는 것으로 본다.
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { applyVerdict, emptyLedger, renderLedger, type Ledger } from '../ci/ledger.ts';
@@ -11,7 +11,7 @@ import { newTask } from '../commands/task.ts';
 import { loadConfig } from '../lib/config.ts';
 import { runSync } from '../lib/exec.ts';
 import { isBehind } from '../lib/git.ts';
-import { FakeGitHub, initFakeState } from '../lib/github-fake.ts';
+import { FakeGitHub, initFakeState, type FakeState } from '../lib/github-fake.ts';
 import {
   checkRunToCheck,
   newestFirst,
@@ -19,6 +19,7 @@ import {
   type CommitCheck,
   type PullRequest,
 } from '../lib/github.ts';
+import { acquireTurn, releaseTurn } from '../lib/update-turn.ts';
 import {
   classifyPr,
   describeVerdict,
@@ -525,6 +526,80 @@ test('pr-state 명령: 검증자의 판정이 났는데 게이트 상태가 없�
     assert.doesNotMatch(ok.stdout, /게이트 상태 없음/);
   } finally {
     fx.cleanup();
+  }
+});
+
+// ---------- 갱신 차례(ADR-0008 F3, 계획 20261129-update-turn step1) ----------
+
+test('pr-state 명령: 갱신 차례를 분류 줄 앞에 한 줄로 낸다(비었음, 쥔 PR·작업자·시각, 낡음). 원격을 바꾸지 않는다', async () => {
+  const { fx, state, t, gh, pr } = await fixtureWithPR(CHECKS);
+  try {
+    const turnLine = () => {
+      const r = cli(['pr-state'], t.worktree, state);
+      assert.equal(r.code, 0, r.stderr);
+      const lines = r.stdout.trimEnd().split('\n');
+      assert.match(lines.at(-1)!, /^분류: /);
+      return lines.filter((l) => l.startsWith('갱신 차례')).join('\n');
+    };
+    const cfg = loadConfig(fx.root);
+    const tip = () => sh('git', ['ls-remote', fx.remote, 'refs/heads/update-turn'], fx.root);
+    assert.equal(turnLine(), '갱신 차례: 비었음');
+    assert.equal(tip(), '', '읽기만 한다');
+    const other = gh.createPR({ head: 'feat/other', base: 'main', title: 'o', body: '' }).number;
+    const take = (n: number, now: number) =>
+      acquireTurn(fx.root, cfg, { pr: n, owner: 'w1', now, prOpen: () => true }).ok;
+    const old = Date.now() - 91 * 60_000;
+    assert.ok(take(other, old));
+    const held = tip();
+    const iso = (ms: number) => new Date(ms).toISOString();
+    assert.equal(turnLine(), `갱신 차례: PR #${other} (w1, ${iso(old)}, 낡음)`);
+    const now = Date.now();
+    assert.ok(take(pr.number, now));
+    assert.notEqual(tip(), held);
+    // 이 PR이 쥐었고 갱신할 상태(CI 대기)다: 안내가 없다
+    assert.equal(turnLine(), `갱신 차례: PR #${pr.number} (w1, ${iso(now)})`);
+    releaseTurn(fx.root, cfg, { pr: pr.number, owner: 'w1', now });
+    assert.equal(turnLine(), '갱신 차례: 비었음');
+    // 조회 장애는 그 줄에 알리고 분류는 그대로 낸다
+    sh('git', ['remote', 'set-url', 'origin', path.join(fx.dir, 'gone.git')], fx.root);
+    assert.match(turnLine(), /^갱신 차례: 읽지 못함\(/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('pr-state 명령: 이 PR이 차례를 쥐었는데 갱신할 상태가 아니면 update-turn --release를 안내한다', async () => {
+  for (const config of [CHECKS, {}]) {
+    const { fx, state, t, gh, pr } = await fixtureWithPR(config);
+    try {
+      const o = { pr: pr.number, owner: 'w1', now: Date.now(), prOpen: () => true };
+      assert.ok(acquireTurn(fx.root, loadConfig(fx.root), o).ok);
+      const hint = () => {
+        const r = cli(['pr-state'], t.worktree, state);
+        assert.equal(r.code, 0, r.stderr);
+        return r.stdout.split('\n').find((l) => l.includes('update-turn --release'));
+      };
+      assert.equal(hint(), undefined, '갱신할 상태면 안내하지 않는다');
+      const s = JSON.parse(readFileSync(state, 'utf8')) as FakeState;
+      s.prs.find((p) => p.number === pr.number)!.mergeState = 'DIRTY';
+      writeFileSync(state, JSON.stringify(s));
+      assert.match(
+        hint() ?? '',
+        /^- 갱신 차례 안내: .*node scripts\/harness\.ts update-turn --release/,
+      );
+      // 닫힌 PR은 update-turn이 받지 않으므로 start를 안내한다
+      s.prs.find((p) => p.number === pr.number)!.state = 'closed';
+      writeFileSync(state, JSON.stringify(s));
+      const closed = cli(['pr-state'], t.worktree, state);
+      assert.match(closed.stdout, /^- 갱신 차례 안내: .*harness\.ts start`가 푼다/m);
+      assert.ok(!closed.stdout.includes('--release'), closed.stdout);
+      // 다른 PR의 화면에는 안내하지 않는다
+      const other = gh.createPR({ head: 'feat/other', base: 'main', title: 'o', body: '' }).number;
+      const r = cli(['pr-state', '--pr', String(other)], fx.root, state);
+      assert.ok(!r.stdout.includes('update-turn --release'), r.stdout);
+    } finally {
+      fx.cleanup();
+    }
   }
 });
 

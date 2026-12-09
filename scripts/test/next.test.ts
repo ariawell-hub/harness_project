@@ -23,6 +23,9 @@ import {
 } from '../lib/github.ts';
 import { repoInfo } from '../lib/git.ts';
 import { FakeGitHub, addFakeIssue, initFakeState, type FakeState } from '../lib/github-fake.ts';
+import { writeApprovalMarker } from '../lib/approval.ts';
+import { acquireTurn, readTurn, releaseTurn } from '../lib/update-turn.ts';
+import type { PrVerdict } from '../runner/pr-state.ts';
 import {
   BOT_ISSUE_ACCEPT,
   commentsAfter,
@@ -37,13 +40,25 @@ import {
   readLocalPlans,
   readQuestionState,
   sameLogin,
+  settleTurn,
   writeConflictState,
   writeQuestionState,
+  type LocalPlan,
+  type NextEnv,
   type QuestionState,
   type Pick,
 } from '../runner/next.ts';
 import { revertMarker } from '../lib/revert-marker.ts';
-import { commitAll, fixtureConfig, makeFixture, revertOnMain, sh, tmp, write } from './helpers.ts';
+import {
+  commitAll,
+  fixtureConfig,
+  makeFixture,
+  revertOnMain,
+  sh,
+  tmp,
+  write,
+  type Fixture,
+} from './helpers.ts';
 
 const GITHUB = {
   remote: 'origin',
@@ -427,6 +442,7 @@ async function pickWithPR(
   mergeState: string,
   planStatus?: string,
   conflict?: Parameters<typeof writeConflictState>[1],
+  before?: (x: { fx: Fixture; gh: FakeGitHub; pr: number; env: NextEnv }) => void,
 ): Promise<Pick> {
   const fx = makeFixture({ github: GITHUB });
   const prev = process.env.HARNESS_FAKE_GH;
@@ -456,12 +472,14 @@ async function pickWithPR(
     const s = JSON.parse(readFileSync(state, 'utf8')) as FakeState;
     s.prs.find((p) => p.number === pr.number)!.mergeState = mergeState;
     writeFileSync(state, JSON.stringify(s));
-    return pickNext({
+    const env: NextEnv = {
       main: fx.root,
       cfg: loadConfig(fx.root),
       gh: getGitHub(fx.root),
       worker: 'runner-1',
-    });
+    };
+    before?.({ fx, gh: new FakeGitHub(state), pr: pr.number, env });
+    return pickNext(env);
   } finally {
     if (prev === undefined) delete process.env.HARNESS_FAKE_GH;
     else process.env.HARNESS_FAKE_GH = prev;
@@ -519,6 +537,126 @@ test('readConflictState: 없거나 깨진 상태 파일은 대기·해결 모두
 test('pickNext: CLEAN PR은 갱신하지 않는다', async () => {
   const pick = await pickWithPR('CLEAN');
   assert.notEqual(pick.task.kind, 'update');
+});
+
+// ---------- 갱신 차례(ADR-0008 F3, 계획 20261129-update-turn step1) ----------
+
+/** 다른 PR을 하나 열고 그 PR이 `ageMin`분 전에 차례를 잡은 것으로 만든다. 그 PR의 번호 */
+function otherTakesTurn(
+  x: { fx: Fixture; gh: FakeGitHub; env: NextEnv },
+  ageMin = 0,
+  close = false,
+): number {
+  const { number } = x.gh.createPR({ head: 'feat/other', base: 'main', title: 'o', body: '' });
+  const now = Date.now() - ageMin * 60_000;
+  const turn = { pr: number, owner: 'other', now, prOpen: () => true };
+  assert.equal(acquireTurn(x.fx.root, x.env.cfg, turn).ok, true);
+  if (close) {
+    const file = path.join(x.fx.dir, 'gh.json');
+    const s = JSON.parse(readFileSync(file, 'utf8')) as FakeState;
+    s.prs.find((p) => p.number === number)!.state = 'closed';
+    writeFileSync(file, JSON.stringify(s));
+  }
+  return number;
+}
+
+test('pickNext: 다른 열린 PR이 낡지 않은 갱신 차례를 쥐었으면 뒤처진 내 PR을 고르지 않고 CI 대기처럼 기다린다', async () => {
+  let other = 0;
+  const pick = await pickWithPR('BEHIND', undefined, undefined, (x) => {
+    other = otherTakesTurn(x);
+  });
+  assert.equal(pick.task.kind, 'idle');
+  assert.equal(pick.waiting.ci, 1);
+  assert.ok(pick.reason.includes(`갱신 차례 대기(PR #${other})`), pick.reason);
+});
+
+test('pickNext: 갱신 차례가 비었거나, 낡았거나, 이 PR의 것이면 update를 고른다', async () => {
+  const cases: Record<string, Parameters<typeof pickWithPR>[3]> = {
+    '시간이 지난 차례': (x) => void otherTakesTurn(x, 91),
+    '닫힌 PR의 차례': (x) => void otherTakesTurn(x, 0, true),
+    '풀린 차례': (x) => {
+      const pr = otherTakesTurn(x);
+      const o = { pr, owner: 'other', now: Date.now() };
+      assert.equal(releaseTurn(x.fx.root, x.env.cfg, o), true);
+    },
+    '이 PR의 차례': (x) => {
+      const o = { pr: x.pr, owner: 'runner-1', now: Date.now(), prOpen: () => true };
+      assert.equal(acquireTurn(x.fx.root, x.env.cfg, o).ok, true);
+    },
+  };
+  for (const [name, before] of Object.entries(cases)) {
+    const pick = await pickWithPR('BEHIND', undefined, undefined, before);
+    assert.equal(pick.task.kind, 'update', name);
+  }
+});
+
+test('pickNext: 충돌(DIRTY)한 PR은 다른 PR이 갱신 차례를 쥐었어도 고른다', async () => {
+  const pick = await pickWithPR('DIRTY', undefined, undefined, (x) => void otherTakesTurn(x));
+  assert.equal(pick.task.kind, 'update');
+});
+
+test('pickNext: 갱신 차례를 읽지 못하면(조회 장애) 갱신하지 않고 그 이유로 기다린다', async () => {
+  const pick = await pickWithPR('BEHIND', undefined, undefined, (x) => {
+    sh('git', ['remote', 'set-url', 'origin', path.join(x.fx.dir, 'gone.git')], x.fx.root);
+  });
+  assert.equal(pick.task.kind, 'idle');
+  assert.equal(pick.waiting.ci, 1);
+  assert.match(pick.reason, /갱신 차례를 읽지 못함/);
+});
+
+test('pickNext: 뒤처진 내 PR이 여럿이어도 갱신 차례는 한 번만 읽는다', async () => {
+  let reads = 0;
+  await pickWithPR('BEHIND', undefined, undefined, (x) => {
+    otherTakesTurn(x);
+    const [l] = readLocalPlans(x.env);
+    const gh: GitHubPort = Object.create(x.env.gh, {
+      getPR: { value: (n: number) => (reads++, x.gh.getPR(n)) },
+    });
+    const pick = pickNext({ ...x.env, gh }, [l, { ...l, pr: { ...l.pr!, number: 999 } }]);
+    assert.equal(pick.waiting.ci, 2);
+  });
+  assert.equal(reads, 1, '쥔 PR의 상태도 한 번만 조회한다');
+});
+
+test('settleTurn: 차례를 쥔 내 PR이 갱신할 상태가 아니면 풀고, 갱신할 상태면 쥔 채 둔다', async () => {
+  await pickWithPR('CLEAN', undefined, undefined, (x) => {
+    const [l] = readLocalPlans(x.env);
+    const { remote } = x.env.cfg.github;
+    const holder = () => readTurn(x.fx.root, remote).holder?.pr ?? null;
+    const settle = (over: Partial<LocalPlan>): { freed: number | null; holder: number | null } => {
+      const o = { pr: x.pr, owner: 'runner-1', now: Date.now(), prOpen: () => true };
+      assert.equal(acquireTurn(x.fx.root, x.env.cfg, o).ok, true);
+      return { freed: settleTurn(x.env, [{ ...l, ...over }]), holder: holder() };
+    };
+    const kept = { freed: null, holder: x.pr };
+    const freed = { freed: x.pr, holder: null };
+    // 승인 요청 표시가 있어 할 일을 만들지 않는 승인 대기도 푼다
+    writeApprovalMarker(repoInfo(l.worktree), l.pr!.headSha || 'a'.repeat(40));
+    const states: [PrVerdict, object][] = [
+      [{ kind: 'behind' }, kept],
+      [{ kind: 'wait-ci', waiting: ['check'] }, kept],
+      [{ kind: 'ready' }, kept],
+      [{ kind: 'approval' }, freed],
+      [{ kind: 'infra-error', failing: [] }, freed],
+      [{ kind: 'review' }, freed],
+      [{ kind: 'fix', failing: [] }, freed],
+      [{ kind: 'conflict' }, freed],
+      [{ kind: 'closed' }, freed],
+    ];
+    for (const [prState, want] of states) assert.deepEqual(settle({ prState }), want, prState.kind);
+    // 필수 체크 설정이 없는 리포(분류 없음)는 체크 요약으로 본다
+    const pr = l.pr!;
+    assert.deepEqual(settle({ pr }), kept);
+    assert.deepEqual(settle({ pr: { ...pr, state: 'merged' } }), freed);
+    assert.deepEqual(settle({ pr: { ...pr, state: 'closed' } }), freed);
+    assert.deepEqual(settle({ pr: { ...pr, checks: 'failure' } }), freed);
+    assert.deepEqual(settle({ pr: { ...pr, mergeState: 'DIRTY' } }), freed);
+    // 남의 계획의 PR과, 이 작업자의 PR이 아닌 차례는 건드리지 않는다
+    const mine = { prState: { kind: 'review' } as const };
+    assert.deepEqual(settle({ ...mine, fm: { ...l.fm, owner: 'someone' } }), kept);
+    assert.deepEqual(settle({ ...mine, pr: { ...pr, number: 999 } }), kept);
+    assert.deepEqual(settle({ ...mine, pr: null }), kept);
+  });
 });
 
 // ---- step1: 봇 Issue의 제작자 승인(github.botIssues) ----

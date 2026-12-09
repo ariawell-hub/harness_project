@@ -8,9 +8,18 @@ import { loadConfig, type HarnessConfig } from '../lib/config.ts';
 import { gitTry, isBehind, repoInfo, showFile } from '../lib/git.ts';
 import { getGitHub, type GitHubPort, type PullRequest } from '../lib/github.ts';
 import { findPlan, findPlanAt, parseBranch, parseDoc, parseIndex, readIndex } from '../lib/plan.ts';
+import { prOpenIn, turnLine } from '../lib/update-turn.ts';
 import { log } from '../lib/util.ts';
 import { readPrLedger } from '../runner/ledger-read.ts';
-import { classifyPr, describeVerdict, gatesMissing, requiredStates } from '../runner/pr-state.ts';
+import {
+  classifyPr,
+  describeVerdict,
+  gatesMissing,
+  keepsTurn,
+  requiredStates,
+  type PrVerdict,
+  type RequiredState,
+} from '../runner/pr-state.ts';
 import { longOpen } from '../runner/review.ts';
 import { shellQuote } from './standard.ts';
 
@@ -117,6 +126,44 @@ export function gatesMissingLine(names: readonly string[], branch: string): stri
   return `- 게이트 상태 없음: 검증자의 판정은 났는데 ${names.join(', ')}의 상태가 이 head에 없다. 기다려도 오지 않는다(\`gates\` 실행이 취소됐거나 다른 head에 기록됐다). 고치는 법: \`gh run list --workflow gates --branch ${arg} --limit 5\`로 이 PR의 실행을 찾아 \`gh run rerun <실행 번호>\`로 다시 돌린다`;
 }
 
+/** PR을 필수 체크 상태와 로컬 git의 뒤처짐으로 분류한다(`pr-state`와 `update-turn`이 함께 쓴다) */
+export function inspectVerdict(
+  root: string,
+  cfg: HarnessConfig,
+  gh: GitHubPort,
+  pr: PullRequest,
+): {
+  required: RequiredState[];
+  behind: boolean | null;
+  stepCompleted: boolean;
+  verdict: PrVerdict;
+} {
+  const required = requiredStates(pr.headSha ? gh.commitChecks(pr.headSha) : [], cfg.ci);
+  const { remote, defaultBranch } = cfg.github;
+  const behind = behindOf(root, remote, defaultBranch, pr.headSha);
+  const stepCompleted = stepCompletedOf(root, pr.head, pr.headSha);
+  const verdict = classifyPr({ pr, required, behind: behind === true, stepCompleted });
+  return { required, behind, stepCompleted, verdict };
+}
+
+/** 갱신 차례(4.5절)를 한 줄로 낸다. 이 PR이 쥐었는데 갱신할 상태가 아니면 푸는 법을 덧붙인다. 원격은 읽기만 한다 */
+function logTurn(
+  root: string,
+  cfg: HarnessConfig,
+  gh: GitHubPort,
+  pr: PullRequest,
+  verdict?: PrVerdict,
+): void {
+  const { line, holder } = turnLine(root, cfg, prOpenIn(gh));
+  log(line);
+  if (holder?.pr !== pr.number || keepsTurn(pr, verdict)) return;
+  log(
+    pr.state === 'open'
+      ? '- 갱신 차례 안내: 이 PR이 차례를 쥐었지만 지금 갱신할 상태가 아니다 → 그 worktree에서 `node scripts/harness.ts update-turn --release`로 푼다'
+      : '- 갱신 차례 안내: 이 PR이 차례를 쥔 채 닫혔다 → `node scripts/harness.ts start`가 푼다',
+  );
+}
+
 export function prState(cwd: string, prNumber: number | null): number {
   const info = repoInfo(cwd);
   const cfg = loadConfig(info.root);
@@ -140,19 +187,17 @@ export function prState(cwd: string, prNumber: number | null): number {
       `ci.requiredChecks가 비어 있어 출처별 판정을 하지 않는다. 체크 요약: ${pr.checks}${pr.failingChecks.length ? ` (실패: ${pr.failingChecks.join(', ')})` : ''}`,
     );
     logLongOpen(gh, cfg, pr.number);
+    logTurn(info.root, cfg, gh, pr);
     return 0;
   }
-  const required = requiredStates(pr.headSha ? gh.commitChecks(pr.headSha) : [], cfg.ci);
+  const { required, behind, stepCompleted, verdict } = inspectVerdict(info.root, cfg, gh, pr);
   for (const r of required) {
     log(`- ${r.context} [${r.source}]: ${r.state}${r.description ? ` — ${r.description}` : ''}`);
   }
   const noGates = gatesMissing(required);
   if (noGates.length) log(gatesMissingLine(noGates, pr.head));
   logLongOpen(gh, cfg, pr.number);
-  const { remote, defaultBranch } = cfg.github;
-  const behind = behindOf(info.root, remote, defaultBranch, pr.headSha);
-  const stepCompleted = stepCompletedOf(info.root, pr.head, pr.headSha);
-  const verdict = classifyPr({ pr, required, behind: behind === true, stepCompleted });
+  logTurn(info.root, cfg, gh, pr, verdict);
   log(
     `분류: ${describeVerdict(verdict)} · 뒤처짐: ${behind === null ? '알 수 없음' : behind ? '예' : '아니오'} · step 완료: ${stepCompleted ? '예' : '아니오'}`,
   );

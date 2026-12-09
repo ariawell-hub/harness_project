@@ -46,8 +46,15 @@ import {
   type Frontmatter,
   type PlanRef,
 } from '../lib/plan.ts';
+import { isStale, prOpenIn, readTurn, releaseTurn } from '../lib/update-turn.ts';
 import { planApproved, readPrLedger } from './ledger-read.ts';
-import { classifyPr, requiredStates, type PrVerdict, type RequiredState } from './pr-state.ts';
+import {
+  classifyPr,
+  keepsTurn,
+  requiredStates,
+  type PrVerdict,
+  type RequiredState,
+} from './pr-state.ts';
 
 export interface LocalPlan {
   worktree: string;
@@ -647,9 +654,45 @@ export function inPlanReview(l: LocalPlan): boolean {
   return !!l.planReview && l.pr?.state === 'open' && l.prStepCompleted === false;
 }
 
-export function pickNext(env: NextEnv): Pick {
-  const locals = readLocalPlans(env);
+/**
+ * 갱신 차례 정리(4.5절): 차례를 쥔 내 PR이 더 갱신할 상태가 아니면(`keepsTurn`) 푼다. 푼 PR 번호, 풀 것이 없으면 null.
+ * 할 일을 만들지 않는 상태(승인 요청을 마친 승인 대기, 판정 없음)도 여기서 풀린다. 원격을 바꾸므로 runner와 `start`만
+ * 부르고, 읽기만 하는 `pickNext`는 부르지 않는다. 조회 장애는 예외다
+ */
+export function settleTurn(env: NextEnv, locals: readonly LocalPlan[]): number | null {
+  const mine = locals.filter((l) => l.pr && String(l.fm.owner ?? '') === env.worker);
+  if (!mine.length) return null;
+  const held = readTurn(env.main, env.cfg.github.remote).holder?.pr;
+  const l = mine.find((x) => x.pr?.number === held);
+  if (!l?.pr || keepsTurn(l.pr, l.prState)) return null;
+  const o = { pr: l.pr.number, owner: env.worker, now: env.now?.() ?? Date.now() };
+  return releaseTurn(env.main, env.cfg, o) ? l.pr.number : null;
+}
+
+export function pickNext(env: NextEnv, locals: LocalPlan[] = readLocalPlans(env)): Pick {
   return { ...pickFrom(env, locals), locals };
+}
+
+/**
+ * 뒤처진 PR을 지금 갱신해도 되는지 보는 함수를 만든다. 기다려야 하면 그 이유, 갱신해도 되면 null을 돌려준다.
+ * 다른 열린 PR이 낡지 않은 갱신 차례를 쥐었거나 차례를 읽지 못하면 기다린다. 원격은 처음 부를 때 한 번만 읽는다
+ */
+function turnGate(env: NextEnv, now: number): (pr: number) => string | null {
+  let held: { pr: number | null; wait: string | null } | undefined;
+  const read = (): { pr: number | null; wait: string | null } => {
+    try {
+      const { holder } = readTurn(env.main, env.cfg.github.remote);
+      if (!holder || isStale(holder, now, env.cfg.limits.updateTurnMin, prOpenIn(env.gh)))
+        return { pr: null, wait: null };
+      return { pr: holder.pr, wait: `갱신 차례 대기(PR #${holder.pr})` };
+    } catch (e) {
+      return { pr: null, wait: `갱신 차례를 읽지 못함(${firstLine(e)})` };
+    }
+  };
+  return (pr) => {
+    held ??= read();
+    return held.pr === pr ? null : held.wait;
+  };
 }
 
 function pickFrom(env: NextEnv, locals: LocalPlan[]): Omit<Pick, 'locals'> {
@@ -705,6 +748,17 @@ function pickFrom(env: NextEnv, locals: LocalPlan[]): Omit<Pick, 'locals'> {
     return null;
   };
   const now = env.now?.() ?? Date.now();
+  const turnWait = turnGate(env, now);
+  /** 갱신 차례를 기다리는 이유(대기 글에 붙인다) */
+  let turnNote = '';
+  /** 뒤처진 PR이 갱신 차례를 기다려야 하면 CI 대기처럼 세고 true */
+  const waitsTurn = (pr: PullRequest): boolean => {
+    const why = turnWait(pr.number);
+    if (why === null) return false;
+    turnNote = why;
+    ci++;
+    return true;
+  };
   for (const l of mine) {
     const pr = l.pr;
     if (!pr || pr.state !== 'open') continue;
@@ -728,7 +782,9 @@ function pickFrom(env: NextEnv, locals: LocalPlan[]): Omit<Pick, 'locals'> {
         case 'conflict':
           return act({ kind: 'update', local: l, pr }, `PR #${pr.number}가 main과 충돌한다(DIRTY)`);
         case 'behind':
-          // 필수 체크가 모두 통과한 뒤에만 갱신한다: 앞선 head의 승인을 이어받는다(10.3절)
+          // 필수 체크가 모두 통과한 뒤에만 갱신한다: 앞선 head의 승인을 이어받는다(10.3절).
+          // 한 번에 한 PR씩 갱신한다: 다른 PR의 차례면 기다린다(ADR-0008 F3)
+          if (waitsTurn(pr)) break;
           return act(
             { kind: 'update', local: l, pr },
             `PR #${pr.number}가 main에 뒤처졌다(필수 체크 통과, 승인 이어받기)`,
@@ -789,6 +845,7 @@ function pickFrom(env: NextEnv, locals: LocalPlan[]): Omit<Pick, 'locals'> {
         waiting: { ci, human: humanIssues.size },
         excluded: [],
       };
+    if (pr.mergeState === 'BEHIND' && waitsTurn(pr)) continue;
     // BEHIND는 "main 최신 필수" 브랜치 보호에서만 나온다. 충돌은 DIRTY로 온다
     if (pr.mergeState === 'BEHIND' || pr.mergeState === 'DIRTY')
       return {
@@ -930,7 +987,7 @@ function pickFrom(env: NextEnv, locals: LocalPlan[]): Omit<Pick, 'locals'> {
   }
 
   const idle = ci
-    ? `CI·병합 대기 ${ci}건`
+    ? `CI·병합 대기 ${ci}건${turnNote ? `, ${turnNote}` : ''}`
     : humanIssues.size
       ? `사람 대기 ${humanIssues.size}건`
       : '할 일 없음';
