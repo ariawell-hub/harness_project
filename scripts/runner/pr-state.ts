@@ -134,6 +134,17 @@ export function classifyPr(i: {
   return { kind: 'ready' };
 }
 
+/**
+ * 갱신 차례(`lib/update-turn.ts`)를 쥔 채 둘 상태인가: 갱신할 차례(behind)이거나, 갱신 뒤 CI와 병합을 기다린다.
+ * 그 밖에는 갱신과 병합으로 이어지지 않으므로 차례를 풀어 다른 PR이 쓰게 한다.
+ * 분류가 없으면(`ci.requiredChecks`가 빈 리포) 체크 요약으로 본다
+ */
+export function keepsTurn(pr: PullRequest, v?: PrVerdict): boolean {
+  if (pr.state !== 'open') return false;
+  if (!v) return pr.checks !== 'failure' && pr.mergeState !== 'DIRTY';
+  return v.kind === 'behind' || v.kind === 'wait-ci' || v.kind === 'ready';
+}
+
 /** 분류를 사람이 읽을 한 줄로 */
 export function describeVerdict(v: PrVerdict): string {
   switch (v.kind) {

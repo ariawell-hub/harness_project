@@ -33,6 +33,19 @@ export function git(args: string[], cwd: string, env?: NodeJS.ProcessEnv): strin
   return r.stdout.replace(/\n$/, '');
 }
 
+/** commit-tree 등에 쓸 커밋 신원. 설정이 없으면 하네스 기본값 */
+export function identityEnv(cwd: string): NodeJS.ProcessEnv {
+  const name = gitTry(['config', 'user.name'], cwd).stdout.trim();
+  const email = gitTry(['config', 'user.email'], cwd).stdout.trim();
+  if (name && email) return {};
+  return {
+    GIT_AUTHOR_NAME: name || 'harness-agent',
+    GIT_AUTHOR_EMAIL: email || 'harness-agent@users.noreply.github.com',
+    GIT_COMMITTER_NAME: name || 'harness-agent',
+    GIT_COMMITTER_EMAIL: email || 'harness-agent@users.noreply.github.com',
+  };
+}
+
 export interface RepoInfo {
   /** 현재 worktree의 루트 */
   root: string;

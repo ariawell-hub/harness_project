@@ -44,6 +44,7 @@ import {
 } from '../lib/plan.ts';
 import type { Entry, Ledger } from '../ci/ledger.ts';
 import { literalBlock } from '../lib/literal.ts';
+import { acquireTurn, prOpenIn } from '../lib/update-turn.ts';
 import { log, nowIso, warn } from '../lib/util.ts';
 import { runCheck } from '../commands/check.ts';
 import {
@@ -73,6 +74,7 @@ import {
   planReviewHash,
   pickNext,
   questionBase,
+  readAndSettle,
   readConflictState,
   readLocalPlans,
   readPrWait,
@@ -82,6 +84,7 @@ import {
   writePrWait,
   writeQuestionState,
   type LocalPlan,
+  type NextEnv,
   type Pick,
   type QuestionState,
 } from './next.ts';
@@ -1207,6 +1210,22 @@ async function doAnswered(ctx: Ctx, t: Extract<Pick['task'], { kind: 'answered' 
 async function doUpdate(ctx: Ctx, l: LocalPlan): Promise<'ok' | 'env' | 'fail'> {
   const { remote, defaultBranch } = ctx.cfg.github;
   if (readConflictState(l.worktree).resolve) return doResolveConflict(ctx, l);
+  // 한 번에 한 PR씩 갱신한다(ADR-0008 F3). 충돌한 PR은 아무것도 진행되지 않으므로 차례 없이 바로 푼다.
+  // 갱신 뒤에도 차례를 쥔다: 병합되거나 갱신할 상태가 아니게 되면 다음 순환의 정리(settleTurn)가 푼다
+  if (l.pr && l.pr.mergeState !== 'DIRTY') {
+    const t = acquireTurn(ctx.main.mainRoot, ctx.cfg, {
+      pr: l.pr.number,
+      owner: ctx.o.worker,
+      now: Date.now(),
+      prOpen: prOpenIn(ctx.gh, l.pr),
+    });
+    if (!t.ok) {
+      // 다른 PR을 기다리는 것은 실패가 아니라 환경 대기다
+      const holder = t.holder?.pr ?? null;
+      event(ctx, 'update-wait', { plan: l.id, pr: l.pr.number, holder, reason: t.reason });
+      return 'env';
+    }
+  }
   const r = updateBranchFromBase(l.worktree, remote, defaultBranch, l.branch);
   const info = repoInfo(l.worktree);
   const record = (ok: boolean, detail?: string) =>
@@ -2535,7 +2554,12 @@ export async function runRunner(o: RunnerOptions): Promise<StopReason> {
       syncMain(ctx);
       // 전달이 끝나지 않은 질문을 할 일을 고르기 전에 다시 본다(Issue #211)
       const unposted = retryQuestions(ctx);
-      const pick = pickNext({ main: main.mainRoot, cfg, gh, worker: o.worker });
+      const env: NextEnv = { main: main.mainRoot, cfg, gh, worker: o.worker };
+      // 할 일을 고르기 전에 내 PR이 쥔 갱신 차례를 정리한다. 실패해도 할 일은 고른다
+      const { locals: plans, freed, problem } = readAndSettle(env);
+      if (freed !== null) event(ctx, 'turn-released', { pr: freed });
+      if (problem !== null) warn(`갱신 차례 정리 실패: ${problem}`);
+      const pick = pickNext(env, plans);
       event(ctx, 'pick', { kind: pick.task.kind, reason: pick.reason });
       trackPrs(ctx, pick.locals);
       let outcome: string = 'ok';

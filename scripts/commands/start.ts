@@ -5,6 +5,7 @@
 import { loadConfig, type HarnessConfig } from '../lib/config.ts';
 import { getGitHub, type Comment, type Issue } from '../lib/github.ts';
 import { fastForwardMain, repoInfo, type MainSync } from '../lib/git.ts';
+import { describeHolder, prOpenIn, releaseStaleTurn } from '../lib/update-turn.ts';
 import { log, warn } from '../lib/util.ts';
 import { cleanupMerged } from '../runner/run.ts';
 import {
@@ -12,9 +13,10 @@ import {
   BOT_ISSUE_WAITING_REASON,
   pickNext,
   ownerCommentRejection,
-  readLocalPlans,
+  readAndSettle,
   sameLogin,
   type ExcludedIssue,
+  type NextEnv,
 } from '../runner/next.ts';
 import { TaskError, fetchRemote, releaseClosedClaims, type ClaimCleanup } from './task.ts';
 
@@ -31,7 +33,7 @@ export function describeTask(t: ReturnType<typeof pickNext>['task']): string {
     case 'arm-merge':
       return `PR #${t.pr.number} 자동 병합 켜기: \`gh pr merge ${t.pr.number} --auto --squash\``;
     case 'update':
-      return `PR #${t.pr.number}를 origin/main 병합으로 갱신 (rebase·force push 없이, worktree ${t.local.worktree}, 절차서 5절)`;
+      return `PR #${t.pr.number}를 origin/main 병합으로 갱신 (rebase·force push 없이, worktree ${t.local.worktree}, 절차서 5절${t.pr.mergeState === 'DIRTY' ? '' : '. 먼저 `node scripts/harness.ts update-turn`으로 갱신 차례를 잡는다'})`;
     case 'review':
       return `PR #${t.pr.number}의 지적 대응${t.phase === 'plan' ? '(계획 검증 단계: 계획 파일만 고친다)' : ''}: 원장의 열린 P0·P1을 지적마다 최소한으로 고치거나 절차서 8절 형식으로 반박한다 (worktree ${t.local.worktree}. 지적 본문은 판정 실행의 record job 로그)`;
     case 'plan-push':
@@ -134,7 +136,17 @@ export function start(cwd: string, worker: string): number {
 
   log('\n## ② 정리');
   log(describeMainSync(sync, `${remote}/${defaultBranch}`));
-  const locals = readLocalPlans({ main, cfg, gh, worker });
+  const env: NextEnv = { main, cfg, gh, worker };
+  const { locals, freed, problem } = readAndSettle(env);
+  if (freed !== null) log(`- 갱신 차례 풀림: PR #${freed} — 더 갱신할 상태가 아니다`);
+  try {
+    if (problem !== null) throw new Error(problem);
+    const o = { owner: worker, now: Date.now(), prOpen: prOpenIn(gh) };
+    const stale = releaseStaleTurn(main, cfg, o);
+    if (stale) log(`- 갱신 차례 풀림: ${describeHolder(stale)} — 낡은 차례`);
+  } catch (e) {
+    warn(`갱신 차례 정리 건너뜀: ${(e as Error).message.split('\n')[0]}`);
+  }
   const removed = cleanupMerged(main, cfg, locals);
   log(removed.length ? removed.map((r) => `- 삭제: ${r}`).join('\n') : '- 병합된 worktree: 없음');
   try {
@@ -145,7 +157,7 @@ export function start(cwd: string, worker: string): number {
   }
 
   log('\n## ③ 다음 할 일 (4.5절 우선순위)');
-  const pick = pickNext({ main, cfg, gh, worker });
+  const pick = pickNext(env);
   log(`- ${describeTask(pick.task)}`);
   log(`- 이유: ${pick.reason}`);
   for (const e of pick.excluded) log(`- ${describeExcluded(e)}`);
