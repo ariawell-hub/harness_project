@@ -10,7 +10,8 @@
     {
       "step": 1,
       "name": "update-turn",
-      "status": "in_progress"
+      "status": "completed",
+      "completed_at": "2026-12-09T11:07:43+09:00"
     }
   ]
 }
