@@ -2,7 +2,7 @@
 id: 20261129-update-turn
 issue: 276 # GitHub Issue 번호
 type: feat # 브랜치 접두어: feat | fix | chore | docs | refactor | test
-status: completed # draft | active | blocked | completed | abandoned
+status: active # draft | active | blocked | completed | abandoned
 size: medium # small | medium | large (4.3절)
 risk: high # low | normal | high (10.1절)
 author: claude-code # claude-code | codex | <사람>
@@ -129,6 +129,7 @@ main 병합 갱신 head가 B2 기간(2026-11-25~28) PR head 금액의 34%($5.41,
   - F4(실제 CLI와 정리 경로를 검증하지 않는다): CLI 진입점 테스트(종료 코드, 출력, `--status`의 원격 불변, `--release`의 소유권)와 `start`·runner 정리 테스트를 작업과 AC에 넣었다.
 - 2026-11-29 접수: 제작자가 Issue #273 조사 결과를 보고 F3을 골랐고 봇이 Issue #276을 등록했다. 갱신 시각을 첫 승인 시각과 견준 결과를 Issue #276에 댓글로 남겼다(B2 기간 갱신 43개 가운데 승인 전 29개, 승인 뒤 14개. A6 기간 36개 가운데 승인 전 35개).
 - 2026-12-09T10:41:55+09:00 step1 재작업: 구현 판정 1라운드(head d3246df)의 지적 F1~F3을 고친다
+- 2026-12-09T11:01:38+09:00 step1 재작업: 구현 판정 2라운드(head d8acde5)의 열린 지적 F2를 고친다
 
 ## 의사결정 로그
 
