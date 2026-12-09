@@ -156,7 +156,10 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
 - **승인 요청 전 조건**: 승인은 head 커밋에 묶여 있어 승인 뒤 커밋이 올라가면 철회된다(#62, #63에서 재승인). 예외는 충돌 없이 `origin/main` 병합만 더한 갱신이다: 규칙 세트가 승인을 유지해 다시 승인받지 않는다(Issue #250 step0 실측, #253·#258). 충돌을 풀어 PR 변경분이 바뀌면 GitHub이 승인을 철회할 수 있으니, 그 push 전에 제작자에게 알린다. 위험도 높음은 그 뒤 검증자가 다시 판정한다. 승인이 필요한 PR은 초안(`gh pr create --draft`)으로 올리고, 아래가 모두 끝난 뒤에 worktree 안에서 `node scripts/harness.ts pr-ready`로 초안을 해제하며 승인을 요청한다.
   - `complete-step` 커밋까지 push했다.
   - 의사결정 로그·발견 사항 등 이 PR에 넣을 기록을 다 넣었다. 승인 요청 뒤에 생긴 기록은 다음 PR에 넣는다.
-  - `origin/main`을 병합해 최신이고 `check`가 통과했다.
+  - main과 충돌하지 않고(`mergeStateStatus`가 DIRTY가 아니다) `check`가 통과했다. 뒤처진 채 승인을 요청해도 된다: 승인 뒤에 갱신하고, 충돌 없이 main 병합만 더한 갱신은 승인이 유지된다(ADR-0008 F3).
+  - 승인 뒤 갱신을 일반 push로 올릴 수 있는 것은, 승인을 요청한 head의 merge-base부터 갱신할 main 끝까지 main이 PR 파일을 바꾸지 않았을 때다. 뒤처진 채 승인을 요청했으면 요청 전에 main에 들어온 변경도 여기에 든다. main이 그 사이 PR 파일을 바꿨으면(충돌이 없어도) L1 훅이 그 push를 "승인 요청 뒤 push"로 막는다(`scripts/lib/approval.ts`의 `approvalPending`: 두 merge-base 사이의 main 변경을 본다).
+    - 그래서 뒤처진 사이 main이 PR 파일을 바꿨으면, 승인을 요청하기 전에 `origin/main`을 병합해 둔다.
+    - 승인 뒤 막혔으면 제작자에게 먼저 알리고 `node scripts/harness.ts pr-ready --undo`로 승인 요청을 거둔 뒤 갱신하고(`check`·push), `pr-ready`로 다시 승인을 요청한다.
   - 이 PR에 반영해야 하는 제작자 작업(App ID 같은 설정값)을 먼저 받아 반영했다.
   - `pr-ready`는 완료 처리, 커밋하지 않은 변경, push 여부, `origin/main` 병합 여부를 확인한다. 하나라도 안 되면 이유를 출력하고 PR은 그대로 둔다. 통과하면 초안을 해제하고 worktree에 승인 요청 표시(그때의 HEAD)를 남긴다.
   - L1 훅이 순서를 지키게 한다: `gh pr ready` 직접 실행, 위험도 높음 계획의 초안 아닌 `gh pr create`, 승인 요청 표시가 있는 브랜치에 새 커밋을 올리는 push를 막는다. PR의 변경은 그대로 두고 `origin/main`만 병합한 push는 PR이 바꾼 파일을 main이 건드리지 않았으면 막지 않는다. 그사이 main이 PR 파일을 바꿨으면 막으므로 아래 `pr-ready --undo` 절차를 밟는다.
@@ -227,7 +230,7 @@ node scripts/harness.ts check              # worktree 안에서
 git -C <worktree> push origin <브랜치>
 ```
 
-- **언제 갱신하나**: 충돌은 바로 푼다(충돌한 PR에서는 `check`가 돌지 않는다). 뒤처지기만 했으면 필수 체크가 모두 통과한 뒤에 갱신한다. 검증자가 수정을 요청했거나 판정 중일 때 갱신하면 승인을 이어받지 못해 판정이 한 번 더 돈다. runner도 이 순서로 한다.
+- **언제 갱신하나**: 충돌은 바로 푼다(충돌한 PR에서는 `check`가 돌지 않는다). 뒤처지기만 했으면 필수 체크가 모두 통과한 뒤에 갱신한다. 위험도 높음 PR은 제작자 승인 뒤에 갱신한다(`risk-gate`가 승인 대기면 뒤처져도 두고 기다린다). 검증자가 수정을 요청했거나 판정 중일 때 갱신하면 승인을 이어받지 못해 판정이 한 번 더 돈다. runner도 이 순서로 한다.
 - **rebase하지 않는다.** 이미 push한 브랜치를 rebase하면 원격 갱신에 force push가 필요하고, R14가 막는다. squash 병합이라 PR의 병합 커밋은 main 이력에 남지 않는다.
 - 이미 로컬에서 rebase했다면 원격 이력을 부모로 연결한 뒤 일반 push한다. 트리는 rebase 결과 그대로다.
   ```bash

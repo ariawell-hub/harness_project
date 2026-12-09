@@ -49,6 +49,24 @@ test('describePr: 상태별로 무엇을 기다리는지와 누가 풀어야 하
   assert.match(describePr(pr()), /병합 대기/);
   // 충돌·뒤처짐이 체크 상태보다 먼저다(봇이 먼저 풀어야 체크가 다시 돈다)
   assert.match(describePr(pr({ mergeState: 'DIRTY', checks: 'pending' })), /충돌/);
+  // 뒤처졌어도 risk-gate만 실패면 승인 대기다: 위험도 높음 PR은 승인 뒤에 갱신한다(ADR-0008 F3)
+  const waiting = describePr(
+    pr({ mergeState: 'BEHIND', checks: 'failure', failingChecks: ['risk-gate'] }),
+  );
+  assert.match(waiting, /승인 대기.*제작자.*뒤처짐은 승인 뒤에 갱신한다/);
+  assert.doesNotMatch(waiting, /갱신해야 한다/);
+  const draft = describePr(
+    pr({ mergeState: 'BEHIND', checks: 'failure', failingChecks: ['risk-gate'], isDraft: true }),
+  );
+  assert.match(draft, /초안\(risk-gate는 승인 대기\).*뒤처짐은 승인 뒤에 갱신한다/);
+  // 다른 체크가 함께 실패했거나 실패가 없으면 지금 글 그대로다
+  assert.match(
+    describePr(
+      pr({ mergeState: 'BEHIND', checks: 'failure', failingChecks: ['check', 'risk-gate'] }),
+    ),
+    /뒤처.*갱신해야 한다/,
+  );
+  assert.match(describePr(pr({ mergeState: 'BEHIND', checks: 'success' })), /뒤처.*갱신해야 한다/);
 });
 
 test('stopMessage: 열린 PR이 없으면 null, 있으면 PR마다 한 줄', () => {

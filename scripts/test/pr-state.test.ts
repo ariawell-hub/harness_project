@@ -21,6 +21,7 @@ import {
 } from '../lib/github.ts';
 import {
   classifyPr,
+  describeVerdict,
   gatesMissing,
   requiredStates,
   type RequiredState,
@@ -240,10 +241,18 @@ test('classifyPr 7·8: review/*·review-ledger 실패는 review, error 상태는
   assert.equal(classify({ 'risk-gate': 'error' }).kind, 'infra-error');
 });
 
-test('classifyPr 9·10·11: 뒤처짐은 behind(risk-gate만 실패여도), risk-gate만 실패면 approval, 그 밖은 ready', () => {
+test('classifyPr 9·10·11: risk-gate만 실패면 뒤처져도 approval(승인 뒤에 갱신한다), 그 밖의 뒤처짐은 behind, 나머지는 ready', () => {
   assert.equal(classify({}, { behind: true }).kind, 'behind');
-  assert.equal(classify({ 'risk-gate': 'failure' }, { behind: true }).kind, 'behind');
+  // 위험도 높음 PR은 제작자 승인 뒤에만 갱신한다: main 병합만 더한 갱신은 승인이 유지된다(ADR-0008 F3)
+  assert.equal(classify({ 'risk-gate': 'failure' }, { behind: true }).kind, 'approval');
+  assert.equal(classify({ 'risk-gate': 'success' }, { behind: true }).kind, 'behind');
   assert.equal(classify({ 'risk-gate': 'failure' }).kind, 'approval');
+  // 앞선 판단이 먼저다: 수정 요청이 함께 있으면 review
+  assert.equal(
+    classify({ 'risk-gate': 'failure', 'review/claude': 'failure' }, { behind: true }).kind,
+    'review',
+  );
+  assert.match(describeVerdict({ kind: 'approval' }), /승인 뒤에 갱신/);
   assert.equal(classify().kind, 'ready');
   // 수정 요청 상태의 뒤처진 PR은 갱신하지 않는다(승인을 이어받지 못한다)
   assert.equal(classify({ 'review/claude': 'failure' }, { behind: true }).kind, 'review');
