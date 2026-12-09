@@ -171,6 +171,15 @@ test('update-turn: PR 조회가 옛 head를 주면(새 head가 push됐다) 옛 h
     const late: GitHubPort = Object.create(x.gh, { findPRByBranch: { value: () => stale } });
     assert.equal(at(late), 1, '옛 head는 필수 체크를 통과했지만 원격 브랜치는 새 head다');
     assert.equal(x.tip(), '');
+    // main만 받도록 설정한 클론에는 작업 브랜치의 추적 ref가 없다. 그래도 원격 브랜치와 견준다
+    sh(
+      'git',
+      ['config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main'],
+      x.fx.root,
+    );
+    sh('git', ['update-ref', '-d', `refs/remotes/origin/${x.t.branch}`], x.fx.root);
+    assert.equal(at(late), 1, '추적 ref가 없어도 옛 head의 체크로 잡지 않는다');
+    assert.equal(x.tip(), '');
     // PR에 새 head가 반영돼도 그 head의 필수 체크를 기다린다
     assert.equal(at(x.gh), 1, '새 head는 필수 체크가 아직 없다');
     assert.equal(x.tip(), '');
@@ -255,6 +264,11 @@ test('update-turn: main 체크아웃과 열린 PR이 없는 브랜치에서는 �
     const closed = x.run();
     assert.equal(closed.code, 1, closed.out);
     assert.match(closed.out, /열린 PR이 없다/);
+    // 아직 push하지 않은 브랜치도 같다
+    sh('git', ['switch', '-q', '-c', 'feat/20261209-not-pushed'], x.t.worktree);
+    const local = x.run();
+    assert.equal(local.code, 1, local.out);
+    assert.match(local.out, /열린 PR이 없다/);
     assert.equal(x.tip(), '');
   } finally {
     x.fx.cleanup();

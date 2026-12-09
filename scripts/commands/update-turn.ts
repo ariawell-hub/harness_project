@@ -36,14 +36,9 @@ export function updateTurn(
   const cfg = loadConfig(info.root);
   const gh = o.github ?? getGitHub(info.root);
   const { remote, defaultBranch } = cfg.github;
-  // 뒤처짐과 PR head는 로컬의 원격 추적 브랜치로 본다. PR을 조회하기 전에 최신으로 받는다
-  if (!o.release && !o.status) {
-    const fetched = gitTry(['fetch', '--quiet', remote], info.root);
-    if (!fetched.ok)
-      return refuse(`원격(${remote}) fetch 실패: ${fetched.stderr.trim().split('\n')[0]}`);
-  }
-  const pr = gh.findPRByBranch(info.branch);
-  if (!pr || pr.state !== 'open') return refuse(`브랜치 ${info.branch}의 열린 PR이 없다`);
+  const noPr = `브랜치 ${info.branch}의 열린 PR이 없다`;
+  let pr = gh.findPRByBranch(info.branch);
+  if (pr?.state !== 'open') return refuse(noPr);
   const prOpen = prOpenIn(gh);
   const me = { pr: pr.number, owner: o.worker, now: Date.now() };
 
@@ -69,9 +64,19 @@ export function updateTurn(
     return 0;
   }
 
-  // push한 head가 PR에 아직 반영되지 않았으면 옛 head의 체크로 판단하지 않는다(runner와 같다, 4.5절)
-  const pushed = revParse(`${remote}/${info.branch}`, info.root);
-  if (!pr.headSha || (pushed && pushed !== pr.headSha))
+  // 뒤처짐과 PR head는 로컬의 원격 추적 브랜치로 본다. 최신으로 받은 뒤 PR을 다시 조회한다.
+  // 두 브랜치를 이름으로 받는다: 설정된 refspec이 main만 받는 클론에도 작업 브랜치의 추적 ref가 생긴다
+  const specs = [defaultBranch, info.branch].map(
+    (b) => `+refs/heads/${b}:refs/remotes/${remote}/${b}`,
+  );
+  const fetched = gitTry(['fetch', '--quiet', remote, ...specs], info.root);
+  if (!fetched.ok)
+    return refuse(`원격(${remote}) fetch 실패: ${fetched.stderr.trim().split('\n')[0]}`);
+  pr = gh.findPRByBranch(info.branch);
+  if (pr?.state !== 'open') return refuse(noPr);
+  // push한 head가 PR에 아직 반영되지 않았으면 옛 head의 체크로 판단하지 않는다(4.5절)
+  const pushed = revParse(`refs/remotes/${remote}/${info.branch}`, info.root);
+  if (!pr.headSha || pushed !== pr.headSha)
     return refuse(
       `PR #${pr.number}의 head(${pr.headSha.slice(0, 12) || '?'})가 원격 브랜치(${pushed?.slice(0, 12) ?? '?'})와 다르다. push한 커밋이 PR에 반영되고 필수 체크가 끝난 뒤 다시 실행하라`,
     );
