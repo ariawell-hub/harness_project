@@ -319,6 +319,33 @@ test('runner: 뒤처진 PR은 필수 체크가 모두 success일 때만 갱신�
   }
 });
 
+test('runner: 위험도 높음 PR은 승인을 기다리는 동안 뒤처져도 갱신하지 않고, 승인 뒤에 갱신한다(ADR-0008 F3)', async () => {
+  const t = setup();
+  try {
+    const pr = await openPr(t);
+    const head = pr.head();
+    advanceRemote(t.fx, 'other.txt', 'main moves\n');
+    t.patchPr((p) => (p.autoMerge = false));
+    // 승인 대기(risk-gate만 실패): 승인 요청이 먼저고 갱신하지 않는다
+    setAll(t, head, { 'risk-gate': 'failure' });
+    assert.equal(pick(t.fx.root).task.kind, 'request-approval');
+    await run(t.fx.root);
+    assert.equal(pr.head(), head, '승인 대기 중에는 갱신하지 않는다');
+    // 승인 요청 표시가 있으면 기다린다(갱신도 하지 않는다)
+    assert.equal(pick(t.fx.root).task.kind, 'idle');
+    await run(t.fx.root);
+    assert.equal(pr.head(), head);
+    // 제작자가 승인하면(risk-gate success) 뒤처짐을 갱신한다
+    t.gh.setCheck(head, { context: 'risk-gate', creator: BOT });
+    const p = pick(t.fx.root);
+    assert.equal(p.task.kind, 'update');
+    await run(t.fx.root);
+    assert.notEqual(pr.head(), head);
+  } finally {
+    t.fx.cleanup();
+  }
+});
+
 test('runner: 충돌(DIRTY)로 표시된 PR은 다른 체크와 관계없이 바로 갱신한다', async () => {
   const t = setup();
   try {
