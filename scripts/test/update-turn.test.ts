@@ -5,11 +5,13 @@ import { chmodSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { ConfigError, loadConfig, type HarnessConfig } from '../lib/config.ts';
+import type { GitHubPort, PullRequest } from '../lib/github.ts';
 import {
   TURN_BRANCH,
   acquireTurn,
   advance,
   isStale,
+  prOpenIn,
   readTurn,
   releaseStaleTurn,
   releaseTurn,
@@ -215,6 +217,31 @@ test('조회 장애: 원격 주소가 틀리면 읽기는 예외이고, 잡기�
   assert.match(r.ok ? '' : r.reason, /갱신 차례/);
   assert.throws(() => releaseTurn(t.b, cfg, { pr: 7, owner: 'w', now: NOW }), /갱신 차례/);
   assert.equal(tipOf(t.remote), tip);
+});
+
+test('잡으려는 PR이 더 열려 있지 않으면 차례를 주지 않는다(이미 쥐었어도)', () => {
+  const t = setup();
+  const closed = (n: number) => n !== 7;
+  const r = take(t.a, 7, NOW, closed);
+  assert.equal(r.ok, false);
+  assert.match(r.ok ? '' : r.reason, /PR #7이 닫혔거나/);
+  assert.equal(tipOf(t.remote), null);
+  take(t.a, 7);
+  const tip = tipOf(t.remote);
+  assert.equal(take(t.a, 7, NOW + MIN, closed).ok, false);
+  assert.equal(tipOf(t.remote), tip);
+});
+
+test('prOpenIn: 판단한 PR은 열려 있고 head도 같아야 한다. 다른 PR은 열려 있기만 하면 된다', () => {
+  const of = (number: number, state: string, headSha: string) =>
+    ({ number, state, headSha }) as PullRequest;
+  let prs = [of(7, 'open', 'aaa'), of(8, 'open', 'bbb'), of(9, 'merged', 'ccc')];
+  const gh = { getPR: (n: number) => prs.find((p) => p.number === n) ?? null } as GitHubPort;
+  const is = prOpenIn(gh, of(7, 'open', 'aaa'));
+  assert.deepEqual([7, 8, 9, 10].map(is), [true, true, false, false]);
+  prs = [of(7, 'open', 'new'), of(8, 'open', 'new')];
+  assert.deepEqual([7, 8].map(is), [false, true]);
+  assert.equal(prOpenIn(gh)(7), true, '판단한 PR을 주지 않으면 열려 있는지만 본다');
 });
 
 test('쥔 PR의 상태를 조회하지 못하면 넘겨받지 않는다', () => {

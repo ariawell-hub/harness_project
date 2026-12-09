@@ -68,6 +68,7 @@ function release(x: Ctx): number {
 
 /**
  * 원격을 최신으로 받은 뒤 PR을 한 번만 조회하고, 그 PR의 head와 체크로 판단해 그 번호로 차례를 잡는다.
+ * 잡기 직전에 그 PR이 그대로인지(열려 있고 head가 같은지) 다시 본다(`acquireTurn`의 `prOpen`).
  * 뒤처짐과 PR head는 로컬의 원격 추적 브랜치로 본다
  */
 function take(x: Ctx): number {
@@ -102,7 +103,7 @@ function take(x: Ctx): number {
       `PR #${pr.number}은 지금 차례를 잡지 않는다: ${next}\n분류: ${describeVerdict(verdict)}`,
     );
   }
-  const o = { pr: pr.number, owner: x.worker, now: Date.now(), prOpen: prOpenIn(gh) };
+  const o = { pr: pr.number, owner: x.worker, now: Date.now(), prOpen: prOpenIn(gh, pr) };
   const t = acquireTurn(info.root, cfg, o);
   if (!t.ok) {
     const at = Date.parse(t.holder?.at ?? '');

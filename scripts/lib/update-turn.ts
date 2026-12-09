@@ -6,7 +6,7 @@
 // fast-forward가 아니라 거부되므로, 읽은 끝이 그대로일 때만 바뀐다(비교 후 교체).
 import type { HarnessConfig } from './config.ts';
 import { git, gitTry, identityEnv, revParse } from './git.ts';
-import type { GitHubPort } from './github.ts';
+import type { GitHubPort, PullRequest } from './github.ts';
 
 export const TURN_BRANCH = 'update-turn';
 const TURN_REF = `refs/heads/${TURN_BRANCH}`;
@@ -72,8 +72,14 @@ export function readTurn(cwd: string, remote: string): Turn {
   throw new Error(`원격(${remote})의 갱신 차례를 받지 못했다: ${why}`);
 }
 
-/** 쥔 PR이 열려 있는지 GitHub에서 본다(낡은 차례 판단용). 조회 실패는 예외다 */
-export const prOpenIn = (gh: GitHubPort) => (pr: number) => gh.getPR(pr)?.state === 'open';
+/**
+ * PR이 열려 있는지 GitHub에서 보는 함수를 만든다(낡은 차례 판단, 잡기 직전 확인). 조회 실패는 예외다.
+ * `judged`: 갱신하기로 판단한 PR. 그 PR은 판단한 뒤 head가 바뀌어도 false다
+ */
+export const prOpenIn = (gh: GitHubPort, judged?: PullRequest) => (n: number) => {
+  const pr = gh.getPR(n);
+  return pr?.state === 'open' && (n !== judged?.number || pr.headSha === judged.headSha);
+};
 
 /** 낡은 차례인가: 쥔 지 `ttlMin`분이 지났거나, 쥔 PR이 열려 있지 않거나, 번호·시각을 읽지 못했다 */
 export function isStale(
@@ -109,7 +115,8 @@ export type AcquireResult =
 
 /**
  * 이 PR의 갱신 차례를 잡는다. 이미 쥐었으면 그대로 두고(낡았으면 시각을 새로 쓴다), 비었거나 낡았으면 잡는다.
- * 다른 PR이 낡지 않은 차례를 쥐었거나 원격을 읽고 쓸 수 없으면 잡지 못한다. 예외를 던지지 않는다
+ * 다른 PR이 낡지 않은 차례를 쥐었거나, 이 PR이 더 열려 있지 않거나(`prOpen`), 원격을 읽고 쓸 수 없으면 잡지 못한다.
+ * 예외를 던지지 않는다
  */
 export function acquireTurn(
   cwd: string,
@@ -124,11 +131,17 @@ export function acquireTurn(
       const turn = readTurn(cwd, remote);
       holder = turn.holder;
       const mine = holder?.pr === o.pr;
-      const prOpen = (n: number) => n === o.pr || o.prOpen(n);
-      if (holder && !isStale(holder, o.now, cfg.limits.updateTurnMin, prOpen)) {
-        if (mine) return { ok: true, stale: null };
-        return { ok: false, holder, reason: `PR #${holder.pr}이 갱신 차례를 쥐고 있다` };
-      }
+      const fresh = holder && !isStale(holder, o.now, cfg.limits.updateTurnMin, o.prOpen);
+      if (fresh && !mine)
+        return { ok: false, holder, reason: `PR #${holder?.pr}이 갱신 차례를 쥐고 있다` };
+      // 판단한 뒤 닫힌 PR에 차례를 주면 다른 작업자가 바로 넘겨받아 둘이 함께 갱신한다. 잡기 직전에 다시 본다
+      if (!o.prOpen(o.pr))
+        return {
+          ok: false,
+          holder: null,
+          reason: `PR #${o.pr}이 닫혔거나 판단한 뒤 head가 바뀌었다. 상태를 다시 확인하라`,
+        };
+      if (fresh) return { ok: true, stale: null };
       if (advance(cwd, remote, turn.tip, turnMessage(o)))
         return { ok: true, stale: mine ? null : holder };
     }

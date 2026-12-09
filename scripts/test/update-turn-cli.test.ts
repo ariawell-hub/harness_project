@@ -192,27 +192,48 @@ test('update-turn: PR 조회가 옛 head를 주면(새 head가 push됐다) 옛 h
   }
 });
 
-test('update-turn: 실행하는 사이 같은 브랜치의 PR이 새 PR로 바뀌어도, 판단한 PR의 번호로만 차례를 잡는다', async () => {
+test('update-turn: PR을 조회한 뒤 그 PR이 닫히거나 head가 바뀌면 원격을 바꾸지 않고 1이다', async () => {
   const x = await setup();
   try {
-    let judged = 0;
-    const github: GitHubPort = Object.create(x.gh, {
-      findPRByBranch: {
-        value: (b: string) => {
-          const pr = x.gh.findPRByBranch(b)!;
-          // 첫 조회 바로 뒤에 그 PR이 닫히고 같은 브랜치로 새 PR이 열린다
-          if (judged === 0) {
-            x.patchPr(pr.number, { state: 'closed' });
-            x.gh.createPR({ head: b, base: 'main', title: 'again', body: '' });
-          }
-          judged = pr.number;
-          return pr;
+    // 명령이 PR을 조회한 바로 뒤에 `change`가 일어난다
+    const race = (change: (pr: number) => void) => {
+      const github: GitHubPort = Object.create(x.gh, {
+        findPRByBranch: {
+          value: (b: string) => {
+            const pr = x.gh.findPRByBranch(b)!;
+            change(pr.number);
+            return pr;
+          },
         },
-      },
-    });
-    const o = { release: false, status: false, worker: 'w', github };
-    assert.equal(updateTurn(x.t.worktree, o), 0);
-    assert.match(x.subject(), new RegExp(`^turn #${judged} by w at `));
+      });
+      return updateTurn(x.t.worktree, { release: false, status: false, worker: 'w', github });
+    };
+    const before = x.head;
+    const push = () => {
+      write(x.t.worktree, 'note.txt', 'y\n');
+      commitAll(x.t.worktree, 'more');
+      sh('git', ['push', '-q', 'origin', x.t.branch], x.t.worktree);
+    };
+    assert.equal(race(push), 1, '새 head가 push됐다');
+    assert.notEqual(x.gh.findPRByBranch(x.t.branch)!.headSha, before);
+    assert.equal(x.tip(), '');
+    const head = sh('git', ['rev-parse', 'HEAD'], x.t.worktree);
+    x.gh.setCheck(head, { context: 'check', kind: 'check-run', appId: 15368 });
+    x.gh.setCheck(head, { context: 'risk-gate', creator: BOT });
+    const reopen = (n: number) => {
+      x.patchPr(n, { state: 'closed' });
+      x.gh.createPR({ head: x.t.branch, base: 'main', title: 'again', body: '' });
+    };
+    assert.equal(race(reopen), 1, '그 PR이 닫히고 같은 브랜치로 새 PR이 열렸다');
+    assert.equal(x.tip(), '');
+    // 바뀌지 않으면 새 PR의 번호로 잡는다
+    assert.equal(
+      race(() => {}),
+      0,
+    );
+    const n = x.gh.findPRByBranch(x.t.branch)!.number;
+    assert.notEqual(n, x.pr);
+    assert.match(x.subject(), new RegExp(`^turn #${n} by w at `));
   } finally {
     x.fx.cleanup();
   }

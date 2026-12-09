@@ -1217,7 +1217,7 @@ async function doUpdate(ctx: Ctx, l: LocalPlan): Promise<'ok' | 'env' | 'fail'> 
       pr: l.pr.number,
       owner: ctx.o.worker,
       now: Date.now(),
-      prOpen: prOpenIn(ctx.gh),
+      prOpen: prOpenIn(ctx.gh, l.pr),
     });
     if (!t.ok) {
       // 다른 PR을 기다리는 것은 실패가 아니라 환경 대기다
