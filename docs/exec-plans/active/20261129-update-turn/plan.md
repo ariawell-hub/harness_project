@@ -2,7 +2,7 @@
 id: 20261129-update-turn
 issue: 276 # GitHub Issue 번호
 type: feat # 브랜치 접두어: feat | fix | chore | docs | refactor | test
-status: completed # draft | active | blocked | completed | abandoned
+status: active # draft | active | blocked | completed | abandoned
 size: medium # small | medium | large (4.3절)
 risk: high # low | normal | high (10.1절)
 author: claude-code # claude-code | codex | <사람>
@@ -135,6 +135,7 @@ main 병합 갱신 head가 B2 기간(2026-11-25~28) PR head 금액의 34%($5.41,
 - 2026-12-09T10:41:55+09:00 step1 재작업: 구현 판정 1라운드(head d3246df)의 지적 F1~F3을 고친다
 - 2026-12-09T11:01:38+09:00 step1 재작업: 구현 판정 2라운드(head d8acde5)의 열린 지적 F2를 고친다
 - 2026-12-09T11:21:55+09:00 step1 재작업: 구현 판정 3라운드(head 43c70b1)의 열린 지적 F4를 고친다
+- 2026-12-09T11:39:46+09:00 step1 재작업: 구현 판정 4라운드(head c032b49)의 열린 지적 F5를 고친다
 
 ## 의사결정 로그
 
