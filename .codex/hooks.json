@@ -6,8 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node scripts/hooks/guard.ts",
-            "commandWindows": "node scripts/hooks/guard.ts ; if (-not $?) { exit 2 } # || exit 2"
+            "command": "node scripts/hooks/guard.ts"
           }
         ]
       }
