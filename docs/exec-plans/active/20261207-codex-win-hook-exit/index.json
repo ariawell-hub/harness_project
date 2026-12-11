@@ -4,8 +4,7 @@
     {
       "step": 0,
       "name": "windows-exit",
-      "status": "completed",
-      "completed_at": "2026-12-11T18:54:38+09:00"
+      "status": "in_progress"
     }
   ]
 }

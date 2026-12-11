@@ -2,7 +2,7 @@
 id: 20261207-codex-win-hook-exit
 issue: 289 # GitHub Issue 번호
 type: feat # 브랜치 접두어: feat | fix | chore | docs | refactor | test
-status: completed # draft | active | blocked | completed | abandoned
+status: active # draft | active | blocked | completed | abandoned
 size: medium # small | medium | large (4.3절)
 risk: high # low | normal | high (10.1절)
 author: claude-code # claude-code | codex | <사람>
@@ -78,6 +78,8 @@ Windows의 Codex 세션에서도 L1 훅(`scripts/hooks/guard.ts`)의 차단이 C
 - 2026-12-07 구현: 테스트를 먼저 썼다. `commandWindows`를 넣기 전 `.codex/hooks.json`에서 설정 테스트가 실패했고, 넣은 뒤 통과했다. 이 Mac에는 `pwsh`가 없어 PowerShell 4건은 건너뛰었다(CI와 제작자 Windows PC에서 돈다). 이 Mac의 Codex 세션이 R14로 막는 것을 확인했다.
 - 2026-12-11 Windows 확인(수용 기준 5): 제작자 Windows PC에서 이 브랜치 `1bbed5a`로 테스트 9건이 건너뜀 없이 통과했고, 대화형 Codex 세션이 R14로 막았다("검증 방법과 결과"). 결과를 ADR-0002·ADR-0005·TD-14에 적었다.
 - 2026-12-11 main 병합: PR이 뒤처진 사이 main이 이 PR의 파일(ADR-0005, 기술 부채 표)을 바꿔, 승인을 요청하기 전에 `origin/main`을 병합했다(절차서 5절 "승인 요청 전 조건". 갱신 차례 없이). 충돌은 없었다.
+
+- 2026-12-11T19:08:06+09:00 step0 재작업: F5(P1: AC가 완료 뒤 옮겨진 계획의 active/ 경로를 읽는다) — 선례(20261121-owner-accept-p1의 F6)대로 AC를 고쳐 계획 검증을 다시 받는다
 
 ## 의사결정 로그
 
