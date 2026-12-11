@@ -34,9 +34,9 @@
 ```bash
 node --test scripts/test/codex-hook.test.ts
 node --test scripts/test/guard.test.ts
-grep -qE '^- Windows 테스트: 20[0-9]{2}-[0-9]{2}-[0-9]{2}, .*tests 9, pass 9, fail 0, skipped 0' docs/exec-plans/active/20261207-codex-win-hook-exit/plan.md
-grep -qE '^- Windows Codex 세션: 20[0-9]{2}-[0-9]{2}-[0-9]{2}, .*R14로 막힘' docs/exec-plans/active/20261207-codex-win-hook-exit/plan.md
-grep -qE '^- macOS Codex 세션: 20[0-9]{2}-[0-9]{2}-[0-9]{2}, .*R14로 막힘' docs/exec-plans/active/20261207-codex-win-hook-exit/plan.md
+p=$(ls -d docs/exec-plans/active/20261207-codex-win-hook-exit docs/exec-plans/completed/20261207-codex-win-hook-exit 2>/dev/null | head -n 1) && test -f "$p/plan.md" && grep -qE '^- Windows 테스트: 20[0-9]{2}-[0-9]{2}-[0-9]{2}, .*tests 9, pass 9, fail 0, skipped 0' "$p/plan.md"
+p=$(ls -d docs/exec-plans/active/20261207-codex-win-hook-exit docs/exec-plans/completed/20261207-codex-win-hook-exit 2>/dev/null | head -n 1) && test -f "$p/plan.md" && grep -qE '^- Windows Codex 세션: 20[0-9]{2}-[0-9]{2}-[0-9]{2}, .*R14로 막힘' "$p/plan.md"
+p=$(ls -d docs/exec-plans/active/20261207-codex-win-hook-exit docs/exec-plans/completed/20261207-codex-win-hook-exit 2>/dev/null | head -n 1) && test -f "$p/plan.md" && grep -qE '^- macOS Codex 세션: 20[0-9]{2}-[0-9]{2}-[0-9]{2}, .*R14로 막힘' "$p/plan.md"
 grep -qxF -- '## Windows의 Codex 훅 (Issue #289)' docs/decisions/ADR-0002-codex-hooks-sandbox.md
 grep -qxF -- '- 셸 선택(소스로 확인): Codex는 훅 명령을 세션 셸로 실행한다(태그 `rust-v0.172.0`, `core/src/session/mod.rs`의 `build_hooks_config`). Windows의 세션 셸은 PowerShell이고 없으면 cmd다(`shell-command/src/shell_detect.rs`의 `default_user_shell_from_path`). PowerShell이면 `<PowerShell> -NoProfile -Command <명령>`으로(`core/src/shell.rs`의 `derive_exec_args`), cmd이거나 세션 셸을 모르면 `cmd.exe /c "<명령>"`으로 실행한다(`hooks/src/engine/command_runner.rs`의 `build_command`).' docs/decisions/ADR-0002-codex-hooks-sandbox.md
 grep -qxF -- '- 막는 조건(소스로 확인): PreToolUse는 종료 코드가 2이고 stderr가 비어 있지 않을 때, 또는 종료 코드가 0이고 stdout이 거부 JSON일 때만 막는다(`hooks/src/events/pre_tool_use.rs`의 `parse_completed`). PowerShell의 `-Command`는 훅의 종료 코드 2를 1로 바꾸고, 종료 코드 1은 막지 않는다.' docs/decisions/ADR-0002-codex-hooks-sandbox.md
