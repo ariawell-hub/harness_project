@@ -1,4 +1,0 @@
-{
-  "plan": "20261207-codex-win-hook-exit",
-  "steps": [{ "step": 0, "name": "windows-exit", "status": "pending" }]
-}
