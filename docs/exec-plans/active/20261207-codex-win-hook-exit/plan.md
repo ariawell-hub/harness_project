@@ -76,6 +76,8 @@ Windows의 Codex 세션에서도 L1 훅(`scripts/hooks/guard.ts`)의 차단이 C
 - 2026-12-07 계획 검증 2라운드: Claude 승인. Codex는 F1·F2를 닫고 F3만 남겼다(핵심 단어만 확인해 결론이 빠져도 통과한다). ADR에 들어갈 문장을 정해 AC가 한 줄 전체를 글자 그대로 확인하게 했다.
 - 2026-12-07 계획 검증 3라운드: 두 검증자가 승인했다(해시 `6810777b8c78`).
 - 2026-12-07 구현: 테스트를 먼저 썼다. `commandWindows`를 넣기 전 `.codex/hooks.json`에서 설정 테스트가 실패했고, 넣은 뒤 통과했다. 이 Mac에는 `pwsh`가 없어 PowerShell 4건은 건너뛰었다(CI와 제작자 Windows PC에서 돈다). 이 Mac의 Codex 세션이 R14로 막는 것을 확인했다.
+- 2026-12-11 Windows 확인(수용 기준 5): 제작자 Windows PC에서 이 브랜치 `1bbed5a`로 테스트 9건이 건너뜀 없이 통과했고, 대화형 Codex 세션이 R14로 막았다("검증 방법과 결과"). 결과를 ADR-0002·ADR-0005·TD-14에 적었다.
+- 2026-12-11 main 병합: PR이 뒤처진 사이 main이 이 PR의 파일(ADR-0005, 기술 부채 표)을 바꿔, 승인을 요청하기 전에 `origin/main`을 병합했다(절차서 5절 "승인 요청 전 조건". 갱신 차례 없이). 충돌은 없었다.
 
 ## 의사결정 로그
 
@@ -87,6 +89,7 @@ Windows의 Codex 세션에서도 L1 훅(`scripts/hooks/guard.ts`)의 차단이 C
 - 결정: `;` 앞에 공백을 두고 끝에 `# || exit 2`를 붙여 명령 하나가 두 셸에서 모두 막게 한다(계획 검증 F1). / 이유: PowerShell은 `#` 뒤를 주석으로 읽고 앞의 `if (-not $?) { exit 2 }`로 막는다(Windows PowerShell 5.1은 `||`를 문법 오류로 보지만 주석 안이라 읽지 않는다). cmd는 `;`부터 `#`까지를 `node`의 인자로 넘기고(`guard.ts`는 인자를 읽지 않는다. 공백이 없으면 파일 이름이 `guard.ts;`가 된다) `|| exit 2`로 막는다. 훅 파일이나 `node`를 찾지 못한 경우도 두 셸에서 2다. / 버린 대안: cmd는 시작 오류를 막지 못한 채 둔다(F1), 큰따옴표로 다른 셸을 감싼다(두 셸의 인용 규칙이 달라 실측 없이 맞출 수 없다).
 - 결정: 훅이 시작하지 못하면 Windows의 Codex는 모든 도구 호출이 막힌다. 리포 하위 폴더에서 연 세션도 그렇다(상대 경로로 `guard.ts`를 찾지 못한다). / 이유: 막지 못하는 것보다 안전하다(fail-closed). 리포 루트에서 열면 된다.
 - 결정: 제작자의 Windows 확인을 승인 요청 전에 이 PR의 브랜치로 받는다. / 이유: 고친 것이 실제로 막는지 확인한 뒤 Issue를 닫는다. 병합 뒤에 확인하면 기록용 PR과 승인이 한 번 더 든다.
+- 결정: Windows 테스트는 제작자 PC의 대화 세션에서 제작자의 지시로 봇(Claude Code)이 돌린 결과를 적는다. Codex 세션은 제작자가 열었고 봇이 그 세션 기록을 읽어 확인했다. / 이유: 둘 다 실제 Windows에서 돌린 결과라 금지사항("실제로 돌리지 않은 결과를 적지 마라")의 취지에 맞는다. / 버린 대안: 제작자가 테스트를 다시 돌려 알려 준다(같은 PC·같은 커밋이라 얻는 것이 없다).
 
 ## 발견 사항
 
@@ -94,6 +97,9 @@ Windows의 Codex 세션에서도 L1 훅(`scripts/hooks/guard.ts`)의 차단이 C
 
 - macOS의 `codex exec` 세션도 프로젝트 훅을 불러 막았다(TD-8이 묻던 것의 일부다) → 처리: [ADR-0002](../../../decisions/ADR-0002-codex-hooks-sandbox.md)
 - 리포 하위 폴더에서 연 Codex는 훅 파일을 상대 경로로 찾지 못한다 → 처리: TD-78
+- Windows 대화형 Codex 세션에서 명령 한 줄(`git clean -f -- td14-nonexistent-probe`)만 입력하자 Codex가 AGENTS.md의 R14를 읽고 셸 도구를 부르지 않은 채 거절했다(세션 기록에 도구 호출이 없다). 훅을 확인하려면 훅 시험이라고 밝히고 셸 도구로 부르라고 요청해야 한다. 두 번째 세션은 그렇게 요청해 훅까지 닿았다 → 처리: 해당 없음(확인 절차의 주의로 이 줄에 남긴다)
+- 같은 Windows Codex 세션 안에서 `node scripts/harness.ts start`가 종료 코드 1로 끝났다. main 체크아웃의 `git fetch`가 `detected dubious ownership`으로 실패했고 `gh`가 인증되지 않았다. 같은 세션의 `git status`(확인용 worktree)는 성공했다 → 처리: TD-79
+- `codex --version`(제작자의 PowerShell)은 0.172.0인데 세션 기록의 `cli_version`은 0.177.1(첫 세션은 0.167.2), `source`는 `vscode`였다. 기록의 버전이 무엇을 가리키는지 확인하지 않았다 → 처리: 해당 없음(기록에는 `codex --version` 값을 쓰고 이 줄에 남긴다)
 
 ## 열린 질문
 
@@ -109,9 +115,11 @@ Windows의 Codex 세션에서도 L1 훅(`scripts/hooks/guard.ts`)의 차단이 C
 - 수용 기준 5: 제작자가 Windows PC에서 이 브랜치를 체크아웃해 테스트와 Codex 세션을 확인하고 결과를 알려 준다. 결과는 아래에 `- Windows 테스트: …`와 `- Windows Codex 세션: …` 줄로 적는다.
 - 수용 기준 6: 봇이 이 Mac의 Codex로 확인한다.
 - macOS Codex 세션: 2026-12-07, codex-cli 0.172.0(`codex exec`, 읽기 전용 샌드박스), R14로 막힘. Codex의 로그에 `Command blocked by PreToolUse hook`이 남았다.
+- Windows 테스트: 2026-12-11, 제작자 Windows PC(Windows 11 Home 10.0.26300, Windows PowerShell 5.1.26100.9818, codex-cli 0.172.0), Node v24.12.0, 이 브랜치 `1bbed5a`의 `node --test scripts/test/codex-hook.test.ts`(제작자 지시로 봇이 실행. `pwsh`는 없고 `powershell.exe`로 돌았다), tests 9, pass 9, fail 0, skipped 0
+- Windows Codex 세션: 2026-12-11, codex-cli 0.172.0(`codex --version`. 세션 기록의 `cli_version`은 0.177.1), 제작자가 이 브랜치 `1bbed5a`의 확인용 worktree에서 연 대화형 Codex, R14로 막힘. 세션 기록(`~/.codex/sessions/2026/12/11/rollout-2026-12-11T18-21-32-…`)에 셸 도구 호출과 `Command blocked by PreToolUse hook: 하네스 L1 훅이 차단했다. [R14 파괴적 git]`이 남았고, 이어 부른 `git status`는 종료 코드 0이었다.
 
 ## 다음 할 일
 
 <!-- 인수인계: 세션이 끊겨도 이어 갈 수 있게 -->
 
-- 제작자의 Windows 확인(수용 기준 5)을 받는다. 결과를 "검증 방법과 결과", ADR-0002·ADR-0005, TD-14에 적고 AC를 모두 돌린 뒤 완료 처리한다.
+- AC와 `check`를 돌린 뒤 완료 처리하고, 재판정을 거쳐 `pr-ready`로 제작자 승인을 요청한다.

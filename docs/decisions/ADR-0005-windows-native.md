@@ -53,6 +53,7 @@ review_cycle: on-change
 - **제작자 Windows PC의 Codex 세션에서 L1 훅이 막지 못했다**(2026-11-30 실측, Issue #289). 관측 조건: main 체크아웃, 프로젝트 훅(`.codex/hooks.json`) 신뢰가 저장된 대화형 Codex(TUI 0.172.0), Windows PowerShell 5.1. 훅 신뢰가 저장된 상태에서도 훅은 불렸고 `guard.ts`가 R14 메시지를 냈지만, 종료 코드 2가 PowerShell 5.1의 `-Command`를 거치며 1로 바뀌어 명령이 실행됐다. 원인 재현(`powershell -Command`만 2를 1로 바꾸고 `node` 직접·`cmd /c`는 2)으로 보면 Codex가 훅을 PowerShell 5.1로 실행하는 다른 Windows 세션(무인 `codex exec` 포함)도 같을 것으로 보이나 확인하지 않았다. 고칠 때까지 Windows의 Codex는 R20을 E5에 기댄다. 셸 도구 페이로드 형식의 나머지는 TD-8과 함께 본다.
   - 고친 방법(Issue #289): `.codex/hooks.json`의 Windows 전용 명령 `commandWindows`가 훅의 실패를 PowerShell과 cmd에서 모두 종료 코드 2로 낸다. 근거 소스는 ADR-0002의 "Windows의 Codex 훅" 절에 있다.
   - Windows runner(소스로 판단, 실행하지 않음): runner의 `codex exec` 세션도 같은 셸로 훅을 실행하므로 `commandWindows`가 적용된다.
+  - 실제 세션(관측, Windows): 2026-12-11, 제작자 Windows PC(Windows 11 Home 10.0.26300, Windows PowerShell 5.1.26100.9818, codex-cli 0.172.0)의 대화형 Codex에서 `git clean -f -- td14-nonexistent-probe`가 R14로 막혔고 명령은 실행되지 않았다.
 - L0(샌드박스)의 Windows 지원은 4단계 전에 확인한다(Q4).
 - CI는 Linux 러너만 쓴다. 하네스 스크립트의 Windows·macOS 회귀는 CI가 잡지 못한다(TD-15, 비용 Q16).
 

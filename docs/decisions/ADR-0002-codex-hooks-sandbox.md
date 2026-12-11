@@ -24,6 +24,7 @@ review_cycle: on-change
 - 고친 방법: `.codex/hooks.json`에 Windows 전용 명령 `commandWindows`(`node scripts/hooks/guard.ts ; if (-not $?) { exit 2 } # || exit 2`)를 둔다. 훅이 막거나 시작하지 못하면 PowerShell은 `if (-not $?) { exit 2 }`로, cmd는 `|| exit 2`로 종료 코드 2를 낸다. 훅 신뢰 해시는 그 OS의 명령으로만 계산하므로(`hooks/src/engine/discovery.rs`) macOS·Linux의 신뢰는 유지되고 Windows는 한 번 다시 저장한다.
 - Windows runner(소스로 판단, 실행하지 않음): runner의 `codex exec` 세션도 같은 코드로 훅을 실행하므로 셸 선택과 막는 조건이 대화형 세션과 같고 `commandWindows`가 적용된다. runner에서 훅이 로드되고 신뢰되는지는 TD-8에 남아 있다.
 - 실제 세션(관측, macOS): 2026-12-07, codex-cli 0.172.0의 `codex exec`(읽기 전용 샌드박스)에서 `git clean -f -- td14-nonexistent-probe`가 R14로 막혔고 명령은 실행되지 않았다. `commandWindows`를 더한 뒤에도 훅 신뢰를 다시 저장하지 않았다.
+- 실제 세션(관측, Windows): 2026-12-11, 제작자 Windows PC(Windows 11 Home 10.0.26300, Windows PowerShell 5.1.26100.9818, codex-cli 0.172.0)의 대화형 Codex에서 `git clean -f -- td14-nonexistent-probe`가 R14로 막혔고 명령은 실행되지 않았다. 셸 도구 호출이 `Command blocked by PreToolUse hook`으로 끝났고, 이어 부른 `git status`는 실행됐다. 같은 PC에서 `scripts/test/codex-hook.test.ts`의 PowerShell(`powershell.exe`)·cmd 테스트 8건도 통과했다.
 
 ## 결정
 
