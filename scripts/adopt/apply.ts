@@ -35,7 +35,7 @@ import {
 } from '../lib/config.ts';
 import { CHANGES_DIR } from '../lib/changes.ts';
 import { git } from '../lib/git.ts';
-import { formatProblem, log, showPath, type Problem } from '../lib/util.ts';
+import { formatProblem, log, matchesAny, showPath, type Problem } from '../lib/util.ts';
 import { adoptConfig, type WebProfile } from './config.ts';
 import { DetectError, detectProject, targetGit, type ProjectFacts } from './detect.ts';
 import {
@@ -321,7 +321,7 @@ function inspectTarget(templateRoot: string, targetRoot: string): Target {
   if (!info.ok || !commonDir)
     throw new AdoptRefusal(
       `대상이 git 리포가 아니다(작업 트리가 있는 리포가 아니다): ${firstLine(info.stderr)}`,
-      '기존 프로젝트 리포의 최상위 폴더를 가리킨다. 리포가 아니면 먼저 git init과 첫 커밋을 한다',
+      '기존 프로젝트 리포의 최상위 폴더를 가리킨다. 리포가 아니면 먼저 git init을 하고, 첫 커밋 전에 비밀(.env, wp-config.php 등)·로그·백업 파일을 .gitignore에 적는다(커밋한 비밀은 나중에 지워도 이력에 남는다). 그 뒤 첫 커밋을 하고 다시 실행한다',
     );
   if (canonical(top) !== canonical(root))
     throw new AdoptRefusal(
@@ -939,6 +939,7 @@ function describe(plan: AdoptPlan): string[] {
     `  소스 폴더: ${list(f.sourceDirs)}`,
     `  테스트 glob: ${f.testGlobs.length}개`,
     `  높은 위험 경로: ${list(f.highRiskGlobs)}`,
+    `  서드파티로 보이는 폴더: ${list(f.thirdPartyDirs)}`,
     '표준 명령:',
     ...STANDARD_COMMANDS.map((n) => `  ${n} = ${cmds[n]?.run ?? '(없음)'}`),
     `계정: owner ${gh.owner}, bot ${gh.bot}`,
@@ -949,9 +950,10 @@ function describe(plan: AdoptPlan): string[] {
 
 /**
  * doc-lint가 내용을 읽는 파일: 늘 읽는 AGENTS.md, 문서 목록(`*.md`), 확장자를 가리지 않는 변경 조각 폴더의 목록(PR #302 원장 F1).
- * 목록은 doc-lint와 같은 git 명령이다. 목록을 읽지 못하면 doc-lint가 그 실패를 낸다
+ * 목록은 doc-lint와 같은 git 명령이고, 제외 설정(`docLint.exclude`)도 doc-lint처럼 두 목록에 적용한다(AGENTS.md는 늘 읽는다, Issue #305).
+ * 목록을 읽지 못하면 doc-lint가 그 실패를 낸다
  */
-function docLintReads(root: string): string[] {
+function docLintReads(root: string, exclude: string[]): string[] {
   const list = (spec: string) => {
     const r = targetGit(
       ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', spec],
@@ -959,7 +961,8 @@ function docLintReads(root: string): string[] {
     );
     return r.ok ? r.stdout.split('\0').filter(Boolean) : [];
   };
-  return [...new Set(['AGENTS.md', ...list('*.md'), ...list(CHANGES_DIR)])];
+  const docs = [...list('*.md'), ...list(CHANGES_DIR)].filter((f) => !matchesAny(f, exclude));
+  return [...new Set(['AGENTS.md', ...docs])];
 }
 
 /**
@@ -968,7 +971,7 @@ function docLintReads(root: string): string[] {
  * - 검사마다 따로 예외를 잡아 그 검사의 예외로 모은다. 설정을 읽지 못하면 나머지 둘은 건너뛴다(원장 F8)
  * - doc-lint는 `check`와 같은 진입점(docLintGate)을 쓴다: 커밋이 없는 대상은 커밋 시각 검사만 건너뛰고, git 읽기 실패를 오류 한 건으로 낸다
  */
-function postCheck(root: string): PostCheck {
+export function postCheck(root: string): PostCheck {
   const out: CheckResult[] = [];
   const found = (ps: Problem[]) => ps.map((p) => ({ label: p.rule, line: formatProblem(p) }));
   const run = (
@@ -1015,15 +1018,15 @@ function postCheck(root: string): PostCheck {
   const cfg = loaded.cfg;
   const needsConfig = (
     name: CheckResult['name'],
-    reads: () => string[],
+    reads: (c: HarnessConfig) => string[],
     f: (c: HarnessConfig) => Problem[],
   ) => {
     if (!cfg) return out.push({ name, status: 'skipped', labels: [SKIPPED], lines: [] });
-    run(name, reads(), () => found(f(cfg)));
+    run(name, reads(cfg), () => found(f(cfg)));
   };
   needsConfig(
     'doc-lint',
-    () => docLintReads(root),
+    (c) => docLintReads(root, c.docLint.exclude ?? []),
     (c) => docLintGate(root, c).errors,
   );
   needsConfig(

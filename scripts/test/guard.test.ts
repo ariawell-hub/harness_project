@@ -285,6 +285,18 @@ test('훅 matcher가 Claude Code PowerShell 도구를 포함한다', () => {
   );
 });
 
+test('두 권한 설정이 PowerShell 도구 전체를 거부하고, 범위를 좁힌 PowerShell 규칙은 두지 않는다(Issue #291)', () => {
+  for (const f of ['.claude/settings.json', '.claude/runner-settings.json']) {
+    const p = JSON.parse(readFileSync(path.join(HARNESS_ROOT, f), 'utf8')).permissions;
+    assert.ok(p.deny.includes('PowerShell'), `${f}: PowerShell 도구를 쓰지 않는다`);
+    // `PowerShell(git push *)` 같은 규칙이 있으면 Bash 거부 규칙으로 꺼진 PowerShell 도구가 도로 켜진다
+    const scoped = [...p.deny, ...(p.allow ?? []), ...(p.ask ?? [])].filter((r: string) =>
+      /^PowerShell\(/.test(r),
+    );
+    assert.deepEqual(scoped, [], f);
+  }
+});
+
 test('main 체크아웃에 있으면 인자 없는 git push도 막는다', () => {
   const c = ctx({
     repo: {

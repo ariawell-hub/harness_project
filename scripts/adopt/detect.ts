@@ -23,7 +23,7 @@ export interface NodeFacts {
 export interface ProjectFacts {
   /** package.json의 name, 없으면 폴더 이름 */
   name: string;
-  /** 루트의 manifest로 감지한 스택. 차례: node, python, go, rust, java, dotnet, php, ruby */
+  /** 추적 파일의 경로로 감지한 스택(루트의 manifest, WordPress의 폴더). 차례: node, python, go, rust, java, dotnet, php, wordpress, ruby */
   stacks: string[];
   node: NodeFacts | null;
   /** 코드 파일이 든 최상위 폴더, 이름순 */
@@ -32,6 +32,11 @@ export interface ProjectFacts {
   testGlobs: string[];
   /** 인증·보안·마이그레이션·데이터 폴더의 glob(`<폴더 경로>/**`), 이름순 */
   highRiskGlobs: string[];
+  /**
+   * 서드파티 코드로 보이는 폴더, 이름순: `vendor`·`node_modules`, WordPress의 코어와 플러그인(Issue #305).
+   * 이름으로 어림한 것이라 위험 등급을 낮추는 데 쓰지 않는다
+   */
+  thirdPartyDirs: string[];
   /** 루트의 검사 도구 설정 파일 이름, 이름순 */
   toolConfigs: string[];
   git: {
@@ -52,14 +57,19 @@ export function targetGit(args: string[], root: string) {
   return gitTry(['--no-optional-locks', '-c', 'core.fsmonitor=false', ...args], root);
 }
 
+/** WordPress 대상의 표지: 코어의 버전 파일, 플러그인·테마 폴더의 파일 */
+const WORDPRESS = /^wp-(includes\/version\.php$|content\/(plugins|themes)\/)/;
+
+// 추적 파일 하나라도 맞으면 그 스택이다. manifest는 루트의 것만 본다(경로에 `/`가 없다)
 const STACKS: [string, (f: string) => boolean][] = [
   ['node', (f) => f === 'package.json'],
   ['python', (f) => ['pyproject.toml', 'requirements.txt', 'setup.py', 'Pipfile'].includes(f)],
   ['go', (f) => f === 'go.mod'],
   ['rust', (f) => f === 'Cargo.toml'],
   ['java', (f) => ['pom.xml', 'build.gradle', 'build.gradle.kts'].includes(f)],
-  ['dotnet', (f) => /\.(csproj|sln)$/.test(f)],
-  ['php', (f) => f === 'composer.json'],
+  ['dotnet', (f) => /^[^/]*\.(csproj|sln)$/.test(f)],
+  ['php', (f) => f === 'composer.json' || WORDPRESS.test(f)],
+  ['wordpress', (f) => WORDPRESS.test(f)],
   ['ruby', (f) => f === 'Gemfile'],
 ];
 
@@ -78,6 +88,8 @@ const HIGH_RISK = new Set([
   'seeds',
   'seed',
 ]);
+const THIRD_PARTY = new Set(['vendor', 'node_modules']);
+const WORDPRESS_THIRD_PARTY = ['wp-admin', 'wp-content/plugins', 'wp-includes'];
 const TOOL_CONFIG =
   /^(eslint\.config\..+|\.eslintrc(\..+)?|prettier\.config\..+|\.prettierrc(\..+)?|vitest\.config\..+|vitest\.workspace\..+|vite\.config\..+|jest\.config\..+|tsconfig(\..+)?\.json|playwright\.config\..+|biome\.jsonc?)$/;
 const LOCKFILES: Lockfile[] = ['pnpm-lock.yaml', 'yarn.lock', 'package-lock.json'];
@@ -138,6 +150,12 @@ function nodeFacts(pj: Record<string, unknown>, rootFiles: Set<string>): NodeFac
   };
 }
 
+/** 이름순. 이미 든 폴더 아래의 폴더는 뺀다 */
+function outermost(dirs: Iterable<string>): string[] {
+  const all = sorted(dirs);
+  return all.filter((d) => !all.some((o) => d.startsWith(o + '/')));
+}
+
 function highRiskGlobs(files: string[]): string[] {
   const dirs = new Set<string>();
   for (const f of files) {
@@ -145,11 +163,19 @@ function highRiskGlobs(files: string[]): string[] {
     const i = parts.findIndex((p) => HIGH_RISK.has(p.toLowerCase()));
     if (i >= 0) dirs.add(parts.slice(0, i + 1).join('/'));
   }
-  // 이미 낸 폴더 아래의 폴더는 따로 내지 않는다
-  const all = sorted(dirs);
-  return all
-    .filter((d) => !all.some((o) => o !== d && d.startsWith(o + '/')))
-    .map((d) => `${d}/**`);
+  return outermost(dirs).map((d) => `${d}/**`);
+}
+
+function thirdPartyDirs(files: string[], wordpress: boolean): string[] {
+  const dirs = new Set<string>();
+  for (const f of files) {
+    const parts = f.split('/').slice(0, -1);
+    const i = parts[0] === 'docs' ? -1 : parts.findIndex((p) => THIRD_PARTY.has(p));
+    if (i >= 0) dirs.add(parts.slice(0, i + 1).join('/'));
+    const wp = wordpress && WORDPRESS_THIRD_PARTY.find((d) => f.startsWith(d + '/'));
+    if (wp) dirs.add(wp);
+  }
+  return outermost(dirs);
 }
 
 function testGlobs(files: string[]): string[] {
@@ -193,7 +219,7 @@ function defaultBranch(root: string): string | null {
 export function detectProject(root: string): ProjectFacts {
   const files = trackedFiles(root);
   const rootFiles = new Set(files.filter((f) => !f.includes('/')));
-  const stacks = STACKS.filter(([, is]) => [...rootFiles].some(is)).map(([s]) => s);
+  const stacks = STACKS.filter(([, is]) => files.some(is)).map(([s]) => s);
   const pj = rootFiles.has('package.json') ? readPackageJson(root) : null;
   const sourceDirs = sorted(
     files
@@ -208,6 +234,7 @@ export function detectProject(root: string): ProjectFacts {
     sourceDirs,
     testGlobs: testGlobs(files),
     highRiskGlobs: highRiskGlobs(files),
+    thirdPartyDirs: thirdPartyDirs(files, stacks.includes('wordpress')),
     toolConfigs: sorted([...rootFiles].filter((f) => TOOL_CONFIG.test(f))),
     git: { remote: githubRemote(root), defaultBranch: defaultBranch(root) },
   };

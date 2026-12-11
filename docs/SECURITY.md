@@ -199,6 +199,37 @@ revert PR도 예외가 아니다. 이 설정을 켠 리포에서 main을 깬 커
 
 `risk-gate`가 `오래된 승인 철회 규칙을 확인하지 못해`로 error면: 판정 job이 PR이나 규칙을 읽지 못한 것이다. 일시적인 API 오류면 판정을 다시 돌린다. 계속되면 위 확인 명령으로 규칙이 보이는지, 판정 job의 토큰(`github.token`, metadata 읽기)이 바뀌지 않았는지 본다. 규칙 세트를 지우거나 끄면 위험도 높음 PR이 모두 막힌다(fail-closed).
 
+## Actions 이벤트 정책 (제작자, 공개 리포)
+
+GitHub은 공개 리포에서 `pull_request_target` 이벤트로 도는 워크플로를 기본 정책으로 막는다. 2026-12-02에 강제한다고 예고했고([GitHub 문서](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)), 이 리포에서는 2026-12-04에 막힌 것을 처음 봤다(Issue #304). `gates`가 이 이벤트로 돌기 때문에, 허용하지 않으면 PR을 열거나 push해도 `startup_failure`로 끝나고 게이트 상태(`revert-check`·`plan-gate`·`risk-gate`·`deps-guard`·`harness-guard`)가 기록되지 않는다. 그러면 위험도 낮음·보통 PR의 자동 병합이 멈춘다.
+
+공개 리포에서만 한다. 비공개 리포에는 이 기본 정책이 없다. 비공개 리포를 공개로 바꿀 때도 한다.
+
+1. 리포 → Settings → 왼쪽 Actions 아래 Policies에서 새 정책을 만든다.
+2. 이름은 알아볼 수 있게 짓는다(예: `harness-events`). 강제 상태(enforcement status)는 켠다. "Evaluate"나 끔으로 두지 않는다. 대상 워크플로는 좁히지 않는다(모든 워크플로).
+3. "Restrict events"에서 아래 이벤트를 허용한다. 이 규칙은 허용 목록이다([GitHub 문서](https://docs.github.com/en/actions/concepts/about-actions-policies)). 그 리포에 하네스 말고 다른 워크플로가 있으면 그 워크플로의 이벤트(예: `schedule`)도 함께 고른다. 빠뜨리면 그 워크플로가 막힌다고 본다(직접 시험하지 않았다).
+
+   | 이벤트                | 쓰는 워크플로                                                       |
+   | --------------------- | ------------------------------------------------------------------- |
+   | `push`                | `check`(main)                                                       |
+   | `pull_request`        | `check`                                                             |
+   | `pull_request_target` | `gates`                                                             |
+   | `pull_request_review` | `review-trigger`                                                    |
+   | `workflow_run`        | `gates`, `judge-claude`, `judge-codex`, `revert`                    |
+   | `workflow_dispatch`   | `q10-trial`(하네스 템플릿 리포에만 있다. `adopt`가 복사하지 않는다) |
+
+4. 저장한다.
+
+`pull_request_target`을 허용해도 되는 근거는 설계서 10.4절의 격리다. `gates`는 main의 정의로 돌고 포크 PR은 판정하지 않는다. PR 코드를 실행하는 자체 테스트 job에는 비밀도 쓰기 권한도 없고, 검증 App 키를 가진 기록 job은 PR 코드를 실행하지 않는다.
+
+확인: 하네스와 검증 App을 준비한 뒤, 같은 리포의 브랜치에서 main으로 연 다음 PR로 한다. 포크 PR은 `gates`가 job을 모두 건너뛰어 확인이 되지 않는다.
+
+1. `gh run list --workflow gates.yml --event pull_request_target --branch <PR 브랜치>`에서 그 PR의 마지막 커밋으로 돈 가장 새 실행의 번호를 찾는다(커밋은 `--json databaseId,headSha,conclusion`으로 본다).
+2. `gh run view <실행 번호> --json jobs --jq '.jobs[] | "\(.name) \(.conclusion)"'`에서 `evaluate`와 `record`가 모두 `success`다. 실행이 `startup_failure`로 끝났거나 두 job이 `skipped`면 확인되지 않은 것이다.
+3. `node scripts/harness.ts pr-state --pr <번호>`에서 위 게이트 상태 다섯 개가 모두 기록돼 있다(`missing`이 없다). 값이 `failure`인 것은 게이트의 판정이라 여기서는 상관없다.
+
+이 리포는 정책을 만들기 전의 실행 47250894439가 `startup_failure`였고, 만든 뒤의 실행 47317367969(PR #307)와 47328749987(PR #280)은 성공했다. 정책 자체는 봇이 읽을 수 없어(`GET repos/<리포>/actions/policies`가 Write 권한 봇 토큰에 404, 2026-12-07) `ops-check`가 확인하지 않는다. `gates`가 `startup_failure`로 끝나기 시작하면 이 정책부터 본다.
+
 ## 봇 토큰의 `workflow` 권한 회수 (제작자, 운영 전환)
 
 구축 단계의 봇 PAT에는 워크플로 파일을 push하기 위한 `workflow` 권한이 있다([ADR-0003](decisions/ADR-0003-bot-token-classic-pat.md)). 운영 단계에서는 뺀다(설계서 10.4절 운영 전환 체크리스트 3). 옛 토큰의 권한을 줄여 저장하지 않고, 새 토큰을 발급한 뒤 옛 토큰을 지운다.
@@ -247,6 +278,8 @@ revert PR도 예외가 아니다. 이 설정을 켠 리포에서 main을 깬 커
 
 워크플로와 스크립트가 서로 기대는 변경(워크플로가 스크립트의 새 출력을 읽는 경우 등)은 한 PR에 넣고, 한쪽만 있어도 기존 동작이 되게 설계한다(값이 없으면 지금처럼 돈다).
 
+공개 리포에서 워크플로의 트리거(`on:`)에 새 이벤트를 더하면, 제작자가 병합 전에 Actions 정책의 허용 이벤트에 그 이벤트를 더하고 같은 PR에서 위 "Actions 이벤트 정책"의 표를 고친다. 정책에 없는 이벤트의 워크플로는 돌지 않는다고 본다.
+
 계획 검증(G1)을 받는 중·대 규모 계획에서는 계획만 담은 초안 PR이 먼저 열려 있으므로 순서가 조금 다르다. 2026-11-19에 Issue #143(PR #144)에서 해 본 순서다.
 
 - 계획 검증 승인 → 봇이 워크플로 파일과 그 구조 테스트를 뺀 나머지(스크립트, 테스트, 문서, 패치 파일)를 올려 판정을 받는다 → 제작자에게 요청한다 → 제작자의 워크플로 커밋 → 봇이 트리를 비교하고 구조 테스트와 완료 처리를 올린다. 설계 전체가 제작자에게 요청하기 전에 판정을 받으므로, 패치를 고쳐야 하는 지적은 그 전에 나온다. 완료 처리를 마지막 push에 두므로 그 앞의 head는 `plan-gate`를 통과하지 못한다.
@@ -270,7 +303,7 @@ revert PR도 예외가 아니다. 이 설정을 켠 리포에서 main을 깬 커
 1. 리포: 제작자 계정에 새 **비공개** 리포를 만든다. "Add a README file"을 켜서 `main` 브랜치가 생기게 한다. 이름 예: `harness-ops-lab`.
 2. 봇 초대: Settings → Collaborators → 봇 계정을 **Write**로 초대하고, 봇 계정으로 로그인해 초대를 수락한다. Admin·Maintain은 주지 않는다. 시험 기간에만 둔다([ADR-0004](decisions/ADR-0004-q20-lab-repo.md)).
 3. 일반 설정(Settings → General): "Allow auto-merge" 켬, "Automatically delete head branches" 켬.
-4. Actions 설정(Settings → Actions → General): Workflow permissions는 "Read repository contents and packages permissions", "Allow GitHub Actions to create and approve pull requests"는 끔. 리포 수준 시크릿은 만들지 않는다.
+4. Actions 설정(Settings → Actions → General): Workflow permissions는 "Read repository contents and packages permissions", "Allow GitHub Actions to create and approve pull requests"는 끔. 리포 수준 시크릿은 만들지 않는다. 공개 리포면 위 "Actions 이벤트 정책"도 한다(비공개 리포는 해당 없다).
 5. main 보호 규칙(Settings → Branches → Add classic branch protection rule, 패턴 `main`). 설계서 0.2절과 같게 둔다.
    - "Require a pull request before merging" 켬. 그 아래 "Require approvals"는 끔(필수 승인 0), "Dismiss stale pull request approvals when new commits are pushed" 켬, "Require review from Code Owners"는 지금은 끔(봇이 시험 순서에 맞춰 요청한다), "Require approval of the most recent reviewable push" 끔.
    - "Require status checks to pass before merging" 켬, "Require branches to be up to date before merging" 켬. 체크는 아직 고르지 않는다(7번).

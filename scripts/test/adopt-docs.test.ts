@@ -8,12 +8,20 @@ import {
   readdirSync,
   statSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
   type Dirent,
 } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { WriteStop, adopt, planAdoption, writePlan, type AdoptOptions } from '../adopt/apply.ts';
+import {
+  WriteStop,
+  adopt,
+  planAdoption,
+  postCheck,
+  writePlan,
+  type AdoptOptions,
+} from '../adopt/apply.ts';
 import { todoItems } from '../adopt/todo.ts';
 import { codeownersProblems } from '../gates/codeowners.ts';
 import { docLint, extractLinks } from '../gates/doc-lint.ts';
@@ -337,6 +345,146 @@ test('Node가 아닌 프로젝트: 감지한 스택과 표준 명령 채우기�
     items.join('\n'),
   );
   assert.ok(!items.some((t) => /ESLint|minimumReleaseAge|R17/.test(t)), items.join('\n'));
+});
+
+/** 작은 WordPress 꼴의 대상. 플러그인 문서의 링크가 깨져 있다(이름은 지어냈다) */
+const WP_FILES: Record<string, string> = {
+  'wp-includes/version.php': '<?php\n',
+  'wp-includes/Http/Auth/Basic.php': '<?php\n',
+  'wp-admin/index.php': '<?php\n',
+  'wp-content/plugins/seo-kit/vendor/acme/queue/migration/Run.php': '<?php\n',
+  'wp-content/plugins/block-kit/README.md': '# block-kit\n\n![화면](images/none.png)\n',
+  'wp-content/themes/mine/functions.php': '<?php\n',
+  'wp-content/themes/mine/auth/login.php': '<?php\n',
+  '.gitignore': 'wp-config.php\n',
+};
+const THEME_README = 'wp-content/themes/mine/README.md';
+const BROKEN = '# mine\n\n[설치](none.md)\n';
+
+const isRiskItem = (t: string) => /서드파티/.test(t) && /riskPaths/.test(t);
+const isDocItem = (t: string) => /서드파티/.test(t) && /docLint\.exclude/.test(t);
+
+/** 파일 심볼릭 링크를 만든다. 만들 수 없는 환경(개발자 모드가 꺼진 Windows)이면 false */
+function link(to: string, at: string): boolean {
+  mkdirSync(path.dirname(at), { recursive: true });
+  try {
+    symlinkSync(to, at);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 대상 밖에 있는 파일 */
+function outside(text: string): string {
+  const f = path.join(tmp('adopt-away-'), 'away.md');
+  writeFileSync(f, text);
+  return f;
+}
+
+/** 적용한 대상의 docLint.exclude에 glob을 더한다 */
+function excludeMore(root: string, glob: string): void {
+  const cfg = JSON.parse(read(root, 'harness.config.json'));
+  cfg.docLint.exclude.push(glob);
+  write(root, 'harness.config.json', JSON.stringify(cfg, null, 2) + '\n');
+}
+
+const docLintOf = (root: string) => postCheck(root).find((c) => c.name === 'doc-lint')!;
+
+test('WordPress: 스택을 보이고, 서드파티 문서를 doc-lint에서 빼고, 높은 위험 경로는 두고 사람 할 일로 알린다(Issue #305)', () => {
+  const root = target(WP_FILES);
+  const r = run(root);
+  assert.equal(r.code, 0, r.err);
+  const thirdParty = ['wp-admin', 'wp-content/plugins', 'wp-includes'];
+  const risky = [
+    'wp-content/plugins/seo-kit/vendor/acme/queue/migration/**',
+    'wp-includes/Http/Auth/**',
+  ];
+  const own = 'wp-content/themes/mine/auth/**';
+  // 출력과 사람 할 일 문서의 분석
+  assert.match(r.out, /^ {2}스택: php, wordpress$/m);
+  assert.ok(r.out.includes(`  서드파티로 보이는 폴더: ${thirdParty.join(', ')}\n`), r.out);
+  const setup = read(root, SETUP);
+  assert.match(setup, /^- 분석: 스택 `php`, `wordpress`.*서드파티로 보이는 폴더 `wp-admin\/`/m);
+  // 사람 할 일: 2절에 하나씩. 서드파티 밖의 높은 위험 경로는 적지 않는다
+  const section = setup.slice(setup.indexOf('## 2.'), setup.indexOf('## 3.')).split('\n');
+  const riskItems = section.filter(isRiskItem);
+  const docItems = section.filter(isDocItem);
+  assert.equal(riskItems.length, 1, setup);
+  assert.equal(docItems.length, 1, setup);
+  for (const g of risky) assert.ok(riskItems[0].includes(`\`${g}\``), riskItems[0]);
+  assert.ok(!riskItems[0].includes(own), riskItems[0]);
+  for (const d of thirdParty) assert.ok(docItems[0].includes(`\`${d}/**\``), docItems[0]);
+  // 설정: 위험 등급은 낮추지 않는다
+  const cfg = loadConfig(root);
+  for (const g of [...risky, own])
+    assert.ok(
+      cfg.riskPaths.some((p) => p.glob === g && p.risk === 'high'),
+      g,
+    );
+  for (const d of thirdParty) assert.ok(cfg.docLint.exclude.includes(`${d}/**`), d);
+  // 플러그인 문서의 깨진 링크 때문에 점검이 실패하지 않는다
+  assert.match(r.out, /doc-lint: 통과/);
+  assert.match(setup, /^- doc-lint: 통과$/m);
+});
+
+test('WordPress: 테마 문서의 깨진 링크는 적용 직후 점검에 나온다(Issue #305)', () => {
+  const r = run(target({ ...WP_FILES, [THEME_README]: BROKEN }));
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /doc-lint: 오류 1건\(`R8 깨진 링크` 1건\)/);
+  assert.ok(r.out.includes(THEME_README), r.out);
+});
+
+test('서드파티로 보이는 폴더가 없으면 두 항목이 없고, 그 아래 높은 위험 경로가 없으면 doc-lint 항목만 있다(Issue #305)', () => {
+  const none = todo(target({ ...PNPM_FILES, 'src/auth/login.ts': 'export {};\n' }));
+  assert.ok(!none.some((t) => /서드파티/.test(t)), none.join('\n'));
+  const plain = todo(
+    target({ ...PNPM_FILES, 'src/auth/login.ts': 'export {};\n', 'vendor/acme/a.js': '\n' }),
+  );
+  assert.equal(plain.filter(isDocItem).length, 1, plain.join('\n'));
+  assert.equal(plain.filter(isRiskItem).length, 0, plain.join('\n'));
+});
+
+test('적용 직후 점검: doc-lint에서 뺀 문서가 링크여도 건너뛰지 않고, 검사할 문서가 링크면 건너뛴다(Issue #305)', (t) => {
+  const away = outside('# 밖\n');
+  const plugin = 'wp-content/plugins/link-kit/README.md';
+  let linked = true;
+  const root = target({ ...WP_FILES, [THEME_README]: BROKEN }, (r) => {
+    linked = link(away, path.join(r, plugin));
+  });
+  if (!linked) return t.skip('심볼릭 링크를 만들 수 없다');
+  assert.match(sh('git', ['ls-files', '-s', plugin], root), /^120000 /, '전제: 추적된 링크다');
+  const r = run(root);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /doc-lint: 오류 1건\(`R8 깨진 링크` 1건\)/);
+  assert.ok(r.out.includes(THEME_README), r.out);
+
+  const theme = target(WP_FILES, (x) => void link(away, path.join(x, THEME_README)));
+  assert.match(run(theme).out, /doc-lint: 건너뜀\(대상 안의 일반 파일이 아닌 것 1개를/);
+});
+
+test('적용 직후 점검: 뺀 변경 조각이 링크여도 건너뛰지 않는다. AGENTS.md는 뺄 수 없다(Issue #305)', (t) => {
+  const root = target({ ...WP_FILES, [THEME_README]: BROKEN });
+  assert.equal(run(root).code, 0);
+  const fragment = 'docs/harness/changes/legacy/old.txt';
+  if (!link(outside('밖\n'), path.join(root, fragment)))
+    return t.skip('심볼릭 링크를 만들 수 없다');
+  sh('git', ['add', fragment], root);
+  // 대조: 빼지 않은 변경 조각이면 링크를 따라 읽지 않으려고 doc-lint를 건너뛴다
+  assert.equal(docLintOf(root).status, 'skipped');
+  excludeMore(root, 'docs/harness/changes/legacy/**');
+  const c = docLintOf(root);
+  assert.equal(c.status, 'error', JSON.stringify(c));
+  assert.ok(
+    c.lines.some((l) => l.includes(THEME_README)),
+    JSON.stringify(c),
+  );
+  // doc-lint는 제외 설정과 상관없이 AGENTS.md를 읽는다
+  const agents = outside(read(root, 'AGENTS.md'));
+  unlinkSync(path.join(root, 'AGENTS.md'));
+  link(agents, path.join(root, 'AGENTS.md'));
+  excludeMore(root, 'AGENTS.md');
+  assert.equal(docLintOf(root).status, 'skipped');
 });
 
 test('npm 프로젝트: 의존성 통제·Node 경고·기본 브랜치·원래 scripts/ 항목', () => {

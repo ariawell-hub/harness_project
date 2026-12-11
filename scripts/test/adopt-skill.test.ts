@@ -34,6 +34,16 @@ test('harness 스킬: 이름과 설명이 있고 본문이 adopt의 dry-run·사
   assert.ok(body.includes('ls-remote'), '스킬 본문에 원격 main을 읽기만으로 보는 방법이 없다');
 });
 
+test('harness 스킬: git 리포가 아닌 대상에는 첫 커밋 전에 비밀·로그·백업 파일을 빼라고 안내한다(Issue #305)', () => {
+  const { body } = parseSkill(readFileSync(path.join(HARNESS_ROOT, SKILL), 'utf8'));
+  assert.ok(
+    body.includes(
+      '첫 커밋 전에 비밀(`.env`, `wp-config.php` 등)·로그·백업 파일을 `.gitignore`에 적는다',
+    ),
+    body,
+  );
+});
+
 test('harness 스킬과 그 테스트는 대상에 복사되지 않는다(분류표가 건너뛴다)', () => {
   assert.equal(classify(SKILL), 'skip');
   // 스킬 파일이 없는 대상에서 이 테스트를 돌리면 실패한다(PR #303 원장 F2)

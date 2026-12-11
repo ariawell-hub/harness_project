@@ -148,6 +148,7 @@ review_cycle: quarterly
   - 워크플로 기본 권한은 읽기 전용
   - "Actions가 PR을 만들고 승인하도록 허용" 끔
   - 리포 수준 시크릿은 두지 않는다. 모든 시크릿은 역할별 environment(10.4절)에 두고, 각 environment는 main 브랜치에서만 쓰도록 제한한다
+  - 공개 리포면 Actions 정책(Settings → Actions → Policies)의 "Restrict events"에서 하네스 워크플로가 쓰는 이벤트를 허용한다. GitHub이 공개 리포의 `pull_request_target`을 기본으로 막아, 허용하지 않으면 `gates`가 돌지 않는다(Issue #304). 절차와 이벤트 목록은 docs/SECURITY.md "Actions 이벤트 정책"
 - **일반**: 자동 병합 허용, "Automatically delete head branches" 켬, Dependabot 알림 켬
 - **GitHub App(2단계, 검증 App·인증 저장 App)**: 역할마다 App을 따로 만든다. webhook 끔, "이 계정에만 설치", 대상 리포에만 설치. 권한은 검증 App이 Commit statuses 쓰기·Pull requests 읽기와 쓰기(지적 원장 댓글, 10.2절 (4))·Contents 읽기(check run을 쓰면 Checks 쓰기), 인증 저장 App이 Environments 읽기·쓰기뿐이다(13.3절). environment에는 Client ID를 변수로, 개인 키를 시크릿으로 넣는다. 개인 키는 App 설정의 Credentials → Key pairs → New key에서 만든다. 옛 Callback URL 칸은 "Redirect URI"로 이름이 바뀌었고, 사용자 로그인을 쓰지 않으므로 필요 없다(2026-11 화면, Q20)
 - **협업자**: 외주 개발자만 초대한다. 외부 테스터는 초대하지 않는다(14.6절)
@@ -351,7 +352,14 @@ review_cycle: quarterly
   - `risk-gate`만 실패면 세션을 띄우지 않는다. Issue에 `needs-human`과 제작자 멘션으로 현재 head 승인을 요청하고 승인 요청 표시(`scripts/lib/approval.ts`)를 그 head로 남긴다. 같은 head에는 다시 요청하지 않고, head가 바뀌면 다시 요청한다. runner는 승인하지 않는다(R20).
   - `review/*`·`review-ledger` 실패(검증자의 수정 요청, 열린 차단 지적)에는 `check` 실패용 수정 세션을 띄우지 않는다. 지적 대응 작업으로 다룬다(10.2절 (6) "runner의 지적 대응"). 원장 댓글이 아직 보이지 않으면 세션을 띄우지 않고 기다린다.
   - 지적 대응을 올린 뒤 그 라운드가 수렴하지 않았으면(10.2절 (7)) 새 세션을 덧대지 않고 마지막 대응을 되돌려 올린다. 지적 대응을 올린 바로 그 head에서 `check`가 실패한 경우도 수정 세션이 아니라 되돌리기다(회귀). 실패 키는 `review-round`다.
-  - 뒤처진 PR은 필수 체크가 모두 success일 때(위험도 높음은 `risk-gate`를 뺀 나머지)만 갱신한다. 승인 이어받기(10.3절)는 앞선 head의 판정이 success일 때만 되므로, 수정 요청 상태나 판정 중에 갱신하면 변경이 없어도 검증자 판정이 한 번 더 돈다. 충돌(`mergeStateStatus`가 DIRTY)은 `pull_request` 워크플로가 돌지 않아 아무것도 진행되지 않으므로 바로 갱신한다.
+  - 뒤처진 PR은 필수 체크가 모두 success일 때만 갱신한다. 위험도 높음 PR은 제작자 승인(`risk-gate` success) 뒤에 갱신한다: main 병합만 더한 갱신은 승인이 유지되므로(10.3절) 승인 전에 갱신할 까닭이 없고, 승인을 기다리는 동안 다른 PR이 병합될 때마다 갱신하면 `check`와 판정이 그만큼 더 돈다(ADR-0008 F3). 승인 이어받기(10.3절)는 앞선 head의 판정이 success일 때만 되므로, 수정 요청 상태나 판정 중에 갱신하면 변경이 없어도 검증자 판정이 한 번 더 돈다. 충돌(`mergeStateStatus`가 DIRTY)은 `pull_request` 워크플로가 돌지 않아 아무것도 진행되지 않으므로 바로 갱신한다.
+  - **갱신 차례**(`scripts/lib/update-turn.ts`, ADR-0008 F3): 뒤처진 PR은 차례를 잡은 뒤에만 갱신한다. "main 최신이어야 병합"이라 여러 PR을 함께 갱신하면 먼저 병합된 하나가 나머지를 다시 뒤처지게 하고, 그만큼 `check`와 판정이 더 돈다. 충돌한 PR은 차례를 보지 않는다. 대화 세션이 승인 전에 main을 병합해 두는 갱신(main이 PR 파일을 바꾼 경우, 절차서 5절 "승인 요청 전 조건")도 보지 않는다: 그 뒤 판정과 승인을 거쳐야 병합되므로 차례를 쥐면 그동안 다른 PR이 막힌다.
+    - 차례는 원격 브랜치 `update-turn` 하나다. 지우지 않고 빈 트리의 커밋을 이어 쌓는다. 끝 커밋의 메시지가 `turn #<PR> by <작업자> at <ISO 시각>`이면 그 PR이 쥐었고, `free by <작업자> at <ISO 시각>`이거나 브랜치가 없으면 비었다.
+    - 잡기·풀기·넘겨받기는 모두 "읽은 끝 커밋의 자식 커밋을 force 없이 push"다(비교 후 교체). 그 사이 다른 작업자가 끝을 바꿨으면 fast-forward가 아니라 거부된다. 잡기 직전에 갱신하기로 판단한 PR이 그대로인지(열려 있고 head가 같은지) 다시 보고, 바뀌었으면 잡지 않는다.
+    - 대기: 다른 열린 PR이 낡지 않은 차례를 쥐었으면 runner와 `start`는 뒤처진 PR을 갱신 할 일로 고르지 않고 CI 대기로 센다. 차례를 읽지 못해도 갱신하지 않고 기다린다. 고른 뒤 차례를 빼앗긴 runner는 갱신하지 않고 환경 대기로 넘긴다(실패로 세지 않는다).
+    - 풀기: 갱신한 PR은 병합될 때까지 차례를 쥔다. 쥔 PR이 갱신할 상태(뒤처짐, CI 대기, 조치 없음)가 아니게 되면(병합·닫힘, 수정, 지적 대응, 충돌, 승인 대기, 판정 없음) runner는 할 일을 고르기 전에, `start`는 정리에서 자기 PR의 차례를 푼다. 차례를 PR 상태보다 먼저 읽고 그 끝이 그대로일 때만 풀어, 그 사이 같은 PR이 새로 잡은 차례를 옛 상태로 풀지 않는다.
+    - 낡은 차례: 쥔 지 `limits.updateTurnMin`(기본 90분)이 지났거나, 쥔 PR이 열려 있지 않거나, 메시지를 읽지 못하면 누구든 넘겨받는다. `start`는 낡은 차례를 비운다.
+    - 대화 세션은 `node scripts/harness.ts update-turn`으로 잡는다(절차서 5절). `pr-state`가 지금 차례를 한 줄로 보여 준다.
   - 필수 체크가 모두 통과했는데 자동 병합이 꺼져 있으면 다시 켠다.
   - push한 커밋이 PR head에 아직 반영되지 않았으면(원격 추적 브랜치와 PR head가 다르다, Q20) 옛 head의 결과로 판단하지 않고 기다린다.
   - 같은 head에서 CI 대기나 판정 없음(`error`)이 `limits.ciStallHours`(기본 24시간, 9.1절 "검증자 장애 24시간")를 넘으면 Issue에 `needs-human`과 기다리는 체크·실행 링크를 한 번 알린다. 기다리기 시작한 head와 시각은 worktree 하네스 상태(`pr-wait.json`)에 두고 runner만 쓴다. 대기가 아닌 상태(수정 요청, 승인 대기 등)가 되면 알리지 않은 기록은 지워, 같은 head가 다시 대기할 때 새로 센다. runner는 판정 워크플로를 다시 실행하지 않는다.
@@ -1022,14 +1030,14 @@ pnpm test src/auth/login-guard.spec.ts
 - merge queue는 개인 계정 리포에서 쓸 수 없다. GitHub 문서상 조직 소유 공개 리포와 GitHub Enterprise Cloud 조직의 비공개 리포만 대상이다(Q20). 위의 "최신 브랜치 필수 + 새 head의 `check`"가 같은 역할을 한다.
 - **체크 요약 API는 출처를 보지 않는다.** 필수 체크의 출처 지정(0.2절)은 병합 판정(`mergeStateStatus`)에만 반영된다. PR 체크 요약(GraphQL `statusCheckRollup.state`, `isRequired`)은 이름만 본다. 그래서 흉내 체크만 있는 PR도 요약은 `SUCCESS`이고 흉내 체크가 필수로 표시된다(Q20). 도구가 "검증 통과"를 판단할 때는 요약이 아니라 `mergeStateStatus`나 체크를 만든 App을 확인한다.
   - **구현**(`scripts/runner/pr-state.ts`, `scripts/lib/github.ts`의 `commitChecks`): 커밋의 커밋 상태 전체 기록과 check run을 출처와 함께 읽고, 설정 `ci.requiredChecks`의 context마다 기대 출처가 쓴 가장 최근 결과를 고른다. `recorder`는 작성자가 `ci.recorderBot`인 커밋 상태, `actions`는 GitHub Actions App의 check run이다. 다른 계정·App이 쓴 같은 이름의 결과는 없는 것(`missing`)으로 보고, 나중에 쓰였어도 기대 출처의 결과를 가리지 않는다. context별 최신 하나만 주는 API(체크 요약, combined status)는 쓰지 않는다.
-  - PR 분류(`classifyPr`): 충돌 → `check` 실패(바로 수정) → 진행 중·아직 없음(CI 대기) → 기계 판정 실패(수정) → 검증자 수정 요청·열린 차단 지적(지적 대응) → 판정 없음(`error`, 대기) → 뒤처짐(갱신) → 제작자 승인 대기 → 조치 없음 순으로 처음 맞는 것이다. 뒤처짐은 `mergeStateStatus`가 아니라 로컬 git(`origin/main`이 PR head의 조상인가)으로 본다. step이 끝나지 않은 PR(계획 검증 중)은 `plan-gate`·`risk-gate` 실패와 뒤처짐을 보지 않는다. `deps-guard`·`harness-guard` 실패는 step 완료와 무관하게 고친다. step 완료 여부는 worktree가 아니라 PR head의 계획에서 읽는다(수정하다 실패해 step을 되돌린 커밋이 로컬에만 있어도 PR head는 완료된 step의 PR이다).
+  - PR 분류(`classifyPr`): 충돌 → `check` 실패(바로 수정) → 진행 중·아직 없음(CI 대기) → 기계 판정 실패(수정) → 검증자 수정 요청·열린 차단 지적(지적 대응) → 판정 없음(`error`, 대기) → 제작자 승인 대기 → 뒤처짐(갱신) → 조치 없음 순으로 처음 맞는 것이다. 뒤처짐은 `mergeStateStatus`가 아니라 로컬 git(`origin/main`이 PR head의 조상인가)으로 본다. step이 끝나지 않은 PR(계획 검증 중)은 `plan-gate`·`risk-gate` 실패와 뒤처짐을 보지 않는다. `deps-guard`·`harness-guard` 실패는 step 완료와 무관하게 고친다. step 완료 여부는 worktree가 아니라 PR head의 계획에서 읽는다(수정하다 실패해 step을 되돌린 커밋이 로컬에만 있어도 PR head는 완료된 step의 PR이다).
   - `node scripts/harness.ts pr-state [--pr <번호>]`가 필수 체크별 출처·상태·설명과 분류를 보여 준다(읽기만). runner의 다음 할 일 고르기도 이 분류를 쓴다(4.5절 "내 PR 다루기"). 원장에 재판정 3회 뒤에도 열려 있는 P0·P1이 있으면 지적마다 `오래 열린 지적` 줄을 분류 줄 앞에 낸다(9.1절).
 
 **절차**
 1. 에이전트는 PR을 준비 완료로 바꾸고 GitHub 자동 병합(`gh pr merge --auto --squash`)을 켠다. PR 본문에는 마지막 step이면 `Closes #<issue>`, 아니면 `Refs #<issue>`를 넣는다(8.1절).
 2. 필수 체크가 모두 통과하면 GitHub이 squash merge 한다. 커밋 메시지에 계획 id를 넣는다.
 3. 위험도에 맞는 검증자가 모두 승인하면 계획 전용 커밋으로 계획을 완료 처리한다(8.3절). 위험도 높음이면 그 뒤에 제작자가 head를 승인한다.
-4. main이 앞서가면(충돌 포함) `origin/main`을 PR 브랜치에 병합해 일반 push로 갱신하고 다시 검사한다(force push 없음, ADR-0006). runner는 충돌이 아니면 필수 체크가 모두 통과한 뒤에 갱신한다(승인 이어받기, 4.5절). runner는 병합이 충돌하면 제작자 답을 기다리지 않고 충돌 해결 세션으로 풀고, 5회 실패하면 병합을 취소한 채 `needs-human`으로 넘긴다(4.5절). 위 결속 기준에 맞지 않으면 다시 검증한다. 위험도 높음의 제작자 승인은 충돌 없이 main 병합만 더한 갱신에서 유지되고(규칙 세트), 충돌 해결로 PR 변경분이 바뀌었거나 그 밖의 새 커밋이면 GitHub이 승인을 철회할 수 있어 그때는 다시 승인한다.
+4. main이 앞서가면(충돌 포함) `origin/main`을 PR 브랜치에 병합해 일반 push로 갱신하고 다시 검사한다(force push 없음, ADR-0006). runner는 충돌이 아니면 필수 체크가 모두 통과한 뒤에 갱신하고, 위험도 높음 PR은 제작자 승인 뒤에 갱신한다(승인 이어받기, 4.5절). 충돌이 아닌 갱신은 갱신 차례(원격 브랜치 `update-turn`)를 잡아 한 번에 한 PR씩 한다(4.5절). runner는 병합이 충돌하면 제작자 답을 기다리지 않고 충돌 해결 세션으로 풀고, 5회 실패하면 병합을 취소한 채 `needs-human`으로 넘긴다(4.5절). 위 결속 기준에 맞지 않으면 다시 검증한다. 위험도 높음의 제작자 승인은 충돌 없이 main 병합만 더한 갱신에서 유지되고(규칙 세트), 충돌 해결로 PR 변경분이 바뀌었거나 그 밖의 새 커밋이면 GitHub이 승인을 철회할 수 있어 그때는 다시 승인한다.
 5. 병합되면 head 브랜치는 리포 설정으로 삭제되고, worktree는 runner의 다음 바퀴나 다음 세션 시작 시 정리한다(4.5절, 7.1절). 마지막 step이 병합되면 Issue가 자동으로 닫히고 `claim/<issue>` 브랜치도 정리한다. 남은 step이 있으면 runner가 다음 step을 시작한다. `merge` 스크립트는 이 정리를 수동으로 할 때 쓰는 편의 도구이며 강제 장치가 아니다.
 
 **병합 후 main CI가 실패하면**
@@ -1340,7 +1348,7 @@ Tier 1의 웹 검증은 별도 시스템으로 만들지 않고 **스킬 하나*
   - 명령 이름은 대소문자와 `.exe` 등 확장자를 무시하고 비교한다. Windows와 macOS 기본 파일 시스템은 대소문자를 구분하지 않아 `GIT`, `git.exe`도 `git`으로 실행되기 때문이다.
   - 명령 이름의 자리: 규칙은 셸이 실제로 실행하는 명령의 이름과 인자를 본다. 분석기는 명령 이름 앞의 리다이렉션(`>/dev/null git …`)을 인자 뒤로 옮기고, 이름에 붙은 리다이렉션(`git>/dev/null …`)을 떼고, 명령 앞에 서는 낱말을 벗긴다: bash의 예약어(`then`·`do`·`else`·`elif`·`if`·`while`·`until`·`!`·`coproc`)와 zsh의 명령 앞 수식어(`noglob`·`nocorrect`·`-`·`repeat N`). `[[ … ]]` 뒤에 이어진 낱말은 새 명령으로 본다(zsh의 짧은 꼴 `if [[ … ]] 명령`). 이름과 인자의 자리로 고르는 규칙(`git`·`gh`·삭제·운영 작용·자격증명 도구)은 리다이렉션을 뺀 인자로 판정하므로 인자 사이에 리다이렉션이 끼어도(`git >/dev/null push …`) 판정이 같다. 파일 이름을 보는 규칙(R10의 `.env`, 자격증명 파일)은 리다이렉션에 붙은 대상(`<.env`)도 본다. 이 꼴들에서 실제 bash와 zsh가 명령을 실행하는지를 테스트가 대조한다(그 셸이 있는 환경에서). 남는 틈: 훅이 모르는 실행기가 인자로 받아 실행하는 명령(`find -exec`, `ssh 호스트 명령`), cmd 방언의 `if`·`for … do` 뒤의 명령, 검사 순서 규칙(R4)이 `if`·`for` 안의 명령을 순서에 넣지 않는 것(TD-62).
   - 래퍼의 옵션: 다른 명령을 대신 실행하는 명령(`sudo`·`doas`·`nice`·`ionice`·`timeout`·`env`·`xargs`·`exec`·`command`·`builtin`·`nohup`·`time`·`stdbuf`·`setsid`·`caffeinate`·`arch`·`chrt`·`taskset`·`unbuffer`와 `g`가 붙은 이름)은 벗기고 그 뒤의 명령을 본다. 래퍼마다 옵션 표(`scripts/hooks/wrappers.ts`)가 있어 값을 받는 옵션의 값(`nice -n 5`, `sudo -u 사용자`, `timeout -s KILL 5`)과 옵션 뒤의 자리 인자(`timeout`의 시간)를 건너뛴다. 표에 없는 옵션을 만나면 값을 받는지 알 수 없으므로, 뒤의 낱말에서 시작하는 명령도 후보로 보아 규칙을 돌린다(막는 쪽으로 기운다. 후보는 한 명령에 8개까지). `env`의 낱말은 `env`의 구현 셋(GNU, macOS, uutils)이 같은 것을 실행하는 꼴만 읽는다(할당 뒤의 `-`로 시작하는 낱말은 명령 이름이다). 구현에 따라 실행 파일이나 인자가 달라지는 꼴, 표에 없는 `env`의 옵션, 문자열을 명령으로 나눠 실행하는 `env -S`(`--split-string`)는 읽지 못한 명령으로 보아 R4로 막는다(`env`에서는 후보를 내지 않는다). 검사 순서 규칙(R4)은 순서의 한 자리에서 주 해석과 후보를 함께 본다. 이 머신에 있는 래퍼로는 실제 실행과 대조한다(테스트).
-  - Claude Code는 Windows에서 Git Bash가 없으면 `PowerShell` 도구로 명령을 실행한다. 훅 matcher에 이 도구를 넣고 PowerShell로 해석한다. Windows에서 형식을 실측하지 않은 셸 도구(Codex)의 명령은 POSIX와 PowerShell 두 방식으로 모두 판정하고 하나라도 걸리면 막는다. runner의 Claude 세션은 Windows에서도 `Bash` 도구(Git Bash)만 허용한다.
+  - Claude Code의 `PowerShell` 도구는 대화 세션(`.claude/settings.json`)과 runner(`.claude/runner-settings.json`) 모두 `permissions.deny`의 `PowerShell`로 통째로 거부한다. `Bash(...)` deny 규칙이 이 도구에는 걸리지 않기 때문이다. `PowerShell(git push *)`처럼 범위를 좁힌 규칙은 두지 않는다: 그런 규칙이 있으면 `Bash(...)` deny 규칙 때문에 꺼져 있던 이 도구가 켜진다(Issue #291). 거부가 듣지 않는 경우에 대비해 훅 matcher에는 이 도구를 그대로 두고 PowerShell로 해석한다. Windows에서 형식을 실측하지 않은 셸 도구(Codex)의 명령은 POSIX와 PowerShell 두 방식으로 모두 판정하고 하나라도 걸리면 막는다. runner의 Claude 세션은 Windows에서도 `Bash` 도구(Git Bash)만 허용한다.
   - **남는 위험**: 훅 프로세스 자체가 뜨지 못하면(예: 훅 명령의 셸이 `node`를 못 찾음) 종료 코드가 2가 아니라서 막지 못한다. 프로세스가 뜬 뒤 훅 코드를 불러오지 못하는 오류는 진입 파일이 종료 코드 2로 막는다(위 "진입 파일"). 그래서 Windows 머신에서 처음 작업하기 전에 차단 동작을 실측한다(TD-14). 확인 전까지 그 머신의 R20은 E5에 기댄다.
 - **DB 금지 명령의 하위 명령 판정(R13, `guard.dbCommands`)**: L1 훅의 DB 규칙은 두 가지로 본다. 정규식 규칙(코어 목록과 `guard.dbPatterns`)은 인자를 공백으로 이은 글을 본다. 따옴표로 묶은 SQL 글 안의 `drop table`처럼 인자 안의 글을 잡는 데 쓴다. 도구의 하위 명령(`drizzle-kit push` 같은 것)은 `guard.dbCommands`(도구 이름 `tool`, 금지 하위 명령 `forbidden`)와 코어의 기본 항목으로, 인자 배열의 자리로 본다. 이은 글에서는 인자의 경계가 사라져 `--config "a b.ts" push`와 `--config "a b.ts push"`가 같은 글이 되기 때문이다.
   - 도구 자리: 인자의 경로 조각 가운데 하나가 도구 이름이거나 `이름@버전`이면 도구 자리다(패키지 실행기를 거친 호출, 버전을 붙인 호출, 실행 파일을 경로로 부르는 호출을 함께 잡는다).
@@ -1564,6 +1572,7 @@ Tier 1의 웹 검증은 별도 시스템으로 만들지 않고 **스킬 하나*
     - 병합 대상 다섯 개만 원래 내용을 그대로 두고 고친다: `.gitignore`·`.prettierignore`는 빠진 줄 덧붙이기, `AGENTS.md`·`CLAUDE.md`는 하네스 내용 뒤에 원래 내용, `docs/index.md`는 하네스 절 덧붙이기.
     - 고치는 파일은 같은 폴더의 새 파일에 쓴 뒤 바꿔 넣는다.
   - 설정(`harness.config.json`)과 문서 골격(`ARCHITECTURE.md`, 기술 부채 표 등)을 만든다. 설정의 `stage`는 `build`다. 운영 전환(10.4절)은 사람 할 일의 마지막 묶음이다.
+  - 서드파티로 보이는 폴더(`vendor`·`node_modules`, WordPress의 코어와 플러그인 폴더)는 설정의 `docLint.exclude`에 넣어 남의 문서 때문에 `check`가 실패하지 않게 한다. 그 아래의 높은 위험 경로는 `riskPaths`에 `high`로 두고 사람 할 일로 확인하게 한다. 이름으로 어림한 것이라 위험 등급은 자동으로 낮추지 않는다(Issue #305).
   - 사람 할 일을 대상의 `docs/harness-setup.md`에 체크리스트로 적는다. 적용 직후 대상에서 설정·doc-lint·CODEOWNERS 검사를 불러 그 요약을 덧붙인다.
 - **하지 않는 일**
   - 대상의 git 작업(브랜치·커밋·push·PR)과 GitHub 설정(보호 규칙, App, environment, 라벨, 봇 초대). 제작자만 할 수 있거나(R20) 대상의 이력을 바꾸는 일이라, 순서와 방법을 사람 할 일에 적는다.
