@@ -10,7 +10,15 @@ import { existsSync, linkSync, mkdirSync, readFileSync, symlinkSync, writeFileSy
 import path from 'node:path';
 import { loadConfig, resolveConfigPath, type HarnessConfig } from '../lib/config.ts';
 import { getGitHub, type GitHubPort, type Issue } from '../lib/github.ts';
-import { git, gitTry, repoInfo, revParse, showFile, type RepoInfo } from '../lib/git.ts';
+import {
+  git,
+  gitTry,
+  identityEnv,
+  repoInfo,
+  revParse,
+  showFile,
+  type RepoInfo,
+} from '../lib/git.ts';
 import {
   PLANS_DIR,
   PLAN_ID_RE,
@@ -35,19 +43,6 @@ export class ClaimError extends TaskError {}
 
 function baseRef(cfg: HarnessConfig): string {
   return `${cfg.github.remote}/${cfg.github.defaultBranch}`;
-}
-
-/** commit-tree 등에 쓸 커밋 신원. 설정이 없으면 하네스 기본값 */
-function identityEnv(cwd: string): NodeJS.ProcessEnv {
-  const name = gitTry(['config', 'user.name'], cwd).stdout.trim();
-  const email = gitTry(['config', 'user.email'], cwd).stdout.trim();
-  if (name && email) return {};
-  return {
-    GIT_AUTHOR_NAME: name || 'harness-agent',
-    GIT_AUTHOR_EMAIL: email || 'harness-agent@users.noreply.github.com',
-    GIT_COMMITTER_NAME: name || 'harness-agent',
-    GIT_COMMITTER_EMAIL: email || 'harness-agent@users.noreply.github.com',
-  };
 }
 
 export function fetchRemote(main: string, cfg: HarnessConfig): void {

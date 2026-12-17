@@ -25,14 +25,18 @@ export function describePr(pr: PullRequest): string {
   const head = `- PR #${pr.number}(${pr.head}): `;
   if (pr.mergeState === 'DIRTY')
     return `${head}main과 충돌 — 봇이 origin/main을 병합해 풀어야 한다`;
-  if (pr.mergeState === 'BEHIND')
+  const approvalOnly =
+    pr.checks === 'failure' && pr.failingChecks.length === 1 && pr.failingChecks[0] === 'risk-gate';
+  // 위험도 높음 PR은 승인 뒤에 갱신한다(ADR-0008 F3): 승인 대기면 뒤처짐보다 승인을 먼저 알린다
+  const later = pr.mergeState === 'BEHIND' ? ' (뒤처짐은 승인 뒤에 갱신한다)' : '';
+  if (pr.mergeState === 'BEHIND' && !approvalOnly)
     return `${head}main에 뒤처짐 — 봇이 origin/main을 병합해 갱신해야 한다`;
   if (pr.checks === 'failure') {
     const failing = pr.failingChecks.join(', ');
-    if (pr.failingChecks.length === 1 && pr.failingChecks[0] === 'risk-gate') {
+    if (approvalOnly) {
       return pr.isDraft
-        ? `${head}초안(risk-gate는 승인 대기) — 봇이 끝낸 뒤 pr-ready로 승인을 요청해야 한다`
-        : `${head}승인 대기(risk-gate) — 제작자가 현재 head를 승인해야 한다`;
+        ? `${head}초안(risk-gate는 승인 대기) — 봇이 끝낸 뒤 pr-ready로 승인을 요청해야 한다${later}`
+        : `${head}승인 대기(risk-gate) — 제작자가 현재 head를 승인해야 한다${later}`;
     }
     return `${head}체크 실패(${failing}) — 봇이 원인을 고쳐야 한다`;
   }

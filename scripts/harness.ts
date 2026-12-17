@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import { STANDARD_COMMANDS, loadConfig, type StandardName } from './lib/config.ts';
 import { defaultBase, git, repoInfo } from './lib/git.ts';
 import { formatProblem, log } from './lib/util.ts';
+import { adopt } from './adopt/apply.ts';
 import { gatesOutput, readDismissRule, runGates, selfTestNeeded } from './ci/gates.ts';
 import { planCarry } from './ci/binding.ts';
 import { scanClaudeRun } from './ci/claude-scan.ts';
@@ -77,6 +78,7 @@ import { describeExcluded, describeTask, start } from './commands/start.ts';
 import { MAX_TIMEOUT_MIN, parseTimeoutMin, preReview } from './commands/pre-review.ts';
 import { prReady } from './commands/pr-ready.ts';
 import { prState } from './commands/pr-state.ts';
+import { updateTurn } from './commands/update-turn.ts';
 import { TaskError, claimHeartbeat, completeStep, newTask } from './commands/task.ts';
 import { bypassScan } from './gates/bypass-scan.ts';
 import { conflictMarkers } from './gates/conflict-markers.ts';
@@ -110,6 +112,8 @@ const HELP = `하네스 명령 (node scripts/harness.ts <명령>)
                                            main 체크아웃에서: push 전에 그 worktree HEAD를 CI와 같은 Codex 판정으로
                                            로컬에서 먼저 본다(참고. 0 차단 지적 없음, 1 있음, 2 판정 못 함, 절차서 5절)
   pr-state [--pr <번호>]                   PR의 필수 체크를 출처와 함께 보이고 분류한다(읽기만. 번호가 없으면 현재 브랜치의 PR)
+  update-turn [--release | --status]       뒤처진 PR의 갱신 차례를 잡는다(worktree 안, 절차서 5절. --release: 푼다,
+                                           --status: 지금 차례만 본다)
   claim-heartbeat --issue <N>              선점 생존 확인
   changes-collect                          변경 조각(docs/harness/changes/)을 CHANGELOG "다음 버전 (미배포)"와 설계서
                                            변경 이력으로 옮기고 조각을 지운다(모으기 PR, 절차서 5절). git은 읽기만 쓴다
@@ -208,6 +212,11 @@ CI(gates 워크플로, 10.4절):
                                            --repo: 적용할 리포(기본: 명령을 실행한 리포). 프로파일은 그 리포의 profiles/에서 읽는다.
                                            --dry-run: 파일을 쓰지 않고 바뀔 설정 항목·복사될 템플릿·안내만 출력한다.
                                            설정의 내용이 그대로면 설정 파일을 다시 쓰지 않는다
+  adopt --repo <대상 폴더> [--owner <제작자 계정>] [--bot <봇 계정>] [--dry-run]
+                                           기존 프로젝트에 하네스를 들인다. 이 리포 HEAD의 하네스 파일을 복사·병합하고 설정을 만든다.
+                                           대상의 작업 트리가 깨끗해야 하고, 이미 있는 파일은 덮어쓰지 않는다(대상의 git 상태는 바꾸지 않는다).
+                                           남은 사람 할 일은 출력하고 대상의 docs/harness-setup.md에 적는다. Claude Code에서는 /harness 스킬로 부른다.
+                                           --dry-run: 파일을 쓰지 않고 분석 결과·파일별 할 일·사람 할 일만 출력한다
 `;
 
 type OptionKind = 'string' | 'boolean';
@@ -323,6 +332,8 @@ const OPTIONS: Record<string, { type: OptionKind }> = {
   'no-claim': { type: 'boolean' },
   'no-setup': { type: 'boolean' },
   'no-github': { type: 'boolean' },
+  release: { type: 'boolean' },
+  status: { type: 'boolean' },
   worker: { type: 'string' },
   prefix: { type: 'string' },
   tool: { type: 'string' },
@@ -372,8 +383,8 @@ async function main(argv: string[]): Promise<number> {
   // 값을 붙인 꼴(--dry-run=false)도 받지 않는다: 불리언으로 읽히지 않아 실제로 쓰게 된다.
   // 파서가 옵션으로 읽은 토큰을 모두 본다: 같은 옵션을 거듭 주면 마지막 값만 남아, 남은 값만 봐서는 앞의 것을 놓친다
   const dryTokens = tokens.filter((t) => t.kind === 'option' && t.name === 'dry-run');
-  if (dryTokens.length && cmd !== 'init') {
-    process.stderr.write(`--dry-run은 init에서만 쓴다(${cmd}은 받지 않는다)\n`);
+  if (dryTokens.length && cmd !== 'init' && cmd !== 'adopt') {
+    process.stderr.write(`--dry-run은 init·adopt에서만 쓴다(${cmd}은 받지 않는다)\n`);
     return 2;
   }
   if (dryTokens.some((t) => t.kind === 'option' && t.value !== undefined)) {
@@ -1256,6 +1267,8 @@ async function main(argv: string[]): Promise<number> {
       );
       return 0;
     }
+    case 'update-turn':
+      return updateTurn(cwd, { release: flag('release'), status: flag('status'), worker });
     case 'claim-heartbeat': {
       const info = repoInfo(cwd);
       claimHeartbeat(
@@ -1436,6 +1449,20 @@ async function main(argv: string[]): Promise<number> {
         bot: str('bot'),
         dryRun: flag('dry-run'),
       });
+    case 'adopt': {
+      const repo = str('repo');
+      if (!repo) {
+        process.stderr.write('adopt에는 --repo <대상 폴더>가 필요하다\n');
+        return 2;
+      }
+      // 템플릿은 이 파일이 든 리포다(명령을 실행한 폴더가 아니다)
+      const template = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+      return adopt(template, path.resolve(repo), {
+        owner: str('owner'),
+        bot: str('bot'),
+        dryRun: flag('dry-run'),
+      });
+    }
     default:
       process.stderr.write(`알 수 없는 명령: ${cmd}\n\n${HELP}`);
       return 2;

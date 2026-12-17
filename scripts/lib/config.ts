@@ -69,6 +69,8 @@ export interface HarnessConfig {
     pollSec: number;
     /** 같은 PR head에서 CI 대기·판정 없음이 이 시간을 넘으면 needs-human으로 알린다(4.5절). 없으면 24 */
     ciStallHours: number;
+    /** 갱신 차례를 쥔 지 이 시간(분)이 지나면 낡은 차례다. 다른 PR이 넘겨받는다(4.5절). 없으면 90 */
+    updateTurnMin: number;
   };
   failure: { switchAt: number; stopAt: number };
   commands: Record<StandardName, CommandDef | null>;
@@ -443,12 +445,15 @@ export function loadConfig(repoRoot: string): HarnessConfig {
   }
   cfg.github.collaborators ??= [];
   cfg.limits.ciStallHours ??= 24;
+  cfg.limits.updateTurnMin ??= 90;
   // 작업자 수(4.5절 운영, Q19): `run`을 --worker 없이 실행하면 이만큼 작업자 프로세스를 띄운다. 없으면 1
   if (cfg.limits.workers === undefined) cfg.limits.workers = 1;
   if (!(Number.isInteger(cfg.limits.workers) && cfg.limits.workers >= 1))
     throw new ConfigError(`${CONFIG_FILE} 검증 실패:\n- limits.workers는 1 이상의 정수(작업자 수)`);
   if (!(typeof cfg.limits.ciStallHours === 'number' && cfg.limits.ciStallHours > 0))
     throw new ConfigError(`${CONFIG_FILE} 검증 실패:\n- limits.ciStallHours는 양수(시간)`);
+  if (!(typeof cfg.limits.updateTurnMin === 'number' && cfg.limits.updateTurnMin > 0))
+    throw new ConfigError(`${CONFIG_FILE} 검증 실패:\n- limits.updateTurnMin은 양수(분)`);
   cfg.github.botIssues ??= 'exclude'; // 제작자가 고르기 전에는 fail-closed(14.6절)
   cfg.agents ??= {};
   cfg.riskPaths ??= [];

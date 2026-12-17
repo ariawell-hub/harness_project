@@ -4,6 +4,7 @@ import {
   appendFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -43,6 +44,7 @@ import {
 } from '../lib/plan.ts';
 import type { Entry, Ledger } from '../ci/ledger.ts';
 import { literalBlock } from '../lib/literal.ts';
+import { acquireTurn, prOpenIn } from '../lib/update-turn.ts';
 import { log, nowIso, warn } from '../lib/util.ts';
 import { runCheck } from '../commands/check.ts';
 import {
@@ -72,6 +74,7 @@ import {
   planReviewHash,
   pickNext,
   questionBase,
+  readAndSettle,
   readConflictState,
   readLocalPlans,
   readPrWait,
@@ -81,6 +84,7 @@ import {
   writePrWait,
   writeQuestionState,
   type LocalPlan,
+  type NextEnv,
   type Pick,
   type QuestionState,
 } from './next.ts';
@@ -1206,6 +1210,22 @@ async function doAnswered(ctx: Ctx, t: Extract<Pick['task'], { kind: 'answered' 
 async function doUpdate(ctx: Ctx, l: LocalPlan): Promise<'ok' | 'env' | 'fail'> {
   const { remote, defaultBranch } = ctx.cfg.github;
   if (readConflictState(l.worktree).resolve) return doResolveConflict(ctx, l);
+  // 한 번에 한 PR씩 갱신한다(ADR-0008 F3). 충돌한 PR은 아무것도 진행되지 않으므로 차례 없이 바로 푼다.
+  // 갱신 뒤에도 차례를 쥔다: 병합되거나 갱신할 상태가 아니게 되면 다음 순환의 정리(settleTurn)가 푼다
+  if (l.pr && l.pr.mergeState !== 'DIRTY') {
+    const t = acquireTurn(ctx.main.mainRoot, ctx.cfg, {
+      pr: l.pr.number,
+      owner: ctx.o.worker,
+      now: Date.now(),
+      prOpen: prOpenIn(ctx.gh, l.pr),
+    });
+    if (!t.ok) {
+      // 다른 PR을 기다리는 것은 실패가 아니라 환경 대기다
+      const holder = t.holder?.pr ?? null;
+      event(ctx, 'update-wait', { plan: l.id, pr: l.pr.number, holder, reason: t.reason });
+      return 'env';
+    }
+  }
   const r = updateBranchFromBase(l.worktree, remote, defaultBranch, l.branch);
   const info = repoInfo(l.worktree);
   const record = (ok: boolean, detail?: string) =>
@@ -2253,16 +2273,70 @@ function insideDir(child: string, parent: string): boolean {
 }
 
 /**
+ * worktree 안 `node_modules` 폴더의 링크(심볼릭 링크·junction)만 풀고 푼 수를 돌려준다(Issue #293).
+ * Git for Windows의 `git worktree remove`는 pnpm이 `node_modules`에 만든 junction을 지우지 못해
+ * `Directory not empty`로 도중에 멈춘다. 그때 `.git`은 이미 지워져 폴더와 브랜치가 고아로 남는다.
+ * 링크를 따라 들어가지 않고, 링크가 아닌 파일·폴더는 지우지 않는다(지우는 것은 git이 한다).
+ * `keep`(worktree 기준 `/` 구분 상대 경로)에 있는 링크는 git이 추적하므로 풀지 않는다. 파일 시스템 오류는 던진다.
+ */
+export function unlinkNodeModulesLinks(
+  worktree: string,
+  keep: ReadonlySet<string> = new Set(),
+): number {
+  let count = 0;
+  const visit = (dir: string, inside: boolean): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.name === '.git') continue;
+      const p = path.join(dir, e.name);
+      if (e.isSymbolicLink()) {
+        if (inside && !keep.has(path.relative(worktree, p).split(path.sep).join('/'))) {
+          unlinkSync(p);
+          count++;
+        }
+      } else if (e.isDirectory()) visit(p, inside || e.name === 'node_modules');
+    }
+  };
+  if (existsSync(worktree)) visit(worktree, false);
+  return count;
+}
+
+/**
+ * Windows에서 `git worktree remove` 앞에 `node_modules`의 링크를 푼다. git이 지우기를 거부할 worktree
+ * (잠김, 초기화된 서브모듈)는 건드리지 않고, git이 추적하는 링크는 `keep`으로 넘겨 그대로 둔다
+ * (풀면 깨끗하던 worktree가 고친 상태가 되어 git이 거부하고 추적 링크만 사라진다). git 오류는 던진다.
+ */
+function prepareRemoval(worktree: string, unlinkLinks: typeof unlinkNodeModulesLinks): void {
+  if (existsSync(path.join(git(['rev-parse', '--absolute-git-dir'], worktree), 'locked'))) return;
+  const keep = new Set<string>();
+  // 항목: <모드> <객체> <단계>\t<경로>
+  for (const entry of git(['ls-files', '-s', '-z'], worktree).split('\0')) {
+    const tab = entry.indexOf('\t');
+    if (tab < 0) continue;
+    const file = entry.slice(tab + 1);
+    if (entry.startsWith('160000 ') && existsSync(path.join(worktree, file, '.git'))) return;
+    if (file.split('/').includes('node_modules')) keep.add(file);
+  }
+  unlinkLinks(worktree, keep);
+}
+
+/**
  * 병합된 브랜치의 깨끗한 worktree를 정리한다(7.1절 세션 시작 절차 ②).
  * `here`(기본: 이 프로세스의 현재 폴더)가 들어 있는 worktree는 지우지 않는다.
  * 지우면 그 안에서 `start`를 부른 세션의 현재 폴더가 사라져 이후 명령이 모두 실패한다(Issue #16).
+ * Windows(`opts.platform`)에서는 지우기 전에 `node_modules`의 링크를 풀고, 지우지 못한 worktree는
+ * "남김"과 이유를 출력한다(Issue #293). `opts.unlinkLinks`는 테스트가 링크 준비 오류를 넣는 자리다.
  */
 export function cleanupMerged(
   main: string,
   cfg: HarnessConfig,
   locals: LocalPlan[],
   here: string = process.cwd(),
+  opts: { platform?: NodeJS.Platform; unlinkLinks?: typeof unlinkNodeModulesLinks } = {},
 ): string[] {
+  const platform = opts.platform ?? process.platform;
+  const unlinkLinks = opts.unlinkLinks ?? unlinkNodeModulesLinks;
+  const retry = '그 폴더를 쓰는 프로그램(터미널·편집기)을 닫고 start를 다시 실행한다';
+  const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
   const removed: string[] = [];
   for (const l of locals) {
     if (l.pr?.state !== 'merged') continue;
@@ -2276,10 +2350,34 @@ export function cleanupMerged(
     }
     // 마지막 step이 병합됐으면 선점도 푼다(10.3절 절차 5)
     if (l.ref.where === 'completed' && l.issue > 0) releaseClaim(main, cfg, l.issue);
+    if (platform === 'win32') {
+      try {
+        prepareRemoval(l.worktree, unlinkLinks);
+      } catch (e) {
+        // 무엇을 던져도(Error가 아닌 값, 문자열로 바꿀 수 없는 값) 알리고 다음 후보로 간다
+        let why: string;
+        try {
+          why = String(e instanceof Error ? e.message : e);
+        } catch {
+          why = '설명할 수 없는 예외';
+        }
+        log(
+          `- 남김: ${l.worktree} — node_modules 링크를 풀지 못했다: ${oneLine(why)}. ` +
+            `고치는 법: ${retry}`,
+        );
+        continue;
+      }
+    }
     const r = gitTry(['worktree', 'remove', l.worktree], main);
     if (r.ok) {
       gitTry(['branch', '-D', l.branch], main);
       removed.push(l.worktree);
+    } else {
+      log(
+        `- 남김: ${l.worktree} — git worktree remove 실패: ${r.stderr.trim().split(/\r?\n/)[0].trim()}. ` +
+          `고치는 법: ${retry}. git worktree list에서 빠진 채 폴더가 남았으면 ` +
+          `폴더와 브랜치 ${l.branch}는 제작자가 지운다(R14)`,
+      );
     }
   }
   gitTry(['worktree', 'prune'], main);
@@ -2456,7 +2554,12 @@ export async function runRunner(o: RunnerOptions): Promise<StopReason> {
       syncMain(ctx);
       // 전달이 끝나지 않은 질문을 할 일을 고르기 전에 다시 본다(Issue #211)
       const unposted = retryQuestions(ctx);
-      const pick = pickNext({ main: main.mainRoot, cfg, gh, worker: o.worker });
+      const env: NextEnv = { main: main.mainRoot, cfg, gh, worker: o.worker };
+      // 할 일을 고르기 전에 내 PR이 쥔 갱신 차례를 정리한다. 실패해도 할 일은 고른다
+      const { locals: plans, freed, problem } = readAndSettle(env);
+      if (freed !== null) event(ctx, 'turn-released', { pr: freed });
+      if (problem !== null) warn(`갱신 차례 정리 실패: ${problem}`);
+      const pick = pickNext(env, plans);
       event(ctx, 'pick', { kind: pick.task.kind, reason: pick.reason });
       trackPrs(ctx, pick.locals);
       let outcome: string = 'ok';

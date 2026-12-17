@@ -47,7 +47,8 @@
       "Bash(git push --force:*)",
       "Bash(git push -f:*)",
       "Bash(gh pr review --approve:*)",
-      "Bash(gh auth token:*)"
+      "Bash(gh auth token:*)",
+      "PowerShell"
     ]
   },
   "disableBypassPermissionsMode": "disable",

@@ -7,7 +7,7 @@ import { prReady } from '../commands/pr-ready.ts';
 import { TaskError, completeStep, newTask } from '../commands/task.ts';
 import { approvalMarkerFile, readApprovalMarker } from '../lib/approval.ts';
 import { repoInfo } from '../lib/git.ts';
-import { FakeGitHub, initFakeState } from '../lib/github-fake.ts';
+import { FakeGitHub, initFakeState, type FakeState } from '../lib/github-fake.ts';
 import { advanceRemote, commitAll, makeFixture, sh, write, type Fixture } from './helpers.ts';
 
 const ID = '20261115-ready';
@@ -34,6 +34,13 @@ async function setup(fx: Fixture): Promise<{ wt: string; branch: string; gh: Fak
 }
 
 const push = (wt: string, branch: string) => sh('git', ['push', '-q', '-u', 'origin', branch], wt);
+/** 가짜 GitHub 상태 파일(`fx.dir/gh.json`)에서 그 브랜치 PR의 mergeStateStatus를 바꾼다 */
+const setMergeState = (fx: Fixture, branch: string, mergeState: string) => {
+  const file = path.join(fx.dir, 'gh.json');
+  const s = JSON.parse(readFileSync(file, 'utf8')) as FakeState;
+  s.prs.find((p) => p.head === branch && p.state === 'open')!.mergeState = mergeState;
+  writeFileSync(file, JSON.stringify(s));
+};
 const draftPr = (gh: FakeGitHub, branch: string) =>
   gh.createPR({ head: branch, base: 'main', title: 't', body: 'b', draft: true });
 
@@ -86,13 +93,16 @@ test('pr-ready: 조건이 안 되면 이유를 모두 알리고 GitHub은 건드
     fails(/커밋하지 않은/);
     commitAll(wt, 'more');
     push(wt, branch);
-    // main이 앞서갔다
+    // main과 충돌한다(DIRTY): 거부한다
+    setMergeState(fx, branch, 'DIRTY');
+    fails(/충돌/);
+    // main이 앞서갔지만 충돌하지 않는다: 뒤처진 채 승인을 요청한다(승인 뒤에 갱신한다, ADR-0008 F3)
     advanceRemote(fx, 'other.txt', 'x\n');
-    fails(/origin\/main/);
-    sh('git', ['merge', '-q', 'origin/main', '-m', 'merge main'], wt);
-    push(wt, branch);
+    setMergeState(fx, branch, 'BEHIND');
     prReady(wt, { github: gh });
     assert.equal(gh.findPRByBranch(branch)!.isDraft, false);
+    sh('git', ['fetch', '-q', 'origin'], wt);
+    assert.throws(() => sh('git', ['merge-base', '--is-ancestor', 'origin/main', 'HEAD'], wt));
   } finally {
     fx.cleanup();
   }

@@ -272,7 +272,8 @@ export interface ExecutableProbe {
   exists: (p: string) => boolean;
 }
 
-function envGet(env: NodeJS.ProcessEnv, name: string): string | undefined {
+/** 환경 변수 이름의 대소문자를 가리지 않고 읽는다(Windows의 환경 변수 규칙). `name`은 대문자로 준다 */
+export function envGet(env: NodeJS.ProcessEnv, name: string): string | undefined {
   const k = Object.keys(env).find((x) => x.toUpperCase() === name);
   return k ? env[k] : undefined;
 }

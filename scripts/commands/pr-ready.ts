@@ -1,6 +1,8 @@
 // pr-ready: 승인 요청 전 조건(절차서 5절)을 확인하고 PR의 초안을 해제한다(Issue #78 step2).
 //   pr-ready        : 조건 확인 → 초안 해제 → 승인 요청 표시(그때의 HEAD sha)
 //   pr-ready --undo : 초안으로 되돌리고 표시를 지운다(승인 요청을 거둔다)
+// main에 뒤처진 것은 막지 않는다: 승인 뒤에 갱신하고, main 병합만 더한 갱신은 승인이 유지된다(ADR-0008 F3).
+// main과 충돌하면(mergeStateStatus DIRTY) 승인 뒤 갱신이 PR 변경분을 바꿔 승인이 철회될 수 있어 거부한다.
 // 승인하거나 보호 설정을 바꾸지 않는다(R20). 초안 상태만 바꾼다.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -68,9 +70,9 @@ export function prReady(
     problems.push(
       `HEAD가 ${remote}/${info.branch}와 다르다(push하지 않은 커밋) → \`git push ${remote} ${info.branch}\``,
     );
-  if (fetched && !gitTry(['merge-base', '--is-ancestor', base, 'HEAD'], info.root).ok)
+  if (pr.mergeState === 'DIRTY')
     problems.push(
-      `${base}에 뒤처졌다 → \`git merge ${base}\` 뒤 check·push(docs/harness/workflow.md 5절)`,
+      `main과 충돌한다 → \`git merge ${base}\`로 풀고 check·push(docs/harness/workflow.md 5절)`,
     );
 
   if (problems.length) {

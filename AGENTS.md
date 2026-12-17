@@ -24,7 +24,7 @@ Claude Code 대화 세션은 SessionStart 훅이 이 명령을 실행해 결과�
 5. **완료 처리**: `node scripts/harness.ts complete-step` (계획 전용 커밋)
 6. **PR**: push → PR(`Refs #N`, 마지막 step만 `Closes #N`) → `gh pr merge --auto --squash`
    - main에 뒤처지거나 충돌한 PR은 rebase하지 않고 `origin/main`을 병합해 일반 push로 갱신한다([workflow.md](docs/harness/workflow.md) 5절, ADR-0006).
-   - **승인 요청은 PR이 끝난 뒤에 한 번만 한다.** 위험도 높음 PR은 초안으로 올리고, 완료 처리·기록·main 병합·`check`·제작자 작업 반영이 끝난 뒤 `node scripts/harness.ts pr-ready`로 초안을 해제하며 승인을 요청한다([workflow.md](docs/harness/workflow.md) 5절 "승인 요청 전 조건").
+   - **승인 요청은 PR이 끝난 뒤에 한 번만 한다.** 위험도 높음 PR은 초안으로 올리고, 완료 처리·기록·충돌 해결·`check`·제작자 작업 반영이 끝난 뒤 `node scripts/harness.ts pr-ready`로 초안을 해제하며 승인을 요청한다([workflow.md](docs/harness/workflow.md) 5절 "승인 요청 전 조건").
    - **제작자 작업은 한 번에 모아 요청한다.** 순서, 확인 방법, 절차 문서 링크, 넣을 값의 형식을 함께 적는다.
    - **제작자 승인을 요청한 PR에는 커밋을 더 올리지 않는다.** 승인은 head 커밋에 묶여 있어 새 커밋이 올라가면 철회되고 다시 승인해야 한다. 꼭 올려야 하면 push 전에 제작자에게 먼저 알린다. 미룰 수 있는 변경(기록, 문서 보완)은 다음 PR에 넣는다.
 7. 남은 step은 병합 뒤 `new-task --plan <id> --step <N>`으로 새 브랜치에서 이어 간다.
@@ -37,6 +37,14 @@ Claude Code 대화 세션은 SessionStart 훅이 이 명령을 실행해 결과�
 - 멈추거나 기다릴 때는 무엇을 기다리는지, 누가 풀어야 하는지(봇·제작자·CI), 그동안 무엇을 하는지를 알린다. 제작자 차례가 아니면 막히지 않은 일을 이어 간다.
 - 제작자가 대화로 직접 지시한 일은 묻지 않고 봇이 Issue를 등록해 시작한다([workflow.md](docs/harness/workflow.md) 1절).
 - 위험도 high는 기준(보안·인증·마이그레이션·데이터 스크립트)에 해당하는 작업에만 붙인다. 애매하면 high다([workflow.md](docs/harness/workflow.md) 1절).
+
+## 언어 규칙
+
+코드 자체를 뺀 모든 출력은 한국어로 쓴다.
+
+- 한국어로 쓰는 것: 대화 응답·질문·진행 보고, 계획 파일, 코드 주석, 커밋 메시지, PR 제목·본문, Issue, 문서, 도구 실행 설명
+- 원문 그대로 두는 것: 식별자·문법·키워드, 셸 명령, 설정 키, 로그·에러 원문, 기존 문자열 리터럴, Conventional Commits 접두어(`fix:` 등)와 `Co-Authored-By` 같은 트레일러
+- 기술 용어는 자연스러우면 영어 원어를 괄호로 함께 적는다. 예: 상태 관리(state management)
 
 ## 명령 작성 규칙
 

@@ -6,7 +6,13 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { HarnessConfig } from '../lib/config.ts';
-import { resolveExecutable, run, type ExecResult, type ExecutableProbe } from '../lib/exec.ts';
+import {
+  envGet,
+  resolveExecutable,
+  run,
+  type ExecResult,
+  type ExecutableProbe,
+} from '../lib/exec.ts';
 import { harnessStateDir, type RepoInfo } from '../lib/git.ts';
 
 export type AgentTool = 'claude' | 'codex' | 'fake';
@@ -102,7 +108,9 @@ const realProbe = (): ExecutableProbe => ({
 
 /**
  * runner가 띄울 에이전트 CLI 실행 파일을 확인한다(ADR-0005).
- * Windows에서 npm 래퍼(.cmd)뿐이면 셸 없이 실행할 수 없으므로 오류를 돌려준다.
+ * 머신별 환경 변수 `HARNESS_<도구>_CMD`(예: `HARNESS_CODEX_CMD`)가 있으면 `agents.<도구>.cmd`보다 먼저 쓴다.
+ * 설정은 모든 머신이 함께 쓰므로 한 머신의 경로(Windows의 `.exe` 등)를 적을 수 없기 때문이다(Issue #284).
+ * Windows에서 npm 래퍼(.cmd)뿐이면 셸 없이 실행할 수 없으므로 오류를 돌려준다(지정한 값도 같다).
  */
 export function resolveAgentCommand(
   tool: AgentTool,
@@ -112,11 +120,15 @@ export function resolveAgentCommand(
   if (tool === 'fake') return { path: process.execPath };
   const def = cfg.agents[tool];
   if (!def) return { error: `harness.config.json agents.${tool}가 없다` };
-  const r = resolveExecutable(def.cmd, probe);
+  const name = `HARNESS_${tool.toUpperCase()}_CMD`;
+  // Windows는 환경 변수 이름의 대소문자를 가리지 않는다. 그 밖에서는 이름 그대로만 읽는다
+  const local = (probe.platform === 'win32' ? envGet(probe.env, name) : probe.env[name])?.trim();
+  const r = resolveExecutable(local || def.cmd, probe);
   if ('error' in r) {
-    return {
-      error: `${r.error}. harness.config.json agents.${tool}.cmd에 .exe 경로를 적어라(docs/decisions/ADR-0005-windows-native.md)`,
-    };
+    const fix = local
+      ? `환경 변수 ${name}에 .exe 경로를 지정하라`
+      : `환경 변수 ${name}에 .exe 경로를 지정하거나(머신별) harness.config.json agents.${tool}.cmd에 적어라`;
+    return { error: `${r.error}. ${fix}(docs/decisions/ADR-0005-windows-native.md)` };
   }
   return r;
 }

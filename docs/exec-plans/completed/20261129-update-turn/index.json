@@ -1,0 +1,17 @@
+{
+  "plan": "20261129-update-turn",
+  "steps": [
+    {
+      "step": 0,
+      "name": "approval-first",
+      "status": "completed",
+      "completed_at": "2026-11-29T19:58:27+09:00"
+    },
+    {
+      "step": 1,
+      "name": "update-turn",
+      "status": "completed",
+      "completed_at": "2026-12-09T11:54:47+09:00"
+    }
+  ]
+}

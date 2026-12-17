@@ -1,6 +1,6 @@
 // 승인 결속(10.3절). 코드 검증(review/*)의 승인은 merge-base 대비 diff의 `git patch-id --stable`에 묶는다.
-// main 병합으로 갱신한 뒤 patch-id가 같고, 위험도가 낮음·보통이고, 그사이 main에서 바뀐 파일이 PR이 바꾼 파일과
-// 겹치지 않으면 LLM 없이 새 head로 승인을 옮긴다. patch-id는 승인 상태의 description 끝에 적어 두고,
+// main 병합으로 갱신한 뒤 patch-id가 같고, 그사이 main에서 바뀐 파일이 PR이 바꾼 파일과 겹치지 않고, PR이 바꾼 파일의
+// 내용이 옛 head와 바이트 단위로 같으면 LLM 없이 새 head로 승인을 옮긴다. 위험도는 보지 않는다(ADR-0008 F4). patch-id는 승인 상태의 description 끝에 적어 두고,
 // 이어받을 때는 그 상태를 검증 App 봇이 썼는지 확인한다(봇 PAT도 같은 이름의 상태를 쓸 수 있다, ADR-0003).
 // patch-id는 PR ref가 아니라 체크아웃한 이벤트 head에서 잰다(push 직후 PR ref는 옛 head일 수 있다, Q20).
 import { changedFiles, type Risk } from '../gates/risk-gate.ts';
@@ -107,7 +107,6 @@ export interface Candidate {
 export interface CarryOptions {
   /** 지금 head의 patch-id */
   patch: string;
-  risk: Risk;
   /** PR이 바꾼 파일 */
   prFiles: string[];
   /** 이 PR의 앞선 head들. 최신이 먼저 */
@@ -122,7 +121,8 @@ export interface CarryOptions {
 
 export function carryOver(o: CarryOptions): { from: string } | { no: string } {
   if (!o.recorderBot) return { no: 'ci.recorderBot 설정이 없어 상태의 작성자를 확인할 수 없다' };
-  if (o.risk === 'high') return { no: '위험도 높음은 patch가 같아도 다시 검증한다' };
+  // 위험도는 보지 않는다: 위험도 높음도 아래 조건을 모두 만족하면 이어받는다(ADR-0008 F4, Issue #277).
+  // 겹치지 않는 main 변경과의 상호작용은 LLM이 다시 보지 않고 `check`의 테스트가 본다
   if (!validPatch(o.patch)) return { no: '지금 head의 patch가 없다' };
   for (const c of o.candidates) {
     // 작성자를 확인한 상태만 본다. 그 head에 판정 기록이 없으면 더 앞의 head를 본다.
@@ -212,7 +212,8 @@ export interface CarryPlan {
 
 /**
  * 판정 워크플로의 plan job이 쓰는 이어받기 판정(review-plan). 판정하지 못하면 이어받지 않는다(다시 검증).
- * 위험도 높음이거나 봇 설정이 없으면 조회하지 않는다.
+ * 봇 설정이 없으면 조회하지 않는다. 위험도는 이어받기를 막지 않는다(ADR-0008 F4). 위험도 높음에서 이어받으면
+ * 로그 줄에 그렇다고 적는다.
  */
 export async function planCarry(o: {
   /** PR head 체크아웃 */
@@ -224,6 +225,7 @@ export async function planCarry(o: {
   number: number;
   /** owner/name */
   repo: string;
+  /** 이어받기를 막지 않는다. 위험도 높음에서 이어받으면 로그 줄에 적는다 */
   risk: Risk;
   /** 이 PR에 필요한 검증자 */
   need: { claude: boolean; codex: boolean };
@@ -234,8 +236,7 @@ export async function planCarry(o: {
   const keys = (['claude', 'codex'] as const).filter((k) => o.need[k]);
   try {
     out.patch = patchId(o.root, o.base);
-    const lookup =
-      Boolean(o.recorderBot) && out.patch !== '' && o.risk !== 'high' && keys.length > 0;
+    const lookup = Boolean(o.recorderBot) && out.patch !== '' && keys.length > 0;
     const candidates = lookup
       ? await fetchCandidates({
           api: o.api,
@@ -250,7 +251,6 @@ export async function planCarry(o: {
     for (const k of keys) {
       const c = carryOver({
         patch: out.patch,
-        risk: o.risk,
         prFiles,
         candidates,
         changedOnBaseSince: (old) => changedOnBaseSince(o.root, o.baseSha, old),
@@ -260,7 +260,7 @@ export async function planCarry(o: {
       });
       if ('from' in c) out[k] = c.from;
       out.notes.push(
-        `review/${k} ${'from' in c ? `이어받음 ← ${c.from.slice(0, 12)}` : `다시 검증 — ${c.no}`}`,
+        `review/${k} ${'from' in c ? `이어받음 ← ${c.from.slice(0, 12)}${o.risk === 'high' ? ' (위험도 높음도 조건을 모두 만족해 이어받았다)' : ''}` : `다시 검증 — ${c.no}`}`,
       );
     }
   } catch (e) {
