@@ -1,0 +1,16 @@
+{
+  "plan": "20261129-pre-review",
+  "steps": [
+    {
+      "step": 0,
+      "name": "pre-review-cmd",
+      "status": "completed",
+      "completed_at": "2026-11-29T20:42:11+09:00"
+    },
+    {
+      "step": 1,
+      "name": "pre-review-procedure",
+      "status": "pending"
+    }
+  ]
+}

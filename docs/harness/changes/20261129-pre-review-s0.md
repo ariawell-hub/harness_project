@@ -1,0 +1,5 @@
+# 변경 조각: 20261129-pre-review-s0
+
+## CHANGELOG
+
+- push 전 로컬 사전 리뷰 명령 `pre-review`(Issue #278 step0, ADR-0008 A2): main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <경로>`가 그 worktree의 HEAD 커밋을 CI의 Codex 판정과 같은 입력·프롬프트·스키마·샌드박스 설정으로 로컬 Codex에 판정받는다(`scripts/commands/pre-review.ts`). 결과는 참고다(커밋 상태·PR 댓글·원장에 쓰지 않는다). 종료 코드는 0(차단 지적 없음), 1(있음), 2(판정 못 함: 사용 한도, 사전 측정 실패, 시간 초과, 형식 오류)다. 실행하는 코드·설정·Codex 실행 파일은 main 체크아웃의 것이고 worktree는 데이터다. 실행 파일은 절대 경로로 굳히고 worktree·판정 폴더·main 체크아웃 안이면 거부한다. 판정 폴더는 원격 주소에서 클론하고 그 브랜치 HEAD만 worktree에서 받는다(`--no-tags`, 다른 로컬 브랜치의 push하지 않은 객체가 들어오지 않는다). `core.symlinks=false`로 체크아웃한다. 원장이 가리키는 앞선 판정 head는 원격 주소에서 받는다. 사용자 설정은 `--ignore-user-config`로 읽지 않고, `CODEX_HOME`에 전역 지침 파일이 있으면 판정하지 않는다. 판정 전에 같은 설정의 `codex sandbox`(권한 프로필 `judge`, 작업 폴더는 판정 폴더)로 CI의 `codex-probe.sh`와 같은 항목을 잰다(`--probe-only`는 LLM 없이 여기까지). 판정 설정은 `codexJudgeSettings`(`scripts/ci/codex-auth.ts`) 하나에서 나와 CI의 `config.toml`(출력은 그대로)과 로컬의 `-c` 인자가 같다. 결과는 worktree 상태 폴더의 `pre-review.json`에 남는다
