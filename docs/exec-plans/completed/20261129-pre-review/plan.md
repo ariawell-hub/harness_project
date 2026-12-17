@@ -2,7 +2,7 @@
 id: 20261129-pre-review
 issue: 278 # GitHub Issue 번호
 type: feat # 브랜치 접두어: feat | fix | chore | docs | refactor | test
-status: active # draft | active | blocked | completed | abandoned
+status: completed # draft | active | blocked | completed | abandoned
 size: medium # small | medium | large (4.3절)
 risk: high # low | normal | high (10.1절)
 author: claude-code # claude-code | codex | <사람>
@@ -95,6 +95,13 @@ claimed_at: 2026-11-29T19:25:12+09:00 # new-task가 채운다
 
 ## 진행 로그
 
+- 2026-12-17 step1 구현
+  - step0은 PR #282로 2026-12-17에 병합됐다(제작자 승인). B1·F4·F3의 넣은 뒤 값을 모두 기록한 다음이라 앞 수단의 값과 섞이지 않는다.
+  - 병합된 main 체크아웃의 진입점으로 이 worktree를 `--probe-only`로 쟀다(실제 Codex CLI 0.172.0, macOS, LLM 없음). 11개 항목이 모두 기대대로였다.
+  - 절차서 4.1절·5절, `AGENTS.md` 작업 루프 4, 설계서 10.1절·13.3절을 고쳤다. 절차서 5절 "교차 검증"의 "로컬 사전 점검"은 Codex 판정을 `pre-review`로 잇고 옛 방법은 Claude 판정용으로 남겼다.
+  - runner의 사전 리뷰를 Issue #317로 등록했다.
+  - 사전 리뷰 1회: 차단 지적 0개 고침. 이 절차대로 구현 커밋(`160e115`)을 `complete-step` 전에 판정받았고 승인이었다(종료 코드 0).
+  - AC 블록의 명령 19개와 `check`가 통과했다.
 - 2026-11-29 계획 검증 4라운드(head `ffec1ac`): 두 검증자 승인. F11은 반박이 받아들여져 `rejected`다. 원장에 계획 승인(해시 `d2b0010b7c34`)이 남았다.
 - 2026-11-29 step0 구현
   - `codexJudgeSettings`를 떼어 냈다. `writeCodexConfig`의 출력이 떼기 전과 바이트 단위로 같은 것을 확인하고, 기대 글을 테스트에 고정했다.
@@ -176,5 +183,5 @@ claimed_at: 2026-11-29T19:25:12+09:00 # new-task가 채운다
 
 ## 다음 할 일
 
-- 계획 검증(G1)을 받는다. 승인 뒤 step0부터 구현하고, 병합은 2026-12-04 00:00Z 뒤 B1 값을 기록한 다음에 한다.
-- runner의 사전 리뷰 후속 Issue를 등록한다.
+- step1 PR을 병합한 뒤 나흘의 값을 재서 기준선 문서의 기록 표에 남긴다("PR 하나당 금액", PR마다의 G1·코드 라운드 head 수).
+- runner의 사전 리뷰는 후속 Issue #317에서 한다. 위 값을 본 뒤 시작한다.

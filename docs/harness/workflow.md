@@ -69,7 +69,7 @@ node scripts/harness.ts new-task --issue 42 --slug login-rate-limit --size mediu
 
 중·대 규모 계획은 구현 전에 교차 검증을 받는다. `plan-gate`가 확인하고, 승인이 없으면 병합되지 않는다(`harness.config.json`의 `planReview.required: true`. `false`인 리포에서는 결과를 참고로만 남긴다).
 
-1. **계획만 담은 커밋을 먼저 올린다.** 계획 폴더(`docs/exec-plans/active/<id>/`)의 파일만 커밋해 push하고 초안 PR을 연다(`gh pr create --draft`). 코드·문서·설정을 함께 올리면 계획 검증으로 판정되지 않는다.
+1. **계획만 담은 커밋을 먼저 올린다.** 계획 폴더(`docs/exec-plans/active/<id>/`)의 파일만 커밋해 push하고 초안 PR을 연다(`gh pr create --draft`). 코드·문서·설정을 함께 올리면 계획 검증으로 판정되지 않는다. push 전에 사전 리뷰를 돌린다(5절 "push 전 사전 리뷰").
 2. `check`가 통과하면 판정 워크플로가 계획 검증 항목(수용 기준의 검증 가능성, step 분할과 AC, 범위, 위험도)으로 판정한다. plan job 로그의 `review-plan: mode=plan` 줄로 확인한다.
 3. 필요한 검증자가 승인하면 원장 댓글에 `계획 검증(G1): 해시 … · 승인: claude, codex`가 남는다. 지적(P0·P1)이 나오면 계획을 고쳐 다시 계획만 push한다. 고치거나 반박하기 전에 `pr-state`로 오래 열린 지적이 있는지 본다(8절).
 4. 승인 뒤에 구현을 올린다. 진행 로그·의사결정 로그·발견 사항·상태는 승인 뒤에 바꿔도 된다.
@@ -147,6 +147,13 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
   - 지적 대응, 뒤처짐 갱신(`origin/main` 병합), 본문 수정이 겹치면 한 push로 끝낸다.
   - 올리기 전에 위험도를 확인한다. `harness.config.json`의 판정 관련 키(`commands` 포함)를 바꾸면 구축 단계에서도 위험도 높음이라 초안으로 올려야 한다. 잘못 올리면 되돌리고 다시 판정받는 라운드가 생긴다.
   - Actions나 검증자가 멈춘 것을 알면(사용량 소진, 사용 한도) 풀릴 때까지 올리지 않는다. 판정 없는 실행이 돌고 나중에 다시 실행해야 한다.
+- **push 전 사전 리뷰**: 대화 세션은 판정 라운드가 되는 push 전에 CI와 같은 Codex 판정을 로컬에서 먼저 받는다(ADR-0008 A2). main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <worktree 경로>`를 부른다. worktree의 진입점은 PR 코드라 쓰지 않는다(명령도 거부한다). main 체크아웃이 `origin/main`과 다르면 거부하므로 먼저 `start`로 당긴다.
+  - 언제: 계획만 담은 head(계획 검증, 4.1절), 구현 head, 지적 대응을 올리기 전이다. 기록만 바꾸는 push와 `origin/main` 병합 갱신에는 돌리지 않는다. runner는 아직 돌리지 않는다(Issue #317).
+  - 커밋한 HEAD만 본다. 먼저 커밋하고, 구현 head는 `complete-step` 전에 돌린다(완료 커밋 뒤에 코드를 고치면 step을 되돌려야 한다, 4절).
+  - 종료 코드 1이면 차단 지적을 고치고 다시 돌린다. 사전 리뷰는 push 하나에 3회까지다. 3회 뒤에도 남은 지적은 진행 로그에 적고 올린다.
+  - 종료 코드 2가 사용 한도면 한도가 풀릴 때까지 올리지 않는다. CI 판정도 같은 한도라 판정 없이 끝난다(위 "검증자가 멈춘 것을 알면"). 종료 코드 2가 그 밖의 이유(사전 측정 실패 등)면 사전 리뷰 없이 올리고 진행 로그에 이유를 적는다.
+  - 진행 로그에 `사전 리뷰 <n>회: 차단 지적 <m>개 고침[, 남은 지적 …]` 한 줄을 남긴다.
+  - 사전 리뷰는 참고다. 병합 판단에는 CI 판정만 쓴다. 사전 리뷰의 지적에 반박하지 않는다(반박은 CI 원장의 지적에만 쓴다, 8절). 틀렸다고 보면 고치지 않고 올린다.
 - `gh pr merge --auto --squash`로 자동 병합을 켠다. 필수 체크가 통과하면 GitHub이 병합한다.
 - 필수 체크는 `check`(GitHub Actions)와 검증 App이 기록하는 `revert-check`·`plan-gate`·`risk-gate`·`deps-guard`·`harness-guard`·`review/claude`·`review/codex`·`review-ledger`다. `review-ledger`는 지적 원장에 열린 P0·P1이 없어야 통과한다(8절). 등록 상태는 `node scripts/harness.ts required-checks`로 확인한다. PR 화면의 체크 요약과 `gh pr checks`는 출처를 보지 않는다. 필수 체크별 상태(기대 출처가 쓴 결과만)와 지금 무엇을 기다리는지는 worktree에서 `node scripts/harness.ts pr-state`로 본다(`--pr <번호>`로 다른 PR. 읽기만 한다). 병합 가능 여부는 `mergeStateStatus`로 본다.
 - 경고 판정 `pr-size`는 필수 체크가 아니다. PR의 변경 줄 수(추가 + 삭제. 문서·테스트·생성 파일·lockfile·바이너리 제외)가 상한(`harness.config.json`의 `prSize.maxLines`, 없으면 400)을 넘으면 커밋 상태의 설명이 `경고: `로 시작한다. 상태는 `success`라 병합을 막지 않는다. 경고가 나오면 step을 더 잘게 나눌 수 있는지 본다(R15).
@@ -212,7 +219,7 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
   - 지적 본문(근거·제안)은 판정 실행의 `record` job 로그(`record-review:` 줄)에서 본다. runner도 같은 줄을 읽어 지적 대응 세션에 데이터로 넘긴다. 실행은 PR head 커밋 상태의 링크로 찾는다(`workflow_run` 실행은 브랜치가 `main`으로 표시된다). P0·P1을 고쳐 push하면 `check` 통과 뒤 다시 판정한다.
   - `error`(판정 없음)는 검증자 장애다. 판정 job 로그의 오류 문구를 보고, 인증·한도 문제면 제작자에게 알린다. 다른 검증자로 대신하지 않는다.
   - **승인 이어받기**: PR을 `origin/main` 병합으로 갱신했을 때, 변경이 그대로면(patch-id 같음, PR 파일이 바이트 단위로 같음, main에서 바뀐 파일과 겹치지 않음) 판정 없이 `이어받음 <sha>`가 기록된다. 위험도 높음도 같다(ADR-0008 F4). 그 밖의 경우는 다시 판정한다.
-  - 로컬 사전 점검: push 전에 CI 검증자의 지적을 미리 보려면 worktree에서 `review-plan`으로 입력 폴더(`.harness-review/`)를 만든 뒤 `judge-claude.yml`의 판정 단계와 같은 인자로 `claude -p`를 돌린다. 병합 판단에는 CI 결과만 쓴다.
+  - 로컬 사전 점검: Codex 판정은 push 전에 `pre-review`로 먼저 받는다(위 "push 전 사전 리뷰"). Claude 판정의 지적도 미리 보려면 worktree에서 `review-plan`으로 입력 폴더(`.harness-review/`)를 만든 뒤 `judge-claude.yml`의 판정 단계와 같은 인자로 `claude -p`를 돌린다. 병합 판단에는 CI 결과만 쓴다.
 - 무관한 검사 실패는 별도 PR로 먼저 고친다. flaky 테스트는 같은 커밋에서 한 번만 재실행하고, 통과하면 TD로 등록한 뒤 격리한다.
 
 ```ts

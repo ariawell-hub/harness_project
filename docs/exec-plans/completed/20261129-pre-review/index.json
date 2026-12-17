@@ -10,7 +10,8 @@
     {
       "step": 1,
       "name": "pre-review-procedure",
-      "status": "pending"
+      "status": "completed",
+      "completed_at": "2026-12-17T11:43:28+09:00"
     }
   ]
 }
