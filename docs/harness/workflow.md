@@ -149,6 +149,7 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
   - Actions나 검증자가 멈춘 것을 알면(사용량 소진, 사용 한도) 풀릴 때까지 올리지 않는다. 판정 없는 실행이 돌고 나중에 다시 실행해야 한다.
 - **push 전 사전 리뷰**: 대화 세션은 판정 라운드가 되는 push 전에 CI와 같은 Codex 판정을 로컬에서 먼저 받는다(ADR-0008 A2). main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <worktree 경로>`를 부른다. worktree의 진입점은 PR 코드라 쓰지 않는다(명령도 거부한다). main 체크아웃이 `origin/main`과 다르면 거부하므로 먼저 `start`로 당긴다.
   - 언제: 계획만 담은 head(계획 검증, 4.1절), 구현 head, 지적 대응을 올리기 전이다. 기록만 바꾸는 push와 `origin/main` 병합 갱신에는 돌리지 않는다. runner는 아직 돌리지 않는다(Issue #317).
+  - Windows에서는 Codex의 `.exe` 경로를 머신별 환경 변수 `HARNESS_CODEX_CMD`로 준다(npm 설치본의 `codex.cmd`는 셸 없이 실행할 수 없다, [ADR-0005](../decisions/ADR-0005-windows-native.md)). 샌드박스는 `mxc`이고 사전 측정은 Windows PowerShell로 한다.
   - 커밋한 HEAD만 본다. 먼저 커밋하고, 구현 head는 `complete-step` 전에 돌린다(완료 커밋 뒤에 코드를 고치면 step을 되돌려야 한다, 4절).
   - 종료 코드 1이면 차단 지적을 고치고 다시 돌린다. 사전 리뷰는 push 하나에 3회까지다. 3회 뒤에도 남은 지적은 진행 로그에 적고 올린다.
   - 종료 코드 2가 사용 한도면 한도가 풀릴 때까지 올리지 않는다. CI 판정도 같은 한도라 판정 없이 끝난다(위 "검증자가 멈춘 것을 알면"). 종료 코드 2가 그 밖의 이유(사전 측정 실패 등)면 사전 리뷰 없이 올리고 진행 로그에 이유를 적는다.

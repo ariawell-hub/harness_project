@@ -207,7 +207,7 @@ ignore_default_excludes = false
 [permissions.judge.filesystem]
 ":minimal" = "read"
 "/w/pr" = "read"
-"${deny0}" = "deny"
+${JSON.stringify(deny0)} = "deny"
 "/w/base" = "deny"
 "/h/.codex" = "deny"
 
