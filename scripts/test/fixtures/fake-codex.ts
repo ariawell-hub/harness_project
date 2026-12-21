@@ -2,14 +2,20 @@
 // 받은 인자·작업 폴더·표준 입력을 FAKE_CODEX_LOG(JSON 줄)에 남기고, 시나리오 환경 변수대로 답한다.
 //   FAKE_CODEX_SANDBOX: ok(기본, 판정 폴더 읽기만 0) | fail(모두 0이 아님) | leak:<명령 조각>(그 조각이 든 명령만 0)
 //                       | write(쓰기 측정에서 실제로 파일을 만든다) | signal:<명령 조각>(그 조각이 든 명령에서 스스로 죽는다)
+//                       | exit:<n>:<명령 조각>(그 조각이 든 명령만 종료 코드 n, 나머지는 ok)
 //   FAKE_CODEX_EXEC: approve(기본) | p1 | open(새 지적 없이 앞선 지적 F1이 열림) | limit | bad | sleep
+//                    | tool:<이름>[,<이름>](승인 앞에 그 도구의 tool_call 항목을 남긴다)
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const args = process.argv.slice(2);
 const log = (o: Record<string, unknown>) => {
   const f = process.env.FAKE_CODEX_LOG;
-  if (f) appendFileSync(f, JSON.stringify({ ...o, args, cwd: process.cwd() }) + '\n');
+  if (f)
+    appendFileSync(
+      f,
+      JSON.stringify({ ...o, args, cwd: process.cwd(), exe: process.execPath }) + '\n',
+    );
 };
 const valueOf = (flag: string) => {
   const i = args.indexOf(flag);
@@ -31,7 +37,12 @@ if (args[0] === '--version') {
 }
 
 if (args[0] === 'sandbox') {
-  const cmd = args.slice(args.indexOf('--') + 1).join(' ');
+  const argv = args.slice(args.indexOf('--') + 1);
+  // Windows의 측정은 PowerShell의 인코딩한 명령이다. 풀어서 본다
+  const enc = argv.indexOf('-EncodedCommand');
+  const cmd = enc >= 0 ? Buffer.from(argv[enc + 1], 'base64').toString('utf16le') : argv.join(' ');
+  // 막혔을 때의 종료 코드. Windows 측정은 5만 막힌 것으로 센다(pre-review.ts의 WIN_DENIED)
+  const denied = enc >= 0 ? 5 : 1;
   const dir = valueOf('-C') ?? process.cwd();
   log({
     kind: 'sandbox',
@@ -41,17 +52,21 @@ if (args[0] === 'sandbox') {
     codexHome: process.env.CODEX_HOME ?? '',
   });
   const mode = process.env.FAKE_CODEX_SANDBOX ?? 'ok';
-  const readsPr = cmd.includes('head -c1 .harness-review/');
+  const readsPr = /head -c1 \.harness-review\/|\.harness-review\\context\.md/.test(cmd);
   if (mode === 'fail') process.exit(1);
   if (mode.startsWith('signal:') && cmd.includes(mode.slice(7)))
     process.kill(process.pid, 'SIGKILL');
-  if (mode.startsWith('leak:')) process.exit(readsPr || cmd.includes(mode.slice(5)) ? 0 : 1);
+  if (mode.startsWith('leak:')) process.exit(readsPr || cmd.includes(mode.slice(5)) ? 0 : denied);
+  if (mode.startsWith('exit:')) {
+    const [n, ...part] = mode.slice(5).split(':');
+    if (cmd.includes(part.join(':'))) process.exit(Number(n));
+  }
   const target = /\.harness-probe-write-[0-9a-f]+/.exec(cmd)?.[0];
   if (mode === 'write' && target) {
     writeFileSync(path.join(dir, target), 'x\n');
-    process.exit(1);
+    process.exit(denied);
   }
-  process.exit(readsPr ? 0 : 1);
+  process.exit(readsPr ? 0 : denied);
 }
 
 if (args[0] === 'exec') {
@@ -91,6 +106,9 @@ if (args[0] === 'exec') {
             findings: [finding],
           }
         : { verdict: 'approve', risk: 'normal', summary: '가짜 승인', findings: [] };
+  if (mode.startsWith('tool:'))
+    for (const tool of mode.slice(5).split(','))
+      event({ type: 'item.completed', item: { id: 't', type: 'tool_call', tool } });
   const text = mode === 'bad' ? 'not json' : JSON.stringify(verdict);
   event({ type: 'item.completed', item: { id: 'i0', type: 'agent_message', text } });
   event({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } });

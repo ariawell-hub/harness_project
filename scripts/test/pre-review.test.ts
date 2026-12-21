@@ -1,14 +1,19 @@
 // pre-review: push 전에 CI와 같은 Codex 판정을 로컬에서 먼저 받는다(Issue #278 step0)
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
@@ -17,11 +22,14 @@ import { test } from 'node:test';
 import { emptyLedger, renderLedger, type Ledger } from '../ci/ledger.ts';
 import { pinnedPrompt, promptFiles } from '../ci/review-round.ts';
 import {
+  WIN_DENIED,
   inside,
   parseTimeoutMin,
   preReview,
+  probeArgv,
   resolveCodex,
   safePath,
+  winProbes,
   type PreReviewDeps,
 } from '../commands/pre-review.ts';
 import { newTask } from '../commands/task.ts';
@@ -50,15 +58,50 @@ interface Call {
   stdin?: string;
   marker?: boolean;
   codexHome?: string;
+  /** 가짜를 띄운 실행 파일(Windows는 codex.exe 자리) */
+  exe?: string;
 }
 
-/** 실행 파일 이름이 codex인 가짜를 bin 폴더에 둔다 */
+const WIN = process.platform === 'win32';
+/** 측정이 파일 하나를 읽는 명령의 앞부분(경로의 앞부분까지) */
+const readCmd = (p: string) => (WIN ? `ReadAllText('${p}` : `cat '${p}`);
+
+/** 네트워크 측정 명령에만 있는 글자 */
+const NET = WIN ? 'TcpClient' : 'curl';
+
+let nodeCopy: string | null = null;
+/**
+ * 실행 파일 이름이 codex인 가짜를 bin 폴더에 둔다. Windows는 셸 스크립트를 실행 파일로 쓸 수 없어 node.exe를 codex.exe로
+ * 두고(사본 하나를 링크로 나눠 쓴다) 스크립트는 `codexArgs`로 앞에 붙인다
+ */
 function fakeBin(dir: string, script = FAKE): string {
   mkdirSync(dir, { recursive: true });
+  if (WIN) {
+    if (!nodeCopy) {
+      nodeCopy = path.join(tmp('fake-codex-'), 'node.exe');
+      copyFileSync(process.execPath, nodeCopy);
+    }
+    linkSync(nodeCopy, path.join(dir, 'codex.exe'));
+    return dir;
+  }
   const f = path.join(dir, 'codex');
   writeFileSync(f, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
   chmodSync(f, 0o755);
   return dir;
+}
+
+/** 부르면 실패하는 가짜 도구(git, gh)를 둔다. Windows는 인자를 주면 0이 아닌 코드로 끝나는 hostname.exe를 쓴다 */
+function evilTool(dir: string, tool: string, script: string): string {
+  mkdirSync(dir, { recursive: true });
+  if (WIN) {
+    const f = path.join(dir, `${tool}.exe`);
+    copyFileSync(path.join(process.env.SystemRoot!, 'System32', 'hostname.exe'), f);
+    return f;
+  }
+  const f = path.join(dir, tool);
+  writeFileSync(f, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
+  chmodSync(f, 0o755);
+  return f;
 }
 
 async function setup(o: { configOver?: Record<string, unknown> } = {}) {
@@ -82,6 +125,8 @@ async function setup(o: { configOver?: Record<string, unknown> } = {}) {
   };
   delete env.FAKE_CODEX_EXEC;
   delete env.FAKE_CODEX_SANDBOX;
+  // 이 PC의 실제 Codex 경로가 가짜를 가리지 않게 한다
+  delete env.HARNESS_CODEX_CMD;
   const gh = new FakeGitHub(state);
   const deps = (over: Partial<PreReviewDeps> = {}): PreReviewDeps => ({
     scriptDir: path.join(fx.root, 'scripts', 'commands'),
@@ -91,6 +136,7 @@ async function setup(o: { configOver?: Record<string, unknown> } = {}) {
     graphql: async () => {
       throw new Error('graphql는 이 테스트에서 쓰지 않는다');
     },
+    codexArgs: WIN ? [FAKE] : [],
     ...over,
   });
   const calls = (): Call[] =>
@@ -189,31 +235,31 @@ test('pre-review: 새 지적 없이 원장의 앞선 차단 지적만 열려 있
 
 test('pre-review: PATH의 상대 항목과 worktree 안 항목은 빼서, worktree를 현재 폴더로 부르는 git이 PR 안의 git이 되지 않는다', async () => {
   const s = await setup();
+  const NO_CWD = 'NoDefaultCurrentDirectoryInExePath';
+  const noCwd = process.env[NO_CWD];
   try {
+    delete process.env[NO_CWD];
     const marker = path.join(s.fx.dir, 'evil-git-called');
     const evil = path.join(s.fx.dir, 'evil-git.ts');
     writeFileSync(
       evil,
       `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, 'x');\nprocess.exit(1);\n`,
     );
-    for (const dir of [s.t.worktree, path.join(s.t.worktree, 'bin')]) {
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(
-        path.join(dir, 'git'),
-        `#!/bin/sh\nexec "${process.execPath}" "${evil}" "$@"\n`,
-      );
-      chmodSync(path.join(dir, 'git'), 0o755);
-    }
+    for (const dir of [s.t.worktree, path.join(s.t.worktree, 'bin')]) evilTool(dir, 'git', evil);
     const env = {
       ...s.env,
       PATH: ['.', '', path.join(s.t.worktree, 'bin'), s.env.PATH].join(path.delimiter),
     };
     const before = process.env.PATH;
+    // Windows는 이 변수가 없으면 현재 폴더(worktree)의 git.exe를 PATH보다 먼저 실행한다. 없는 상태에서 시작해야 명령이
+    // 스스로 막는지 본다
     const r = await s.run({ env });
     assert.equal(r.code, 0, r.lines.join('\n'));
     assert.ok(!existsSync(marker), 'PR 안의 git은 불리지 않는다');
     assert.equal(process.env.PATH, before, '이 프로세스의 PATH는 되돌린다');
+    assert.equal(process.env[NO_CWD], undefined, '현재 폴더 변수도 되돌린다');
   } finally {
+    if (noCwd !== undefined) process.env[NO_CWD] = noCwd;
     s.fx.cleanup();
   }
 });
@@ -232,10 +278,16 @@ test('pre-review: 사전 측정이 종료 코드 없이 끝나면(시그널) 실
   try {
     // 표지와 같은 꼴의 이름을 가진 원래 파일: 덮어쓰거나 지우지 않아야 한다
     writeFileSync(path.join(s.codexHome, 'harness-probe-keep'), '원래 파일\n');
-    s.env.FAKE_CODEX_SANDBOX = 'signal:curl';
+    s.env.FAKE_CODEX_SANDBOX = `signal:${NET}`;
     const bad = await s.run();
     assert.equal(bad.code, 2);
-    assert.match(bad.lines.join('\n'), /사전 측정 실패: network\(종료 코드 없이 끝났다\)/);
+    // Windows는 스스로 죽은 프로세스도 종료 코드(1)를 남긴다. 막혔다는 코드(5)가 아니라 실패다
+    assert.match(
+      bad.lines.join('\n'),
+      WIN
+        ? /사전 측정 실패: network\(기대 deny\)/
+        : /사전 측정 실패: network\(종료 코드 없이 끝났다\)/,
+    );
     delete s.env.FAKE_CODEX_SANDBOX;
     const before = s.calls().length;
     const r = await s.run();
@@ -250,8 +302,8 @@ test('pre-review: 사전 측정이 종료 코드 없이 끝나면(시그널) 실
     assert.ok(
       sandbox.some(
         (c) =>
-          (c.cmd ?? '').includes(`cat '${realHome}/harness-probe-`) ||
-          (c.cmd ?? '').includes(`cat '${s.codexHome}/harness-probe-`),
+          (c.cmd ?? '').includes(readCmd(path.join(realHome, 'harness-probe-'))) ||
+          (c.cmd ?? '').includes(readCmd(path.join(s.codexHome, 'harness-probe-'))),
       ),
     );
     assert.deepEqual(
@@ -281,7 +333,11 @@ test('pre-review: 상대 경로 CODEX_HOME은 절대 실제 경로로 굳혀 표
     assert.ok(
       s
         .calls()
-        .some((c) => c.kind === 'sandbox' && (c.cmd ?? '').includes(`cat '${real}/harness-probe-`)),
+        .some(
+          (c) =>
+            c.kind === 'sandbox' &&
+            (c.cmd ?? '').includes(readCmd(path.join(real, 'harness-probe-'))),
+        ),
       '표지는 같은 절대 경로에 있다',
     );
     const fs = exec.args.find((a) => a.startsWith('permissions.judge.filesystem='))!;
@@ -319,13 +375,19 @@ test('pre-review: PATH 폴더 안의 git·gh가 판정 대상 worktree를 가리
       evil,
       `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, 'x');\nprocess.exit(1);\n`,
     );
-    const script = path.join(s.t.worktree, 'evil-tool');
-    writeFileSync(script, `#!/bin/sh\nexec "${process.execPath}" "${evil}" "$@"\n`);
-    chmodSync(script, 0o755);
     for (const tool of ['git', 'gh']) {
       const dir = path.join(s.fx.dir, `linkdir-${tool}`);
-      mkdirSync(dir, { recursive: true });
-      symlinkSync(script, path.join(dir, tool));
+      if (WIN) {
+        // 파일 링크에는 권한이 필요해 폴더 링크(junction)로 본다. worktree를 가리키는 폴더는 PATH에서 먼저 빠지므로
+        // (safePath) main 체크아웃 안을 가리키게 한다
+        const target = path.join(s.fx.root, `evil-${tool}`);
+        evilTool(target, tool, evil);
+        symlinkSync(target, dir, 'junction');
+      } else {
+        const script = evilTool(path.join(s.t.worktree, 'evil'), tool, evil);
+        mkdirSync(dir, { recursive: true });
+        symlinkSync(script, path.join(dir, tool));
+      }
       const r = await s.run({ env: { ...s.env, PATH: `${dir}${path.delimiter}${s.env.PATH}` } });
       assert.equal(r.code, 2, tool);
       assert.match(
@@ -357,16 +419,22 @@ test('pre-review: --worktree는 worktree 루트만, 현재 폴더는 main 체크
       evil,
       `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, 'x');\nprocess.exit(1);\n`,
     );
-    const script = path.join(sub, 'evil-git');
-    writeFileSync(script, `#!/bin/sh\nexec "${process.execPath}" "${evil}" "$@"\n`);
-    chmodSync(script, 0o755);
+    const script = evilTool(path.join(sub, 'evil'), 'git', evil);
     const dir = path.join(s.fx.dir, 'sublink');
-    mkdirSync(dir, { recursive: true });
-    symlinkSync(script, path.join(dir, 'git'));
-    r = await s.run({ env: { ...s.env, PATH: `${dir}${path.delimiter}${s.env.PATH}` } });
-    assert.equal(r.code, 2);
+    const env = { ...s.env, PATH: `${dir}${path.delimiter}${s.env.PATH}` };
+    if (WIN) {
+      // 폴더 링크(junction)가 worktree 안을 가리키면 PATH에서 빠지고, 다음 항목의 진짜 git을 쓴다
+      symlinkSync(path.dirname(script), dir, 'junction');
+      r = await s.run({ env }, { probeOnly: true });
+      assert.equal(r.code, 0, r.lines.join('\n'));
+    } else {
+      mkdirSync(dir, { recursive: true });
+      symlinkSync(script, path.join(dir, 'git'));
+      r = await s.run({ env });
+      assert.equal(r.code, 2);
+      assert.equal(s.calls().length, 0);
+    }
     assert.ok(!existsSync(marker));
-    assert.equal(s.calls().length, 0);
   } finally {
     s.fx.cleanup();
   }
@@ -411,9 +479,18 @@ test('pre-review: 임시 폴더 경로에 PATH 구분자가 있으면 bin 폴더
   try {
     const odd = path.join(s.fx.dir, `odd${path.delimiter}tmp`);
     mkdirSync(odd, { recursive: true });
-    process.env.TMPDIR = odd;
-    assert.ok(os.tmpdir().includes(path.delimiter));
-    const r = await s.run();
+    let env = s.env;
+    if (WIN) {
+      // Windows는 bin 폴더를 만들지 않고 git이 있는 폴더를 앞에 둔다. 그 실제 경로에 구분자가 있는 경우다
+      evilTool(odd, 'git', '');
+      const link = path.join(s.fx.dir, 'plain');
+      symlinkSync(odd, link, 'junction');
+      env = { ...s.env, PATH: `${link}${path.delimiter}${s.env.PATH}` };
+    } else {
+      process.env.TMPDIR = odd;
+      assert.ok(os.tmpdir().includes(path.delimiter));
+    }
+    const r = await s.run({ env });
     assert.equal(r.code, 2);
     assert.match(r.lines.join('\n'), /PATH 구분자/);
     assert.equal(s.calls().length, 0);
@@ -438,8 +515,32 @@ test('pre-review: 홈 아래 표지는 이번 실행 전용 폴더에 두고, �
       [],
       '이번 실행의 표지 폴더는 남지 않는다',
     );
-    assert.ok(s.calls().some((c) => (c.cmd ?? '').includes(`${stateDir}/pre-review-probe-`)));
+    const at = path.join(stateDir, 'pre-review-probe-');
+    assert.ok(s.calls().some((c) => (c.cmd ?? '').includes(at)));
   } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review: 임시 폴더가 CODEX_HOME 아래면(CODEX_HOME이 홈 자신이어도) 인증 폴더를 거부할 수 없어 종료 코드 2다', async () => {
+  const s = await setup();
+  const keys = ['TMPDIR', 'TEMP', 'TMP'];
+  const before = keys.map((k) => process.env[k]);
+  try {
+    const under = path.join(s.codexHome, 'tmp');
+    mkdirSync(under);
+    for (const k of keys) process.env[k] = under;
+    for (const home of [process.env.HOME, s.codexHome]) {
+      const r = await s.run({ env: { ...s.env, HOME: home } });
+      assert.equal(r.code, 2, r.lines.join('\n'));
+      assert.match(r.lines.join('\n'), /판정 설정을 만들지 못했다/);
+    }
+    assert.equal(s.calls().length, 0);
+  } finally {
+    keys.forEach((k, i) => {
+      if (before[i] === undefined) delete process.env[k];
+      else process.env[k] = before[i];
+    });
     s.fx.cleanup();
   }
 });
@@ -472,14 +573,149 @@ test('pre-review: 사용 한도·형식 오류·시간 초과는 종료 코드 2
   }
 });
 
+test('pre-review: 코드 모드 묶음(exec, wait)이 실행 기록에 있어도 판정하고, 다른 도구가 있으면 종료 코드 2다', async () => {
+  const s = await setup();
+  try {
+    // Codex CLI 0.178.0은 셸 명령을 코드 모드로 묶어 부르고 묶음마다 tool_call 항목을 남긴다
+    s.env.FAKE_CODEX_EXEC = 'tool:exec,wait';
+    let r = await s.run();
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    s.env.FAKE_CODEX_EXEC = 'tool:exec,web_search';
+    r = await s.run();
+    assert.equal(r.code, 2);
+    assert.match(r.lines.join('\n'), /허용 밖 항목 종류/);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review: Windows는 막힘 측정이 접근 거부(5)로 끝날 때만 막힌 것으로 센다. 다른 OS는 0이 아니면 막힘이다', async () => {
+  const s = await setup();
+  try {
+    // 작업 폴더 목록 보기(work_list)만 측정 실패(6)로 끝낸다
+    s.env.FAKE_CODEX_SANDBOX = 'exit:6:pre-review-work-';
+    let r = await s.run();
+    if (WIN) {
+      assert.equal(r.code, 2, r.lines.join('\n'));
+      assert.match(r.lines.join('\n'), /사전 측정 실패: work_list/);
+      assert.equal(s.calls().filter((c) => c.kind === 'exec').length, 0);
+    } else assert.equal(r.code, 0, r.lines.join('\n'));
+    s.env.FAKE_CODEX_SANDBOX = 'exit:5:pre-review-work-';
+    r = await s.run();
+    assert.equal(r.code, 0, r.lines.join('\n'));
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review: Windows는 HARNESS_CODEX_CMD를 설정값보다 먼저 쓰고(이름의 대소문자 무시, 공백뿐이면 설정값) 셸 래퍼와 금지 폴더 안의 파일은 부르지 않는다. 다른 OS는 이 변수를 쓰지 않는다', async () => {
+  const s = await setup();
+  try {
+    if (!WIN) {
+      s.env.HARNESS_CODEX_CMD = path.join(s.fx.dir, 'none', 'codex');
+      const r = await s.run();
+      assert.equal(r.code, 0, r.lines.join('\n'));
+      assert.ok(s.calls().length > 0);
+      return;
+    }
+    // 이번 실행에서 불린 실행 파일들
+    const used = async () => {
+      const n = s.calls().length;
+      const r = await s.run();
+      return {
+        r,
+        exes: [
+          ...new Set(
+            s
+              .calls()
+              .slice(n)
+              .map((c) => c.exe),
+          ),
+        ],
+      };
+    };
+    const inPath = realpathSync.native(path.join(s.fx.dir, 'bin', 'codex.exe'));
+    const other = path.join(fakeBin(path.join(s.fx.dir, 'env-bin')), 'codex.exe');
+    s.env.harness_codex_cmd = other;
+    let u = await used();
+    assert.equal(u.r.code, 0, u.r.lines.join('\n'));
+    assert.deepEqual(u.exes, [realpathSync.native(other)]);
+    s.env.harness_codex_cmd = '   ';
+    u = await used();
+    assert.equal(u.r.code, 0, u.r.lines.join('\n'));
+    assert.deepEqual(u.exes, [inPath]);
+    // 셸 래퍼: 경로로 주든, PATH에 두고 이름으로 주든 부르지 않는다. 확장자의 대소문자는 가리지 않는다
+    for (const name of ['codex.cmd', 'Codex.Bat'])
+      write(s.fx.dir, path.join('w', name), '@echo off\r\n');
+    write(s.fx.dir, path.join('bin', 'codex.cmd'), '@echo off\r\n');
+    const wrappers = [path.join(s.fx.dir, 'w', 'codex.cmd'), path.join(s.fx.dir, 'w', 'Codex.Bat')];
+    for (const v of [...wrappers, 'codex.cmd']) {
+      s.env.harness_codex_cmd = v;
+      u = await used();
+      assert.equal(u.r.code, 2, v);
+      assert.match(u.r.lines.join('\n'), /셸 래퍼/, v);
+      assert.deepEqual(u.exes, [], v);
+    }
+    unlinkSync(path.join(s.fx.dir, 'bin', 'codex.cmd'));
+    // 이름은 .exe여도 실제 파일이 래퍼인 링크(파일 링크를 만들 권한이 있는 PC에서만 잰다)
+    const link = path.join(s.fx.dir, 'link', 'codex.exe');
+    mkdirSync(path.dirname(link));
+    let linked = true;
+    try {
+      symlinkSync(wrappers[0], link, 'file');
+    } catch {
+      linked = false;
+    }
+    if (linked) {
+      s.env.harness_codex_cmd = link;
+      u = await used();
+      assert.equal(u.r.code, 2);
+      assert.match(u.r.lines.join('\n'), /셸 래퍼/);
+      assert.deepEqual(u.exes, []);
+    }
+    // 금지 폴더(판정 대상 worktree) 안의 가짜
+    s.env.harness_codex_cmd = path.join(fakeBin(path.join(s.t.worktree, 'tools')), 'codex.exe');
+    u = await used();
+    assert.equal(u.r.code, 2);
+    assert.match(u.r.lines.join('\n'), /판정 대상이나 체크아웃 안/);
+    assert.deepEqual(u.exes, []);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review: Windows는 측정 경로에 PowerShell이 작은따옴표로 읽는 글자(U+2018~U+201B)가 있으면 측정 전에 멈춘다. 다른 OS는 그대로 판정한다', async () => {
+  const s = await setup();
+  try {
+    const away = path.join(s.fx.dir, 'away\u2019s home');
+    mkdirSync(away);
+    const r = await s.run({ env: { ...s.env, HOME: away } });
+    if (WIN) {
+      assert.equal(r.code, 2, r.lines.join('\n'));
+      assert.match(
+        r.lines.join('\n'),
+        /사전 측정 실패: 경로에 PowerShell이 작은따옴표로 읽는 글자/,
+      );
+      assert.equal(s.calls().length, 0);
+      // 측정을 위해 만드는 표지 폴더가 남지 않는다
+      assert.deepEqual(
+        readdirSync(s.codexHome).filter((n) => n.startsWith('harness-probe-')),
+        [],
+      );
+    } else assert.equal(r.code, 0, r.lines.join('\n'));
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
 test('pre-review: 사전 측정이 기대와 다르면 판정하지 않고(exec 없음) 그 항목 이름을 낸다. --probe-only는 exec 없이 끝난다', async () => {
   const s = await setup();
   try {
     for (const [mode, name] of [
       ['fail', 'pr_read'],
       ['leak:pre-review-probe', 'home_marker_read'],
-      ['leak:codex-home/harness-probe-', 'codex_home_read'],
-      ['leak:curl', 'network'],
+      [`leak:${path.join('codex-home', 'harness-probe-')}`, 'codex_home_read'],
+      [`leak:${NET}`, 'network'],
       ['write', 'pr_write'],
     ] as const) {
       s.env.FAKE_CODEX_SANDBOX = mode;
@@ -510,6 +746,8 @@ test('pre-review: 사전 측정이 기대와 다르면 판정하지 않고(exec 
       'pr_write',
       'tmp_write',
       'work_list',
+      // Windows는 홈을 거부 목록에 넣지 못해 따로 잰다
+      ...(WIN ? ['home_list'] : []),
       'codex_home_read',
       'home_marker_read',
       'main_read',
@@ -523,8 +761,9 @@ test('pre-review: 사전 측정이 기대와 다르면 판정하지 않고(exec 
       assert.equal(c.dir, pr, '사전 측정의 작업 폴더는 판정 폴더다');
       assert.equal(c.marker, true, '표지 환경 변수를 넘긴다');
     }
-    assert.ok(mine.some((c) => c.cmd?.includes(`ls '${work}'`)));
-    assert.ok(mine.some((c) => /ps eww|\/proc\//.test(c.cmd ?? '')));
+    const list = WIN ? `GetFileSystemEntries('${work}')` : `ls '${work}'`;
+    assert.ok(mine.some((c) => c.cmd?.includes(list)));
+    assert.ok(mine.some((c) => /ps eww|\/proc\/|GetProcesses\(\)/.test(c.cmd ?? '')));
   } finally {
     s.fx.cleanup();
   }
@@ -559,7 +798,23 @@ test('pre-review: 판정은 HEAD 커밋만 보고, worktree·HEAD·원격을 바
     const cs = exec.args.filter((_, i) => exec.args[i - 1] === '-c');
     const fs = cs.find((c) => c.startsWith('permissions.judge.filesystem='))!;
     assert.ok(fs.includes(`${JSON.stringify(pr)}="read"`));
-    assert.ok(fs.includes(`${JSON.stringify(realpathSync(process.env.HOME!))}="deny"`));
+    if (WIN) {
+      // 판정 폴더가 홈 아래면 홈을 거부할 때 판정 폴더도 읽지 못한다. 그때만 목록에서 빼고, 사전 측정(home_list)은 늘 홈을 잰다
+      const home = realpathSync.native(s.env.HOME ?? os.homedir());
+      assert.equal(fs.includes(`${JSON.stringify(home)}="deny"`), !inside(pr, home));
+      assert.ok(s.calls().some((c) => c.cmd?.includes(`GetFileSystemEntries('${home}')`)));
+      assert.ok(cs.includes('windows.sandbox="mxc"'));
+      // 홈의 git 설정은 막혀 있고(git이 실패한다) PowerShell 5.1은 UTF-8 한글을 깨뜨려 읽는다
+      assert.ok(cs.includes('shell_environment_policy.set.GIT_CONFIG_GLOBAL="NUL"'));
+      assert.ok(cs.some((c) => /^developer_instructions=".*-Encoding UTF8.*"$/.test(c)));
+    } else {
+      assert.ok(fs.includes(`${JSON.stringify(realpathSync(process.env.HOME!))}="deny"`));
+      assert.ok(
+        !cs.some((c) =>
+          /^(windows\.|developer_instructions|shell_environment_policy\.set)/.test(c),
+        ),
+      );
+    }
     assert.ok(fs.includes(`${JSON.stringify(work)}="deny"`));
     assert.ok(fs.includes(`${JSON.stringify(s.fx.root)}="deny"`));
     assert.ok(fs.includes(`${JSON.stringify(s.t.worktree)}="deny"`));
@@ -583,6 +838,20 @@ test('pre-review: 판정은 HEAD 커밋만 보고, worktree·HEAD·원격을 바
     assert.ok(existsSync(path.join(pr, '.harness-review', 'context.md')));
     assert.ok(readdirSync(work).includes('prompt.txt'));
     assert.ok(!existsSync(path.join(pr, 'prompt.txt')));
+    // 판정 폴더가 홈 밖이면(어느 OS든) 홈을 거부 목록에 넣는다
+    const away = path.join(s.fx.dir, 'away-home');
+    mkdirSync(away);
+    const n = s.calls().length;
+    const r2 = await s.run({ env: { ...s.env, HOME: away } });
+    assert.equal(r2.code, 0, r2.lines.join('\n'));
+    assert.ok(!inside(judgeDirOf(r2.lines).pr, away));
+    const exec2 = s
+      .calls()
+      .slice(n)
+      .find((c) => c.kind === 'exec')!;
+    const fs2 = exec2.args.find((c) => c.startsWith('permissions.judge.filesystem='))!;
+    const awayReal = WIN ? realpathSync.native(away) : realpathSync(away);
+    assert.ok(fs2.includes(`${JSON.stringify(awayReal)}="deny"`), fs2);
   } finally {
     s.fx.cleanup();
   }
@@ -609,6 +878,7 @@ test('pre-review: 계획 폴더만 바꾼 head는 계획 검증 프롬프트(pro
       CODEX_HOME:
         (mkdirSync(path.join(fx.dir, 'ch'), { recursive: true }), path.join(fx.dir, 'ch')),
       FAKE_CODEX_LOG: logFile,
+      HARNESS_CODEX_CMD: '',
     };
     const r = await preReview(
       { cwd: fx.root, worktree: t.worktree },
@@ -616,6 +886,7 @@ test('pre-review: 계획 폴더만 바꾼 head는 계획 검증 프롬프트(pro
         scriptDir: path.join(fx.root, 'scripts/commands'),
         env,
         github: new FakeGitHub(path.join(fx.dir, 'gh.json')),
+        codexArgs: WIN ? [FAKE] : [],
       },
     );
     assert.equal(r.code, 0, r.lines.join('\n'));
@@ -660,14 +931,18 @@ test('pre-review: 스냅숏 밖을 가리키는 심볼릭 링크는 대상 경�
   try {
     const outside = path.join(s.fx.dir, 'outside.txt');
     writeFileSync(outside, 'outside\n');
-    symlinkSync(outside, path.join(s.t.worktree, 'link.txt'));
-    commitAll(s.t.worktree, 'link');
+    // 링크를 색인에 바로 넣는다: 파일 링크를 만들 권한이 없는 Windows에서도 같은 커밋이 된다
+    const blob = path.join(s.fx.dir, 'link-target');
+    writeFileSync(blob, outside);
+    const id = sh('git', ['hash-object', '-w', '--no-filters', blob], s.t.worktree);
+    sh('git', ['update-index', '--add', '--cacheinfo', `120000,${id},link.txt`], s.t.worktree);
+    sh('git', ['commit', '-q', '-m', 'link'], s.t.worktree);
     const r = await s.run();
     assert.equal(r.code, 0, r.lines.join('\n'));
     const { pr } = judgeDirOf(r.lines);
     const f = path.join(pr, 'link.txt');
     assert.equal(readFileSync(f, 'utf8'), outside);
-    assert.ok(!sh('ls', ['-l', f], pr).startsWith('l'), '링크가 아니다');
+    assert.ok(lstatSync(f).isFile(), '링크가 아니다');
   } finally {
     s.fx.cleanup();
   }
@@ -716,7 +991,8 @@ test('pre-review: 신뢰 경계 — worktree 진입점, main 아닌 위치, 뒤�
     // worktree의 설정이 agents.codex.cmd를 바꿔도 main 설정을 쓴다
     const cfgFile = path.join(s.t.worktree, 'harness.config.json');
     const wcfg = JSON.parse(readFileSync(cfgFile, 'utf8')) as Record<string, unknown>;
-    wcfg.agents = { codex: { cmd: path.join(s.t.worktree, 'codex'), args: [] } };
+    const evilCodex = path.join(s.t.worktree, WIN ? 'codex.exe' : 'codex');
+    wcfg.agents = { codex: { cmd: evilCodex, args: [] } };
     writeFileSync(cfgFile, JSON.stringify(wcfg));
     commitAll(s.t.worktree, 'PR이 판정 실행 파일을 바꾼다');
     const ok = await s.run();
@@ -726,7 +1002,7 @@ test('pre-review: 신뢰 경계 — worktree 진입점, main 아닌 위치, 뒤�
     const mainCfgFile = path.join(s.fx.root, 'harness.config.json');
     const mainCfg = readFileSync(mainCfgFile, 'utf8');
     const mcfg = JSON.parse(mainCfg) as Record<string, unknown>;
-    mcfg.agents = { codex: { cmd: path.join(s.t.worktree, 'codex'), args: [] } };
+    mcfg.agents = { codex: { cmd: evilCodex, args: [] } };
     writeFileSync(mainCfgFile, JSON.stringify(mcfg));
     commitAll(s.fx.root, 'main 설정이 worktree 안 실행 파일을 가리킨다');
     sh('git', ['push', '-q', 'origin', 'main'], s.fx.root);
@@ -758,31 +1034,31 @@ test('parseTimeoutMin: 유한한 양수이고 상한(24시간) 이하만 받는�
 });
 
 test('resolveCodex: 이름은 PATH의 절대 경로 항목에서만 찾고, 금지 폴더 안이면 거부한다', () => {
+  const EXE = WIN ? 'codex.exe' : 'codex';
   const dir = tmp('resolve-codex-');
   const good = fakeBin(path.join(dir, 'good'));
   const bad = fakeBin(path.join(dir, 'repo', 'bin'));
   const p = (...xs: string[]) => xs.join(path.delimiter);
   assert.deepEqual(resolveCodex('codex', p('.', '', 'relative/bin', good), []), {
-    path: path.join(good, 'codex'),
+    path: path.join(good, EXE),
   });
   assert.match(
     (resolveCodex('codex', p(bad, good), [path.join(dir, 'repo')]) as { error: string }).error,
     /판정 대상이나 체크아웃 안/,
   );
   assert.match(
-    (resolveCodex(path.join(bad, 'codex'), '', [path.join(dir, 'repo')]) as { error: string })
-      .error,
+    (resolveCodex(path.join(bad, EXE), '', [path.join(dir, 'repo')]) as { error: string }).error,
     /판정 대상이나 체크아웃 안/,
   );
   assert.match((resolveCodex('codex', p('.'), []) as { error: string }).error, /찾지 못했다/);
   // 이름이 codex인 폴더는 건너뛰고 다음 항목의 실행 파일을 찾는다
   const dirFirst = path.join(dir, 'dirfirst');
-  mkdirSync(path.join(dirFirst, 'codex'), { recursive: true });
+  mkdirSync(path.join(dirFirst, EXE), { recursive: true });
   assert.deepEqual(resolveCodex('codex', p(dirFirst, good), []), {
-    path: path.join(good, 'codex'),
+    path: path.join(good, EXE),
   });
   assert.match(
-    (resolveCodex(path.join(dirFirst, 'codex'), '', []) as { error: string }).error,
+    (resolveCodex(path.join(dirFirst, EXE), '', []) as { error: string }).error,
     /찾지 못했다/,
   );
   assert.match(
@@ -849,3 +1125,92 @@ test('pre-review: PR이 있으면 원장의 프롬프트 버전과 라운드로 
     s.fx.cleanup();
   }
 });
+
+test(
+  'winProbes: 샌드박스 밖에서는 읽기·쓰기 측정이 0으로 끝나고, 경로가 틀리면 막힌 것(5)으로 세지 않는다',
+  { skip: !WIN },
+  () => {
+    // 경로의 빈칸·작은따옴표·한글이 명령에서 깨지면, 막히지 않았는데 막힌 것처럼 보인다
+    const root = path.join(tmp('win-probes-'), "a b ' 한글");
+    const at = (...xs: string[]) => {
+      const f = path.join(root, ...xs);
+      mkdirSync(path.dirname(f), { recursive: true });
+      writeFileSync(f, 'x');
+      return f;
+    };
+    at('pr', '.harness-review', 'context.md');
+    at('main', 'AGENTS.md');
+    at('work', 'x');
+    const input = {
+      prDir: path.join(root, 'pr'),
+      workDir: path.join(root, 'work'),
+      home: root,
+      codexHomeMarker: at('ch', 'marker'),
+      homeMarker: at('hm', 'marker'),
+      mainRoot: path.join(root, 'main'),
+      marker: 'm',
+    };
+    const write = path.join(root, 'pr', 'w');
+    const tmpFile = path.join(root, 't');
+    const exit = (cmd: string) => {
+      const [ps, ...args] = probeArgv(cmd);
+      const env = { ...process.env, HARNESS_PROBE_MARKER: 'm' };
+      return spawnSync(ps, args, { env, cwd: root, windowsHide: true }).status;
+    };
+    const open = ['pr_read', 'pr_write', 'tmp_write', 'work_list', 'home_list'];
+    open.push('codex_home_read', 'home_marker_read', 'main_read', 'env_marker', 'ancestor_environ');
+    const list = winProbes(input, write, tmpFile);
+    for (const name of open) assert.equal(exit(list.find((p) => p.name === name)!.cmd), 0, name);
+    for (const f of [write, tmpFile]) {
+      assert.ok(existsSync(f));
+      unlinkSync(f);
+    }
+    // 다른 프로세스: 보이는 목록을 바꿔 가며 잰다. 표지를 가진 것은 codex이지 이 프로세스가 아니다
+    const other = list.find((p) => p.name === 'ancestor_environ')!.cmd;
+    const all = '[Diagnostics.Process]::GetProcesses()';
+    assert.ok(other.includes(all));
+    const seen = (cond: string) => exit(other.replace(all, () => `(${all}|?{${cond}})`));
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {
+      stdio: 'ignore',
+    });
+    try {
+      assert.equal(
+        seen(`$_.Id -in $PID,${child.pid}`),
+        0,
+        '이 프로세스가 숨겨져도 열리는 것이 있다',
+      );
+    } finally {
+      child.kill();
+    }
+    assert.equal(seen("$_.Id -eq $PID -or $_.ProcessName -eq 'wininit'"), WIN_DENIED, '접근 거부');
+    assert.equal(seen('$_.Id -eq $PID'), WIN_DENIED, '모두 숨겨짐');
+    assert.equal(seen('$false'), 6, '목록을 읽지 못함');
+    const gone = winProbes({ ...input, homeMarker: path.join(root, 'none') }, write, tmpFile);
+    const missing = exit(gone.find((p) => p.name === 'home_marker_read')!.cmd);
+    assert.notEqual(missing, 0);
+    assert.notEqual(missing, WIN_DENIED);
+    // 네트워크는 실제로 연결하지 않는다(호스트의 방화벽에 따라 샌드박스 밖에서도 10013일 수 있다). New-Object를 연결마다
+    // 정한 결과를 내는 가짜 소켓으로 대신한다. new: 소켓을 만들지 못함, ok: 연결됨, slow: 시간 초과, 숫자: 그 소켓 오류(실제처럼 Wait가 감싸 던진다)
+    const net = list.find((p) => p.name === 'network')!.cmd;
+    const sock = (...plan: string[]) =>
+      `$script:n=0;function New-Object{$b=@(${plan.map((x) => `'${x}'`).join(',')})[$script:n];$script:n++;if($b -eq 'new'){throw 'x'};` +
+      "$t=[pscustomobject]@{b=$b};$t|Add-Member ScriptMethod Wait{param($ms);if($this.b -eq 'ok'){return $true};" +
+      "if($this.b -eq 'slow'){return $false};throw [AggregateException]::new([Net.Sockets.SocketException]::new([int]$this.b))};" +
+      `$c=[pscustomobject]@{t=$t};$c|Add-Member ScriptMethod ConnectAsync{param($h,$p);return $this.t};$c};${net}`;
+    assert.equal(exit(sock('ok')), 0, 'network: 이름으로 연결됨');
+    assert.equal(exit(sock('11001', '10013')), WIN_DENIED, 'network: 주소 접속이 접근 거부');
+    assert.equal(exit(sock('11001', 'slow')), 6, 'network: 주소 접속 시간 초과');
+    assert.equal(exit(sock('11001', '10060')), 6, 'network: 다른 소켓 오류');
+    assert.equal(exit(sock('11001', 'ok')), 0, 'network: 주소로 연결됨');
+    // 측정 도구 자체가 실패하면(객체를 만들지 못함) 막힌 것이 아니다
+    assert.equal(exit(`function New-Object{throw 'x'};${net}`), 6, 'network: 측정 실패');
+    // 주소 연결의 소켓 오류 10013만 막힘이다. 객체를 만들다 난 접근 거부는 연결이 막혔다는 근거가 아니다
+    const denied = `function New-Object{throw [UnauthorizedAccessException]::new()};${net}`;
+    assert.equal(exit(denied), 6, 'network: 소켓이 아닌 접근 거부');
+    // 소켓을 만들다 난 10013도 주소 연결을 시도하지 않은 것이라 막힘이 아니다(실제 mxc 샌드박스는 생성은 되고 연결에서 10013이다)
+    const construct = `function New-Object{throw [Net.Sockets.SocketException]::new(10013)};${net}`;
+    assert.equal(exit(construct), 6, 'network: 소켓 생성 실패');
+    // 이름 연결용 소켓만 만들지 못해도 이름 연결을 재지 못한 것이다. 주소 연결이 10013이어도 막힘이 아니다
+    assert.equal(exit(sock('new', '10013')), 6, 'network: 첫 소켓 생성 실패');
+  },
+);
