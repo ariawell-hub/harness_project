@@ -759,9 +759,10 @@ test('pre-review: 판정은 HEAD 커밋만 보고, worktree·HEAD·원격을 바
     const fs = cs.find((c) => c.startsWith('permissions.judge.filesystem='))!;
     assert.ok(fs.includes(`${JSON.stringify(pr)}="read"`));
     if (WIN) {
-      // 임시 폴더가 홈 아래라 홈을 거부하면 판정 폴더도 읽지 못한다. 목록에서 빼고 사전 측정(home_list)으로 확인한다
-      assert.ok(!fs.includes(`${JSON.stringify(os.homedir())}="deny"`));
-      assert.ok(s.calls().some((c) => c.cmd?.includes(`GetFileSystemEntries('${os.homedir()}')`)));
+      // 판정 폴더가 홈 아래면 홈을 거부할 때 판정 폴더도 읽지 못한다. 그때만 목록에서 빼고, 사전 측정(home_list)은 늘 홈을 잰다
+      const home = realpathSync.native(s.env.HOME ?? os.homedir());
+      assert.equal(fs.includes(`${JSON.stringify(home)}="deny"`), !inside(pr, home));
+      assert.ok(s.calls().some((c) => c.cmd?.includes(`GetFileSystemEntries('${home}')`)));
       assert.ok(cs.includes('windows.sandbox="mxc"'));
       // 홈의 git 설정은 막혀 있고(git이 실패한다) PowerShell 5.1은 UTF-8 한글을 깨뜨려 읽는다
       assert.ok(cs.includes('shell_environment_policy.set.GIT_CONFIG_GLOBAL="NUL"'));
@@ -797,6 +798,20 @@ test('pre-review: 판정은 HEAD 커밋만 보고, worktree·HEAD·원격을 바
     assert.ok(existsSync(path.join(pr, '.harness-review', 'context.md')));
     assert.ok(readdirSync(work).includes('prompt.txt'));
     assert.ok(!existsSync(path.join(pr, 'prompt.txt')));
+    // 판정 폴더가 홈 밖이면(어느 OS든) 홈을 거부 목록에 넣는다
+    const away = path.join(s.fx.dir, 'away-home');
+    mkdirSync(away);
+    const n = s.calls().length;
+    const r2 = await s.run({ env: { ...s.env, HOME: away } });
+    assert.equal(r2.code, 0, r2.lines.join('\n'));
+    assert.ok(!inside(judgeDirOf(r2.lines).pr, away));
+    const exec2 = s
+      .calls()
+      .slice(n)
+      .find((c) => c.kind === 'exec')!;
+    const fs2 = exec2.args.find((c) => c.startsWith('permissions.judge.filesystem='))!;
+    const awayReal = WIN ? realpathSync.native(away) : realpathSync(away);
+    assert.ok(fs2.includes(`${JSON.stringify(awayReal)}="deny"`), fs2);
   } finally {
     s.fx.cleanup();
   }
@@ -1152,5 +1167,8 @@ test(
     // 주소 연결의 소켓 오류 10013만 막힘이다. 객체를 만들다 난 접근 거부는 연결이 막혔다는 근거가 아니다
     const denied = `function New-Object{throw [UnauthorizedAccessException]::new()};${net}`;
     assert.equal(exit(denied), 6, 'network: 소켓이 아닌 접근 거부');
+    // 소켓을 만들다 난 10013도 주소 연결을 시도하지 않은 것이라 막힘이 아니다(실제 mxc 샌드박스는 생성은 되고 연결에서 10013이다)
+    const construct = `function New-Object{throw [Net.Sockets.SocketException]::new(10013)};${net}`;
+    assert.equal(exit(construct), 6, 'network: 소켓 생성 실패');
   },
 );
