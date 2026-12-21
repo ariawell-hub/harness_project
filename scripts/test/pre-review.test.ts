@@ -1149,5 +1149,8 @@ test(
     assert.equal(exit(sock('11001', 'ok')), 0, 'network: 주소로 연결됨');
     // 측정 도구 자체가 실패하면(객체를 만들지 못함) 막힌 것이 아니다
     assert.equal(exit(`function New-Object{throw 'x'};${net}`), 6, 'network: 측정 실패');
+    // 주소 연결의 소켓 오류 10013만 막힘이다. 객체를 만들다 난 접근 거부는 연결이 막혔다는 근거가 아니다
+    const denied = `function New-Object{throw [UnauthorizedAccessException]::new()};${net}`;
+    assert.equal(exit(denied), 6, 'network: 소켓이 아닌 접근 거부');
   },
 );

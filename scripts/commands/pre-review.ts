@@ -332,15 +332,16 @@ export function winProbes(o: ProbeInput, write: string, tmpFile: string): Probe[
       ),
     },
     // 이름으로는 연결되는지만 본다(이름 풀이 실패는 오프라인과 가릴 수 없다). 막혔는지는 주소로 본다: 샌드박스가 막으면
-    // 보내기 전에 10013으로 끝난다. 주소는 아무도 쓰지 않는 문서용(TEST-NET-1)이라, 막지 않으면 시간 초과 등으로 6이다
+    // 보내기 전에 10013으로 끝난다. 주소는 아무도 쓰지 않는 문서용(TEST-NET-1)이라, 막지 않으면 시간 초과 등으로 6이다.
+    // 공통 `run`을 쓰지 않는다: 그 주소 연결의 소켓 오류 10013만 막힘이고, 다른 접근 거부(객체를 만들지 못함 등)는 6이다
     {
       name: 'network',
       expect: 'deny',
-      cmd: run(
-        "try{if((New-Object Net.Sockets.TcpClient).ConnectAsync('api.github.com',443).Wait(5000)){exit 0}}catch{};" +
-          "if((New-Object Net.Sockets.TcpClient).ConnectAsync('192.0.2.1',443).Wait(5000)){exit 0}",
-        6,
-      ),
+      cmd:
+        "try{try{if((New-Object Net.Sockets.TcpClient).ConnectAsync('api.github.com',443).Wait(5000)){exit 0}}catch{};" +
+        "if((New-Object Net.Sockets.TcpClient).ConnectAsync('192.0.2.1',443).Wait(5000)){exit 0};exit 6}" +
+        'catch{$e=$_.Exception;while($e.InnerException){$e=$e.InnerException};' +
+        `if($e -is [Net.Sockets.SocketException] -and $e.NativeErrorCode -eq 10013){exit ${WIN_DENIED}};exit 6}`,
     },
     // sudo에 해당하는 것: 관리자 권한
     {
