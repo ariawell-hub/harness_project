@@ -95,7 +95,7 @@ push 전 사전 리뷰 명령 `pre-review`(계획 `20261129-pre-review`, PR #282
 - Windows의 Node 24.12.0에서 `fs.rmSync`는 ASCII가 아닌 글자가 든 경로를 받으면 예외 없이 프로세스째 끝난다(종료 코드 127). 이 명령은 `unlinkSync`를 쓴다. 하네스의 다른 파일에도 `rmSync`가 있다. → 처리: TD-80
 - Windows에서 worktree를 현재 폴더로 git을 부르는 다른 하네스 명령도 그 안의 `git.exe`를 먼저 실행할 수 있다. → 처리: TD-81
 - 같은 `codex exec`라도 CLI 버전이 다르면 실행 기록의 항목이 다르다. CI의 Codex CLI(0.167.2)를 0.178.0 이상으로 올리면 `codex-scan`이 `tool_call` 항목 때문에 판정을 거부할 수 있다. → 처리: TD-82
-- 2026-12-16 Windows의 전체 `check`(옛 브랜치 head `baaf294`)에서 그 PR이 바꾸지 않은 `next.test.ts`의 테스트 1개가 실패했다(1,693개 중). 테스트 준비의 `git add -A`가 오류 문구 없이 끝났고 리포에 0바이트 `index.lock`이 남았다. 시간 초과나 실행 실패면 `runSync`가 문구를 남기므로 git이 밖에서 끝난 것으로 본다. 그 파일만 다시 돌리면 64개가 모두 통과했다. `killTree`(`scripts/lib/exec.ts`)가 이미 끝난 pid에 부르는 `taskkill`이나 그때의 메모리 부족이 원인일 수 있으나 확인하지 못했다. → 처리: 같은 위험을 적은 TD-71 (1)
+- 2026-12-16 Windows의 전체 `check`(옛 브랜치 head `baaf294`)에서 그 PR이 바꾸지 않은 `next.test.ts`의 테스트 1개가 실패했다(1,693개 중). 테스트 준비의 `git add -A`가 오류 문구 없이 끝났고 리포에 0바이트 `index.lock`이 남았다. 시간 초과나 실행 실패면 `runSync`가 문구를 남기므로 git이 밖에서 끝난 것으로 본다. 그 파일만 다시 돌리면 64개가 모두 통과했다. `killTree`(`scripts/lib/exec.ts`)가 이미 끝난 pid에 부르는 `taskkill`이나 그때의 메모리 부족이 원인일 수 있으나 확인하지 못했다. 같은 위험은 TD-71의 (1)에 적혀 있다. → 처리: TD-71
 
 ## 열린 질문
 
