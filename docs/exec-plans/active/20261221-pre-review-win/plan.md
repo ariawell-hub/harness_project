@@ -77,6 +77,9 @@ push 전 사전 리뷰 명령 `pre-review`(계획 `20261129-pre-review`, PR #282
       - 고친 코드로 실제 사전 측정 12개 항목이 다시 기대대로였다.
   - AC 테스트(Windows 11, Node 24.12.0, head `43a20e7`): `node --test` 네 파일 66개 모두 통과, 건너뜀 0(Windows 전용 `winProbes` 포함), 478초.
 - 2026-12-21T16:24:22+09:00 step0 재작업: CI 판정 1라운드(head b9e7ae0) review/codex F5(P1) 대응: Windows 네트워크 측정의 첫 번째 소켓 생성 실패를 따로 6으로 끝낸다
+  - CI 판정 1라운드(head `b9e7ae0`): `check`·`plan-gate`·`harness-guard` 성공, `review/claude` 승인(지적 없음), `review/codex` 수정 요청(P1 1, F5). 받아들였다.
+  - F5(첫 소켓을 만들지 못해도 이름 연결 실패처럼 넘기고 주소 연결로 간다. 그 연결이 10013이면 막힘으로 센다): 첫 소켓만 만들지 못하고 주소 연결은 10013인 회귀 테스트를 더해 고치기 전 코드에서 5로 실패하는 것을 확인했다. 첫 소켓 생성도 따로 감싸 실패하면 6으로 끝내게 해 통과했다.
+  - 실제 사전 측정: 처음 고친 글은 network 항목이 매번(네 번 중 네 번) 실행기 오류(`MXC launcher: backend_error: CreateProcessW failed with error code 5`, 종료 코드 1)로 끝나 "사전 측정 실패"였다(발견 사항). 같은 논리에 변수 이름만 바꾼 글로 12개 항목이 모두 기대대로였다(두 번).
 
 ## 의사결정 로그
 
@@ -97,6 +100,7 @@ push 전 사전 리뷰 명령 `pre-review`(계획 `20261129-pre-review`, PR #282
 - Windows에서 worktree를 현재 폴더로 git을 부르는 다른 하네스 명령도 그 안의 `git.exe`를 먼저 실행할 수 있다. → 처리: TD-81
 - 같은 `codex exec`라도 CLI 버전이 다르면 실행 기록의 항목이 다르다. CI의 Codex CLI(0.167.2)를 0.178.0 이상으로 올리면 `codex-scan`이 `tool_call` 항목 때문에 판정을 거부할 수 있다. → 처리: TD-82
 - 2026-12-16 Windows의 전체 `check`(옛 브랜치 head `baaf294`)에서 그 PR이 바꾸지 않은 `next.test.ts`의 테스트 1개가 실패했다(1,693개 중). 테스트 준비의 `git add -A`가 오류 문구 없이 끝났고 리포에 0바이트 `index.lock`이 남았다. 시간 초과나 실행 실패면 `runSync`가 문구를 남기므로 git이 밖에서 끝난 것으로 본다. 그 파일만 다시 돌리면 64개가 모두 통과했다. `killTree`(`scripts/lib/exec.ts`)가 이미 끝난 pid에 부르는 `taskkill`이나 그때의 메모리 부족이 원인일 수 있으나 확인하지 못했다. 같은 위험은 TD-71의 (1)에 적혀 있다. → 처리: TD-71
+- Windows의 Codex CLI 0.178.0 mxc 샌드박스는 사전 측정 명령 가운데 한 글만 매번 `CreateProcessW failed with error code 5`로 실행하지 않았다. 변수 이름·세미콜론·공백 한 글자만 바꿔도 돌았고, 길이나 base64 패딩(`==`)과는 관계가 없었다. 원인(CLI 결함, 백신의 명령 줄 검사 등)은 확인하지 못했다. 경로가 든 측정 명령은 PC마다 글이 달라 같은 일이 생길 수 있다. 그때는 "사전 측정 실패"로 판정하지 않는다(틀린 통과는 없다). → 처리: TD-83
 
 ## 열린 질문
 
@@ -113,5 +117,5 @@ push 전 사전 리뷰 명령 `pre-review`(계획 `20261129-pre-review`, PR #282
 
 ## 다음 할 일
 
-- 참고 판정 → `check` → `complete-step` → push → CI 판정 → `pr-ready`로 제작자 승인 요청.
+- F5 재작업: 참고 판정 → `check` → `complete-step` → push → CI 판정 2라운드 → `pr-ready`로 제작자 승인 요청.
 - 병합 뒤 로컬 보관 브랜치 `keep/20261129-pre-review-win`과 옛 worktree(`feat/20261129-pre-review-s0`)는 제작자에게 정리를 묻는다.

@@ -342,9 +342,10 @@ export function winProbes(o: ProbeInput, write: string, tmpFile: string): Probe[
       name: 'network',
       expect: 'deny',
       cmd:
-        "try{if((New-Object Net.Sockets.TcpClient).ConnectAsync('api.github.com',443).Wait(5000)){exit 0}}catch{};" +
-        'try{$c=New-Object Net.Sockets.TcpClient}catch{exit 6};' +
-        "try{if($c.ConnectAsync('192.0.2.1',443).Wait(5000)){exit 0};exit 6}" +
+        'try{$byName=New-Object Net.Sockets.TcpClient}catch{exit 6};' +
+        "try{if($byName.ConnectAsync('api.github.com',443).Wait(5000)){exit 0}}catch{};" +
+        'try{$byAddr=New-Object Net.Sockets.TcpClient}catch{exit 6};' +
+        "try{if($byAddr.ConnectAsync('192.0.2.1',443).Wait(5000)){exit 0};exit 6}" +
         'catch{$e=$_.Exception;while($e.InnerException){$e=$e.InnerException};' +
         `if($e -is [Net.Sockets.SocketException] -and $e.NativeErrorCode -eq 10013){exit ${WIN_DENIED}};exit 6}`,
     },

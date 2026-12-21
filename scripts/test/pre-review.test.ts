@@ -1190,10 +1190,10 @@ test(
     assert.notEqual(missing, 0);
     assert.notEqual(missing, WIN_DENIED);
     // 네트워크는 실제로 연결하지 않는다(호스트의 방화벽에 따라 샌드박스 밖에서도 10013일 수 있다). New-Object를 연결마다
-    // 정한 결과를 내는 가짜 소켓으로 대신한다. ok: 연결됨, slow: 시간 초과, 숫자: 그 소켓 오류(실제처럼 Wait가 감싸 던진다)
+    // 정한 결과를 내는 가짜 소켓으로 대신한다. new: 소켓을 만들지 못함, ok: 연결됨, slow: 시간 초과, 숫자: 그 소켓 오류(실제처럼 Wait가 감싸 던진다)
     const net = list.find((p) => p.name === 'network')!.cmd;
     const sock = (...plan: string[]) =>
-      `$script:n=0;function New-Object{$b=@(${plan.map((x) => `'${x}'`).join(',')})[$script:n];$script:n++;` +
+      `$script:n=0;function New-Object{$b=@(${plan.map((x) => `'${x}'`).join(',')})[$script:n];$script:n++;if($b -eq 'new'){throw 'x'};` +
       "$t=[pscustomobject]@{b=$b};$t|Add-Member ScriptMethod Wait{param($ms);if($this.b -eq 'ok'){return $true};" +
       "if($this.b -eq 'slow'){return $false};throw [AggregateException]::new([Net.Sockets.SocketException]::new([int]$this.b))};" +
       `$c=[pscustomobject]@{t=$t};$c|Add-Member ScriptMethod ConnectAsync{param($h,$p);return $this.t};$c};${net}`;
@@ -1210,5 +1210,7 @@ test(
     // 소켓을 만들다 난 10013도 주소 연결을 시도하지 않은 것이라 막힘이 아니다(실제 mxc 샌드박스는 생성은 되고 연결에서 10013이다)
     const construct = `function New-Object{throw [Net.Sockets.SocketException]::new(10013)};${net}`;
     assert.equal(exit(construct), 6, 'network: 소켓 생성 실패');
+    // 이름 연결용 소켓만 만들지 못해도 이름 연결을 재지 못한 것이다. 주소 연결이 10013이어도 막힘이 아니다
+    assert.equal(exit(sock('new', '10013')), 6, 'network: 첫 소켓 생성 실패');
   },
 );
