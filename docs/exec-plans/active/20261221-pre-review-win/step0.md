@@ -17,7 +17,7 @@ Windows는 `process.platform === 'win32'`다. Windows가 아닌 분기의 동작
 
 1. **경로**: Windows에서는 실제 경로를 `realpathSync.native`로 굳힌다(짧은 이름 `USER~1`까지 푼다). `inside`, `resolveTool`, 판정·작업·측정 폴더, `CODEX_HOME`이 모두 같은 함수를 쓴다.
 2. **실행 파일**
-   - `resolveTool`: Windows에서 확장자 없는 이름은 `<이름>.exe`로 PATH의 절대 항목에서 찾는다. `.cmd` 래퍼는 후보가 아니다.
+   - `resolveTool`: Windows에서 확장자 없는 이름은 `<이름>.exe`로 PATH의 절대 항목에서 찾는다. 찾은 파일이나 준 경로의 확장자가 `.cmd`·`.bat`(대소문자 무시)이면 셸 없이 실행할 수 없는 래퍼라 거부한다(오류 글에 "셸 래퍼"). git·gh·Codex 모두 이 함수를 쓴다.
    - Codex: Windows에서는 환경 변수 `HARNESS_CODEX_CMD`(이름의 대소문자를 가리지 않는다, `envGet`)의 앞뒤 공백을 뗀 값이 있으면 `agents.codex.cmd` 대신 쓴다. 금지 폴더 검사는 그대로다. 찾지 못하면 오류 글에 `HARNESS_CODEX_CMD`를 적는다.
    - git·gh: Windows에서는 링크를 담은 bin 폴더를 만들지 않는다. 검사한 두 파일이 있는 폴더를 PATH 맨 앞에 두고, 그 PATH로 `resolveTool`을 다시 불러 같은 파일이 나오지 않으면 거부한다(종료 코드 2). 그 폴더 경로에 PATH 구분자가 있으면 거부한다.
    - 명령이 도는 동안 이 프로세스의 환경에 `NoDefaultCurrentDirectoryInExePath=1`을 두고 끝나면 되돌린다. 자식의 환경에도 넣는다. PATH를 바꾼 환경에는 다른 대소문자의 `Path`를 남기지 않는다.
@@ -39,16 +39,22 @@ Windows는 `process.platform === 'win32'`다. Windows가 아닌 분기의 동작
 
 ### 2. 테스트 (`scripts/test/pre-review.test.ts`, `scripts/test/fixtures/fake-codex.ts`, `scripts/test/codex-auth.test.ts`)
 
-- **가짜 Codex**: Windows에서는 `node.exe` 사본을 `codex.exe`로 두고(사본 하나를 하드 링크로 나눠 쓴다) 스크립트 경로를 `codexArgs`로 준다. 가짜는 `-EncodedCommand`를 풀어 측정 명령을 보고, 막힌 측정은 Windows면 5, 아니면 1로 끝낸다. `FAKE_CODEX_EXEC=tool:<이름>[,<이름>]`이면 승인 앞에 그 도구의 `tool_call` 항목을 남긴다. 테스트 환경에서 `HARNESS_CODEX_CMD`를 지운다.
+- **가짜 Codex**: Windows에서는 `node.exe` 사본을 `codex.exe`로 두고(사본 하나를 하드 링크로 나눠 쓴다) 스크립트 경로를 `codexArgs`로 준다. 가짜는 `-EncodedCommand`를 풀어 측정 명령을 보고, 막힌 측정은 Windows면 5, 아니면 1로 끝낸다. 기록마다 자기 실행 파일 경로(`process.execPath`)를 남긴다. 시나리오를 둘 더한다.
+  - `FAKE_CODEX_SANDBOX=exit:<n>:<명령 조각>`: 그 조각이 든 측정만 종료 코드 `<n>`으로 끝내고 나머지는 `ok`와 같다.
+  - `FAKE_CODEX_EXEC=tool:<이름>[,<이름>]`: 승인 앞에 그 도구의 `tool_call` 항목을 남긴다.
+  - 테스트 환경에서 `HARNESS_CODEX_CMD`를 지운다.
 - **기존 테스트**: Windows에서 경로 구분자와 측정 명령의 표기(`ReadAllText('…`, `TcpClient`)만 OS별로 고른다. Linux 쪽 기대 값은 바꾸지 않는다. 사전 측정 항목 목록의 기대에 Windows면 `home_list`를 더한다. 부르면 실패하는 가짜 git·gh는 Windows에서 `hostname.exe` 사본으로 둔다.
 - **새 테스트(모든 OS)**
   - 코드 모드 묶음: `tool:exec,wait`면 종료 코드 0, `tool:exec,web_search`면 종료 코드 2이고 출력에 "허용 밖 항목 종류"가 있다.
   - 임시 폴더(`TMPDIR`·`TEMP`·`TMP`)가 `CODEX_HOME` 아래면, 홈이 그대로일 때와 홈이 `CODEX_HOME` 자신일 때 모두 종료 코드 2이고 "판정 설정을 만들지 못했다"가 나오며 가짜 Codex가 불리지 않는다.
+  - 막힘 측정의 종료 코드: `work_list` 측정만 6으로 끝내면 Windows는 종료 코드 2이고 "사전 측정 실패: work_list"가 나오며 `exec`가 불리지 않는다. 다른 OS는 0이 아니면 막힘이라 판정까지 가서 종료 코드 0이다. `work_list`만 5로 끝내면 두 쪽 모두 종료 코드 0이다.
+  - Codex 실행 파일(Windows): `PATH`의 가짜(설정값 `codex`가 고르는 것)와 다른 폴더의 가짜를 두고 다른 폴더의 것을 이름이 소문자인 `harness_codex_cmd`로 주면, 모든 호출의 실행 파일이 그 가짜다. 값이 공백뿐이면 `PATH`의 가짜가 불린다. 값이 `.cmd` 파일 경로이거나, `PATH`에 `codex.cmd`를 둔 채 `codex.cmd`라는 이름이면 종료 코드 2이고 "셸 래퍼"가 나오며 아무 가짜도 불리지 않는다. 값이 worktree 안의 가짜면 종료 코드 2이고 그 가짜가 불리지 않는다.
+  - Codex 실행 파일(다른 OS): `HARNESS_CODEX_CMD`에 없는 경로를 주어도 설정값의 가짜가 불리고 종료 코드 0이다.
 - **새 테스트(Windows 전용, `{ skip: !WIN }`)**: `winProbes`의 명령을 `probeArgv`로 샌드박스 밖에서 실제로 돌린다. 경로에 빈칸·작은따옴표·한글이 든 폴더를 쓴다.
   - 샌드박스 밖이라 읽기·쓰기·목록·표지 측정(`pr_read`, `pr_write`, `tmp_write`, `work_list`, `home_list`, `codex_home_read`, `home_marker_read`, `main_read`, `env_marker`, `ancestor_environ`)이 모두 0으로 끝나고, 쓰기 측정은 파일을 만든다.
   - 없는 경로를 읽는 측정은 0도 5도 아니다.
   - `ancestor_environ`: 보이는 프로세스를 바꿔 잰다. 자기 자신과 자식 프로세스면 0, 자기 자신과 `wininit`이면 5, 자기 자신뿐이면 5, 빈 목록이면 6.
-  - `network`: 샌드박스 밖에서 5가 아니고, `New-Object`가 실패하면 6이다.
+  - `network`: 실제로 연결하지 않는다. 측정 명령 앞에 `New-Object`를 대신하는 함수(연결마다 정한 결과를 내는 가짜 소켓)를 두고 잰다. 첫 연결 성공이면 0, 이름 풀이 실패(11001) 뒤 주소 연결이 10013이면 5, 이름 풀이 실패 뒤 주소 연결이 시간 초과면 6, 이름 풀이 실패 뒤 주소 연결도 10013이 아닌 소켓 오류면 6, 이름 풀이 실패 뒤 주소 연결 성공이면 0, `New-Object`가 실패하면 6이다. 실제 연결의 결과는 Windows 손 확인의 사전 측정으로 본다(호스트의 방화벽에 따라 샌드박스 밖에서도 10013일 수 있다).
 - **`codex-auth.test.ts`**: 거부 경로를 TOML 기대 글에 넣을 때 `JSON.stringify`로 감싼다(Windows 경로의 `\`). Linux에서는 같은 글이라 이 파일은 `test-effect` 예외 줄을 의사결정 로그에 적는다(절차서 3절).
 
 ### 3. 문서

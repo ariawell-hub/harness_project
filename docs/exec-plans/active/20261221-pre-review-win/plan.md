@@ -21,7 +21,7 @@ push 전 사전 리뷰 명령 `pre-review`(계획 `20261129-pre-review`, PR #282
 1. **사전 측정**: Windows에서는 각 측정을 Windows PowerShell(`-NoProfile -NonInteractive -EncodedCommand`)로 `codex sandbox` 안에서 돌린다. 막힌 것은 종료 코드 5(접근 거부: `UnauthorizedAccessException`, Win32 오류 5, 소켓 오류 10013)일 때만 센다. 경로가 틀렸거나 측정 도구가 실패한 것처럼 다른 이유면 막힌 것이 아니라 사전 측정 실패(종료 코드 2)다.
 2. **측정 항목**: Linux·macOS의 항목(`pr_read`, `pr_write`, `tmp_write`, `work_list`, `codex_home_read`, `home_marker_read`, `main_read`, `env_marker`, `ancestor_environ`, `network`, `sudo`)을 모두 Windows 방법으로 재고, `home_list`(홈 폴더 목록 보기, 막혀야 한다)를 더 잰다. `network`는 주소 접속이 10013으로 끝나야 막힌 것이다(이름 풀이 실패는 오프라인과 가릴 수 없다). `ancestor_environ`은 자기 자신과 콘솔(`conhost`) 말고 메모리를 읽을 수 있는 프로세스가 하나라도 있으면 열린 것이다.
 3. **판정 설정**: Windows에서는 `-c` 인자에 `windows.sandbox="mxc"`와, 샌드박스 안 git이 홈의 설정을 읽지 않게 하는 `shell_environment_policy.set.GIT_CONFIG_GLOBAL="NUL"`, UTF-8 파일 읽기 안내(`developer_instructions`)를 더한다. 판정 폴더가 홈 아래면 거부 목록에서 홈만 뺀다. 나머지 거부 폴더(`CODEX_HOME`, main 체크아웃, worktree, 작업 폴더, 측정용 빈 `CODEX_HOME`) 가운데 판정 폴더의 조상이 있으면 판정하지 않는다(종료 코드 2).
-4. **실행 파일**: Windows에서는 Codex 실행 파일로 환경 변수 `HARNESS_CODEX_CMD`를 설정값보다 먼저 쓰고, 확장자 없는 이름에는 `.exe`를 붙여 찾는다(`.cmd` 래퍼는 후보가 아니다). 찾은 파일이 worktree·판정 폴더·main 체크아웃 안이면 지금처럼 거부한다. git·gh는 검사한 파일이 있는 폴더를 PATH 맨 앞에 두고, 그 PATH로 다시 골라도 같은 파일이 나오는지 확인한다. 명령이 도는 동안 `NoDefaultCurrentDirectoryInExePath`를 두어 현재 폴더의 실행 파일이 먼저 골라지지 않게 한다.
+4. **실행 파일**: Windows에서는 Codex 실행 파일로 환경 변수 `HARNESS_CODEX_CMD`를 설정값보다 먼저 쓰고, 확장자 없는 이름에는 `.exe`를 붙여 찾는다. `.cmd`·`.bat` 래퍼는 이름으로 주든 경로로 주든 거부하고 부르지 않는다(종료 코드 2). 찾은 파일이 worktree·판정 폴더·main 체크아웃 안이면 지금처럼 거부한다. git·gh는 검사한 파일이 있는 폴더를 PATH 맨 앞에 두고, 그 PATH로 다시 골라도 같은 파일이 나오는지 확인한다. 명령이 도는 동안 `NoDefaultCurrentDirectoryInExePath`를 두어 현재 폴더의 실행 파일이 먼저 골라지지 않게 한다.
 5. **실행 기록**: 모든 OS에서 `tool_call` 항목 가운데 도구가 `exec`·`wait`인 것(코드 모드 묶음)만 빼고 `scanCodexRun`에 넘긴다. 다른 도구의 `tool_call`은 지금처럼 거부한다(종료 코드 2). CI의 검사 함수와 허용 목록은 바꾸지 않는다.
 6. **Linux·macOS 동작은 그대로다**: 측정 명령, 기대, 거부 목록, bin 폴더 방식이 바뀌지 않는다. 기존 테스트의 단언은 Windows 분기를 더할 뿐 Linux 쪽 값을 바꾸지 않는다.
 7. `scripts/test/pre-review.test.ts`, `scripts/test/codex-auth.test.ts`가 Windows와 Linux에서 모두 통과한다(Linux는 CI의 `check`, Windows는 제작자 PC에서 돌린 결과를 진행 로그에 적는다).
@@ -53,6 +53,11 @@ push 전 사전 리뷰 명령 `pre-review`(계획 `20261129-pre-review`, PR #282
 
 - 2026-12-21 접수: PR #282가 2026-12-17에 이 PC의 Windows 수정 없이 병합됐다(병합된 head `51cae72`). 수정 커밋은 로컬 브랜치 `keep/20261129-pre-review-win`(`30bbc91`)에 있다. 제작자가 새 Issue와 PR로 올리라고 지시해 봇이 Issue #319를 등록했다. 계획은 그 브랜치에서 한 일(실제 Codex로 찾은 문제, 로컬 사전 리뷰 3회의 지적과 고친 방법)을 바탕으로 쓴다.
   - 계획 head의 사전 리뷰: main 체크아웃의 `pre-review`가 종료 코드 2로 끝났다("git 실행 파일(git)을 찾지 못했다". Windows에서 `.exe`를 붙여 찾지 않는다, 이 계획이 고치는 문제). 사전 리뷰 없이 올린다(절차서 5절).
+- 2026-12-21 계획 검증 1라운드(head `85cedf7`): `review/claude` 승인(지적 없음), `review/codex` 수정 요청(P1 3). 모두 받아들여 step0의 테스트를 더했다.
+  - F1(접근 거부와 측정 실패를 가르는 판정의 회귀 테스트가 없다): 가짜 Codex가 한 측정만 정한 종료 코드로 끝내는 시나리오를 더하고, Windows에서 막힘 측정이 6이면 종료 코드 2·항목 이름·`exec` 미호출, 5면 판정까지 가는 것을 단언한다(다른 OS는 지금처럼 0이 아니면 막힘).
+  - F2(네트워크 측정 테스트가 호스트의 방화벽에 달렸다): 실제 연결을 하지 않고 `New-Object`를 대신하는 테스트 대역으로 연결 성공, 이름 풀이 실패 뒤 10013, 시간 초과, 다른 소켓 오류, 측정 도구 실패를 잰다. 실제 연결 결과는 Windows 손 확인(사전 측정)으로 본다.
+  - F3(Codex 실행 파일의 우선순위와 거부 조건을 확인하는 테스트가 없다): 설정값과 환경 변수에 다른 가짜를 두고 실제로 불린 실행 파일을 단언한다(이름의 대소문자, 공백뿐인 값, `.cmd` 경로와 이름, 금지 폴더 안의 파일). 지금 구현은 `.cmd` 경로를 거부하지 않고 띄우다 측정 실패로 끝나므로, `.cmd`·`.bat`을 거부하도록 수용 기준 4와 step0 작업에 더했다.
+  - 다시 올리기 전 사전 리뷰도 같은 이유(종료 코드 2, git을 찾지 못함)로 하지 못했다.
 
 ## 의사결정 로그
 
