@@ -2,7 +2,7 @@
 id: 20261221-pre-review-win
 issue: 319 # GitHub Issue 번호
 type: feat # 브랜치 접두어: feat | fix | chore | docs | refactor | test
-status: completed # draft | active | blocked | completed | abandoned
+status: active # draft | active | blocked | completed | abandoned
 size: medium # small | medium | large (4.3절)
 risk: high # low | normal | high (10.1절)
 author: claude-code # claude-code | codex | <사람>
@@ -76,6 +76,7 @@ push 전 사전 리뷰 명령 `pre-review`(계획 `20261129-pre-review`, PR #282
       - PowerShell은 U+2018~U+201B도 작은따옴표로 읽어, 그 글자가 든 경로면 측정 명령이 깨진다: 표지 폴더를 만들기 전에 이유를 알리고 멈춘다(종료 코드 2, 의사결정 로그).
       - 고친 코드로 실제 사전 측정 12개 항목이 다시 기대대로였다.
   - AC 테스트(Windows 11, Node 24.12.0, head `43a20e7`): `node --test` 네 파일 66개 모두 통과, 건너뜀 0(Windows 전용 `winProbes` 포함), 478초.
+- 2026-12-21T16:24:22+09:00 step0 재작업: CI 판정 1라운드(head b9e7ae0) review/codex F5(P1) 대응: Windows 네트워크 측정의 첫 번째 소켓 생성 실패를 따로 6으로 끝낸다
 
 ## 의사결정 로그
 
