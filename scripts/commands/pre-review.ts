@@ -165,10 +165,13 @@ export function resolveTool(
     }
   } else return { error: `${label} 실행 파일(${cmd})은 이름이나 절대 경로여야 한다` };
   if (!found) return { error: `${label} 실행 파일(${cmd})을 찾지 못했다` };
-  // 이름에 확장자를 붙여 주거나 경로로 준 래퍼는 띄우지 않는다(Node는 셸 없이 .cmd·.bat을 실행하지 않는다)
-  if (WIN && /\.(cmd|bat)$/i.test(found))
-    return { error: `${label} 실행 파일(${found})은 셸 래퍼(.cmd·.bat)라 셸 없이 실행할 수 없다` };
   const real = realpath(found);
+  // 이름에 확장자를 붙여 주거나 경로로 준 래퍼, 실제 파일이 래퍼인 링크는 띄우지 않는다(Node는 셸 없이 .cmd·.bat을 실행하지 않는다)
+  const wrapper = [found, real].find((p) => /\.(cmd|bat)$/i.test(p));
+  if (WIN && wrapper)
+    return {
+      error: `${label} 실행 파일(${wrapper})은 셸 래퍼(.cmd·.bat)라 셸 없이 실행할 수 없다`,
+    };
   for (const f of forbidden)
     if (inside(real, f))
       return { error: `${label} 실행 파일이 판정 대상이나 체크아웃 안에 있다: ${real}` };
@@ -679,6 +682,16 @@ async function run(
   }
   // Windows에서 읽기 거부를 지키면서 관리자 설정이 필요 없는 샌드박스는 mxc다. 쓸 수 없는 PC면 pr_read가 실패해 판정하지 않는다
   if (WIN) overrides.push('windows.sandbox="mxc"', ...WIN_SHELL);
+  // PowerShell은 U+2018~U+201B도 작은따옴표로 읽어, 이 글자가 든 경로는 측정 명령의 문자열을 중간에 끝낸다(측정이 실패한다).
+  // 표지 폴더를 만들기 전에 이유를 알리고 멈춘다
+  if (WIN) {
+    const paths = [pr, workDir, real(home), real(info.mainRoot), wt.gitDir, codexHome, os.tmpdir()];
+    const quoted = paths.find((p) => /[‘-‛]/.test(p));
+    if (quoted)
+      return stop(
+        `사전 측정 실패: 경로에 PowerShell이 작은따옴표로 읽는 글자(U+2018~U+201B)가 있다: ${quoted}`,
+      );
+  }
   const cArgs = overrides.flatMap((c) => ['-c', c]);
   const stateDir = path.join(wt.gitDir, 'harness');
   mkdirSync(stateDir, { recursive: true });

@@ -657,12 +657,52 @@ test('pre-review: Windows는 HARNESS_CODEX_CMD를 설정값보다 먼저 쓰고(
       assert.deepEqual(u.exes, [], v);
     }
     unlinkSync(path.join(s.fx.dir, 'bin', 'codex.cmd'));
+    // 이름은 .exe여도 실제 파일이 래퍼인 링크(파일 링크를 만들 권한이 있는 PC에서만 잰다)
+    const link = path.join(s.fx.dir, 'link', 'codex.exe');
+    mkdirSync(path.dirname(link));
+    let linked = true;
+    try {
+      symlinkSync(wrappers[0], link, 'file');
+    } catch {
+      linked = false;
+    }
+    if (linked) {
+      s.env.harness_codex_cmd = link;
+      u = await used();
+      assert.equal(u.r.code, 2);
+      assert.match(u.r.lines.join('\n'), /셸 래퍼/);
+      assert.deepEqual(u.exes, []);
+    }
     // 금지 폴더(판정 대상 worktree) 안의 가짜
     s.env.harness_codex_cmd = path.join(fakeBin(path.join(s.t.worktree, 'tools')), 'codex.exe');
     u = await used();
     assert.equal(u.r.code, 2);
     assert.match(u.r.lines.join('\n'), /판정 대상이나 체크아웃 안/);
     assert.deepEqual(u.exes, []);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review: Windows는 측정 경로에 PowerShell이 작은따옴표로 읽는 글자(U+2018~U+201B)가 있으면 측정 전에 멈춘다. 다른 OS는 그대로 판정한다', async () => {
+  const s = await setup();
+  try {
+    const away = path.join(s.fx.dir, 'away\u2019s home');
+    mkdirSync(away);
+    const r = await s.run({ env: { ...s.env, HOME: away } });
+    if (WIN) {
+      assert.equal(r.code, 2, r.lines.join('\n'));
+      assert.match(
+        r.lines.join('\n'),
+        /사전 측정 실패: 경로에 PowerShell이 작은따옴표로 읽는 글자/,
+      );
+      assert.equal(s.calls().length, 0);
+      // 측정을 위해 만드는 표지 폴더가 남지 않는다
+      assert.deepEqual(
+        readdirSync(s.codexHome).filter((n) => n.startsWith('harness-probe-')),
+        [],
+      );
+    } else assert.equal(r.code, 0, r.lines.join('\n'));
   } finally {
     s.fx.cleanup();
   }
