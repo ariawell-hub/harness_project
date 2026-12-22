@@ -16,6 +16,7 @@
 - 신뢰 경계 확인, 판정 폴더·작업 폴더 준비, 검증 입력(`planReview`, `writeReviewInput`, 원장·반박, 앞선 head 받기)은 두 검증자가 함께 쓴다. 검증자에 딸린 것만 갈라진다:
   - Codex: `CODEX_HOME` 확인(전역 지침 파일), Codex 실행 파일, 사전 측정, 판정, 결과. 지금 코드 그대로다.
   - Claude: 아래 2~4.
+- revert PR의 브랜치(`revert/<40자 sha>`)는 계획 브랜치가 아니라 지금처럼 검증자를 정하기 전에 거부된다(종료 코드 2). 그래서 `planReview`에 revert 확인 결과를 넘기지 않는다.
 - CI가 그 위험도에서 고른 검증자(`planReview`의 `claude`·`codex`)가 아니면 지금처럼 "해당 없음 — 위험도 <r>에서 <검증자> 검증자는 돌지 않는다"(종료 코드 0)다.
 - 라운드 입력은 그 검증자로 쓴다(`writeRoundInput({ reviewer })`). 출력의 판정 방식 줄도 검증자 이름을 쓴다.
 - 기록 파일은 worktree 상태 폴더의 `pre-review-<검증자>.json`이다. 담는 것은 지금과 같고(HEAD, 판정 방식, 판정, 시각, 판정·작업 폴더), CLI 버전은 `version` 키에 둔다(`codexVersion` 대신). `pre-review.json`은 더 쓰지 않는다.
@@ -83,6 +84,7 @@
   - Claude 설정 폴더가 없으면 종료 코드 2이고 Claude를 부르지 않는다.
   - Windows: `HARNESS_CLAUDE_CMD`가 설정값보다 먼저다(소문자 이름, 공백뿐인 값). `.cmd`·`.bat`은 이름·경로 모두 "셸 래퍼"로 거부한다. worktree 안의 파일은 거부한다. 다른 OS는 이 환경 변수를 보지 않는다.
   - 잘못된 `--reviewer` 값은 종료 코드 2다.
+  - `revert/<40자 sha>` 브랜치의 worktree는 `--reviewer claude`여도 종료 코드 2이고 Claude·Codex를 부르지 않는다.
   - Codex: 기존 테스트가 그대로 통과한다(기본값). 기록 파일 이름만 `pre-review-codex.json`으로 바꾼다.
 
 ### 6. 변경 조각
@@ -93,7 +95,7 @@
 
 ```bash
 node --test scripts/test/pre-review.test.ts scripts/test/pre-review-claude.test.ts scripts/test/claude-scan.test.ts scripts/test/codex-auth.test.ts
-node scripts/harness.ts help | grep -n "reviewer"
+node scripts/harness.ts help | grep -nF "pre-review --worktree <경로> [--reviewer claude|codex]"
 test -f docs/harness/changes/20261222-pre-review-level-s0.md
 node scripts/harness.ts check
 ```
