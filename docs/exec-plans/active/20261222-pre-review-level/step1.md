@@ -55,7 +55,7 @@
 ### 5. Windows 손 확인(AC 밖)
 
 - step0이 병합된 main 체크아웃에서 이 worktree로 `node scripts/harness.ts pre-review --worktree <경로> --reviewer claude --probe-only`를 돌려 항목이 모두 기대대로인지 진행 로그에 적는다.
-- 이 step의 구현 head는 기본 고르기(위험도 high라 두 리뷰어)로 사전 리뷰를 받고 결과를 진행 로그에 적는다.
+- 이 step의 구현 head는 같은 진입점의 `--reviewer claude`로 사전 리뷰를 받고 결과를 진행 로그에 적는다. 기본 고르기는 이 step이 병합되기 전에는 main 진입점에 없으므로 위 3의 통합 테스트로 확인한다.
 
 ## Acceptance Criteria
 

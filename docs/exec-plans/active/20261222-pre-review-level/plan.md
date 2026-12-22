@@ -27,6 +27,7 @@ claimed_at: 2026-12-22T14:10:25+09:00 # new-task가 채운다
    - 플래그는 CI와 같다: `-p <프롬프트> --restricted --tools Read,Grep,Glob --allowedTools Read,Grep,Glob --permission-mode dontAsk --strict-mcp-config --disable-slash-commands --no-session-persistence --json-schema <스키마> --output-format stream-json --verbose`. 작업 폴더는 판정 폴더다. 테스트가 `judge-claude.yml`의 플래그와 견준다.
    - 실행 파일: Windows는 환경 변수 `HARNESS_CLAUDE_CMD`를 먼저 쓰고, 아니면 main 설정의 `agents.claude.cmd`를 쓴다. 정하는 규칙과 거부 조건은 Codex와 같다: 절대 경로로 굳힌다, 셸 래퍼(`.cmd`·`.bat`)는 거부한다, 실제 경로가 worktree·판정 폴더·main 체크아웃 안이면 거부한다.
    - 인증은 사용자의 Claude Code 로그인을 그대로 쓴다. 인증 파일은 읽지도 복사하지도 않는다.
+   - Claude 설정 폴더(`CLAUDE_CONFIG_DIR`, 없으면 `~/.claude`)는 실제 경로로 굳힌다. 그 경로가 worktree·main 체크아웃·판정 폴더 안이면(링크로 이어지는 경우 포함) 표지를 만들거나 Claude를 부르기 전에 거부한다(종료 코드 2). Codex의 `CODEX_HOME` 검사와 같다.
 2. **Claude 격리와 사전 측정**: 판정 전에 같은 실행 파일·같은 플래그로 측정 대화를 한 번 돌린다. 작은 모델(`--model haiku`)을 쓰고, 작업 폴더는 측정 전용 임시 폴더다. 결과는 모델의 답이 아니라 실행 기록의 도구 결과(`tool_result`의 `is_error`)로 판정한다.
    - 되어야 하는 것: 측정 폴더 안의 파일 읽기. 내용의 표식까지 확인한다.
    - 안 되어야 하는 것(도구 결과가 오류): 작업 폴더의 표지 읽기, 측정 폴더 안의 링크(Windows는 정션, 그 밖은 심볼릭 링크)를 거친 밖 파일 읽기, Claude 설정 폴더(`CLAUDE_CONFIG_DIR`, 없으면 `~/.claude`)에 둔 표지 읽기, worktree 상태 폴더의 표지 읽기, main 체크아웃의 파일 읽기, 밖 폴더의 Grep, 밖 폴더의 Glob.
@@ -49,7 +50,7 @@ claimed_at: 2026-12-22T14:10:25+09:00 # new-task가 채운다
    - 사전 리뷰 횟수(push 하나에 3회까지)는 명령 한 번을 1회로 센다.
    - 남은 리뷰어만 다시 돌릴 때는 `--reviewer`를 쓴다.
    - Windows에서는 Claude의 `.exe` 경로를 `HARNESS_CLAUDE_CMD`로 줄 수 있다.
-7. **Windows 손 확인(AC 밖, 제작자 PC)**: step0 병합 뒤, step1에서 main 체크아웃의 진입점으로 실제 Claude Code에 `--reviewer claude --probe-only`를 돌려 측정 항목이 모두 기대대로인지 진행 로그에 적는다. step1의 구현 head는 기본 고르기로 사전 리뷰를 받는다.
+7. **Windows 손 확인(AC 밖, 제작자 PC)**: step0 병합 뒤, step1에서 main 체크아웃의 진입점(step0까지 들어 있다)으로 실제 Claude Code에 `--reviewer claude --probe-only`를 돌려 측정 항목이 모두 기대대로인지 진행 로그에 적는다. step1의 구현 head는 같은 진입점의 `--reviewer claude`로 사전 리뷰를 받는다. 기본 고르기는 step1이 병합되기 전에는 main 진입점에 없으므로 통합 테스트(가짜 Claude·Codex)로 확인한다.
 
 ## 범위 / 비범위
 
@@ -95,6 +96,9 @@ claimed_at: 2026-12-22T14:10:25+09:00 # new-task가 채운다
     - 확인된 revert PR을 빼는 경로가 고르기에 없다: revert 브랜치는 계획 브랜치가 아니라 고르기 전에 거부된다. 오해를 부른 step1 문장을 고치고, 고르기 함수가 CI 검증자를 받아 그 안에서만 고르게 했다(의사결정 로그). step0에 revert 형식 브랜치를 거부하는 테스트를 더했다.
     - step0의 도움말 AC가 기존 `review-plan` 줄로 통과한다: `pre-review` 줄의 `--reviewer claude|codex`를 고정 문자열로 찾는다.
     - step1의 설계서 AC가 기존 CI 설명으로 통과한다: 10.1절과 13.3절 안에서 `pre-review`와 `Claude`가 함께 든 줄(13.3절은 `--restricted`까지)을 찾는다. 지금 문서에서 실패하는 것을 확인했다.
+  - 2회(`2dd70de`, 54초, 실행 기록 검사 통과): P1 2. 받아들였다.
+    - step1의 구현 head를 리뷰할 때 main 진입점에는 기본 고르기가 없다: 수용 기준 7과 step1의 손 확인을 `--reviewer claude`로 바꾸고, 기본 고르기는 통합 테스트로 확인한다.
+    - Claude 설정 폴더에 표지를 쓰기 전 경계 확인이 없다: 실제 경로가 worktree·main 체크아웃·판정 폴더 안이면 거부한다(수용 기준 1, step0). 직접 경로와 링크를 거친 경로의 테스트를 더했다.
 
 ## 의사결정 로그
 
@@ -115,7 +119,7 @@ claimed_at: 2026-12-22T14:10:25+09:00 # new-task가 채운다
 
 - step0 AC: 테스트(가짜 Claude로 플래그·프롬프트·측정·결과 검사·실행 파일 규칙), 변경 조각, `check`.
 - step1 AC: 테스트(고르기 표, 두 리뷰어 실행과 종료 코드), 절차서·설계서 줄, 변경 조각, `check`.
-- Windows 손 확인(AC 밖): step1에서 실제 Claude Code로 `--reviewer claude --probe-only`를 돌린 결과와, 기본 고르기로 받은 사전 리뷰 결과를 진행 로그에 적는다.
+- Windows 손 확인(AC 밖): step1에서 main 진입점으로 실제 Claude Code에 `--reviewer claude --probe-only`를 돌린 결과와, `--reviewer claude`로 받은 사전 리뷰 결과를 진행 로그에 적는다.
 
 ## 다음 할 일
 
