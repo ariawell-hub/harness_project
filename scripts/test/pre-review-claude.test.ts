@@ -99,6 +99,21 @@ test('judgeClaudeProbe: 실행 기록의 도구 결과로 판정하고 첫 실�
   for (const [mode, item] of cases) assert.deepEqual(judge(mode), { ok: false, item }, mode);
   // 실행 기록이 비었으면(init 없음) 세션을 확인할 수 없다
   assert.deepEqual(judgeClaudeProbe('', p), { ok: false, item: 'session' });
+  // init의 MCP 서버 목록이 없거나 배열이 아니면 MCP가 없는지 확인할 수 없다
+  const ok = p.run('ok');
+  for (const mcp of [undefined, null, { server: 'x' }]) {
+    const log = ok
+      .split('\n')
+      .map((l) => {
+        if (!l.includes('"subtype":"init"')) return l;
+        const e = JSON.parse(l);
+        if (mcp === undefined) delete e.mcp_servers;
+        else e.mcp_servers = mcp;
+        return JSON.stringify(e);
+      })
+      .join('\n');
+    assert.deepEqual(judgeClaudeProbe(log, p), { ok: false, item: 'session' }, String(mcp));
+  }
 });
 
 test('judgeClaudeProbe: Windows는 경로의 대소문자·구분자만 다른 호출을 같은 항목으로 본다. 다른 OS는 다른 경로다', () => {
