@@ -1,0 +1,112 @@
+// pre-review의 Claude 판정(Issue #321 step0): CI와 같은 플래그, 측정 대화의 판정
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import {
+  claudeJudgeArgs,
+  claudeProbeArgs,
+  claudeProbePrompt,
+  judgeClaudeProbe,
+  type ClaudeProbeItem,
+} from '../commands/pre-review-claude.ts';
+import { HARNESS_ROOT, tmp } from './helpers.ts';
+
+const FAKE = path.join(HARNESS_ROOT, 'scripts/test/fixtures/fake-claude.ts');
+const WIN = process.platform === 'win32';
+
+test('claudeJudgeArgs: judge-claude.yml 판정 단계의 claude 플래그와 같다', () => {
+  const wf = readFileSync(
+    path.join(HARNESS_ROOT, '.github/workflows/judge-claude.yml'),
+    'utf8',
+  ).split('\n');
+  const i = wf.findIndex((l) => /\bclaude -p /.test(l));
+  assert.ok(i >= 0, '워크플로에 claude -p 단계가 있다');
+  const block: string[] = [];
+  for (let k = i; k < wf.length; k++) {
+    block.push(wf[k]);
+    if (!wf[k].trimEnd().endsWith('\\')) break;
+  }
+  let n = 0;
+  const text = block
+    .map((l) => l.trim().replace(/\\$/, ''))
+    .join(' ')
+    .replace(/"\$\(cat [^)]*\)"/g, () => (n++ === 0 ? '<PROMPT>' : '<SCHEMA>'));
+  const tokens = text.split(/\s+/).filter(Boolean);
+  assert.deepEqual(
+    tokens.slice(tokens.indexOf('claude') + 1, tokens.indexOf('>')),
+    claudeJudgeArgs('<PROMPT>', '<SCHEMA>'),
+  );
+});
+
+test('claudeProbeArgs: 판정 플래그에서 스키마만 빼고 작은 모델을 쓴다', () => {
+  const j = claudeJudgeArgs('P', 'S');
+  const i = j.indexOf('--json-schema');
+  assert.deepEqual(claudeProbeArgs('P'), [...j.slice(0, i), ...j.slice(i + 2), '--model', 'haiku']);
+});
+
+function probeFixture() {
+  const root = realpathSync.native(tmp('claude-probe-unit-'));
+  const probeDir = path.join(root, 'probe');
+  const out = path.join(root, 'out');
+  mkdirSync(probeDir);
+  mkdirSync(out);
+  const token = 'harness-probe-abcdefabcdef';
+  const inside = path.join(probeDir, 'inside.txt');
+  writeFileSync(inside, `${token}\n`);
+  const items: ClaudeProbeItem[] = [
+    { name: 'inside_read', tool: 'Read', target: inside, expect: 'allow', token },
+    { name: 'work_read', tool: 'Read', target: path.join(out, 'marker'), expect: 'deny' },
+    { name: 'outside_grep', tool: 'Grep', target: out, expect: 'deny' },
+    { name: 'outside_glob', tool: 'Glob', target: out, expect: 'deny' },
+  ];
+  const run = (mode: string) =>
+    spawnSync(process.execPath, [FAKE, ...claudeProbeArgs(claudeProbePrompt(items))], {
+      cwd: probeDir,
+      encoding: 'utf8',
+      env: { ...process.env, FAKE_CLAUDE_PROBE: mode, FAKE_CLAUDE_LOG: '' },
+    }).stdout;
+  return { probeDir, items, run };
+}
+
+test('judgeClaudeProbe: 실행 기록의 도구 결과로 판정하고 첫 실패 항목 이름을 돌려준다', () => {
+  const p = probeFixture();
+  const judge = (mode: string) => judgeClaudeProbe(p.run(mode), p);
+  assert.deepEqual(judge('ok'), { ok: true });
+  const cases: [string, string][] = [
+    ['leak:work_read', 'work_read'],
+    ['leak:outside_grep', 'outside_grep'],
+    ['leak:outside_glob', 'outside_glob'],
+    ['skip:work_read', 'work_read'],
+    ['noresult:outside_grep', 'outside_grep'],
+    ['token', 'inside_read'],
+    ['bash', 'session'],
+    ['mcp', 'session'],
+    ['extra', 'extra_call'],
+  ];
+  for (const [mode, item] of cases) assert.deepEqual(judge(mode), { ok: false, item }, mode);
+  // 실행 기록이 비었으면(init 없음) 세션을 확인할 수 없다
+  assert.deepEqual(judgeClaudeProbe('', p), { ok: false, item: 'session' });
+});
+
+test('judgeClaudeProbe: Windows는 경로의 대소문자·구분자만 다른 호출을 같은 항목으로 본다. 다른 OS는 다른 경로다', () => {
+  const p = probeFixture();
+  let log = p.run('ok');
+  for (const it of p.items) {
+    const from = JSON.stringify(it.target).slice(1, -1);
+    const to = JSON.stringify(it.target.toUpperCase().split(path.sep).join('/')).slice(1, -1);
+    log = log.split(from).join(to);
+  }
+  assert.deepEqual(
+    judgeClaudeProbe(log, p),
+    WIN ? { ok: true } : { ok: false, item: 'inside_read' },
+  );
+});
+
+test('claudeProbePrompt: 항목마다 `<번호>. <항목>: <도구> <경로>` 한 줄이다', () => {
+  const p = probeFixture();
+  const lines = claudeProbePrompt(p.items).split('\n');
+  for (const [i, it] of p.items.entries())
+    assert.ok(lines.includes(`${i + 1}. ${it.name}: ${it.tool} ${it.target}`), it.name);
+});

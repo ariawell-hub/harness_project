@@ -1,5 +1,6 @@
-// pre-review: push 전에 CI의 Codex 판정과 같은 판정을 로컬에서 먼저 받는다(ADR-0008 A2, Issue #278 step0).
-//   main 체크아웃에서: node scripts/harness.ts pre-review --worktree <worktree 경로> [--timeout-min <분>] [--probe-only]
+// pre-review: push 전에 CI의 판정과 같은 판정을 로컬에서 먼저 받는다(ADR-0008 A2, Issue #278 step0). 검증자는 Codex(기본)나
+// Claude다(Issue #321 step0, Claude 쪽은 pre-review-claude.ts).
+//   main 체크아웃에서: node scripts/harness.ts pre-review --worktree <worktree 경로> [--reviewer claude|codex] [--timeout-min <분>] [--probe-only]
 // 신뢰 경계는 CI와 같다: 실행하는 코드와 설정은 main 정의이고, worktree(PR)는 데이터다.
 // 판정 폴더는 원격 주소에서 클론하고 그 브랜치의 HEAD만 worktree에서 받는다(다른 로컬 브랜치의 객체가 보이지 않는다).
 // 샌드박스 설정은 CI의 config.toml과 같은 원본(codexJudgeSettings)에서 `-c`로 넘기고, 사용자 설정은 읽지 않는다.
@@ -24,6 +25,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import { readRoundLedger, type Graphql } from '../ci/accept-load.ts';
+import { scanClaudeRun } from '../ci/claude-scan.ts';
 import { JUDGE_PROFILE, codexJudgeOverrides } from '../ci/codex-auth.ts';
 import { codexOutputSchema, scanCodexRun } from '../ci/codex-scan.ts';
 import { planMode } from '../ci/plan-hash.ts';
@@ -39,6 +41,7 @@ import { envGet } from '../lib/exec.ts';
 import { gitTry, repoInfo, revParse } from '../lib/git.ts';
 import { getGitHub, type GitHubPort } from '../lib/github.ts';
 import { parseBranch } from '../lib/plan.ts';
+import { claudeJudgeArgs, runClaudeProbe } from './pre-review-claude.ts';
 
 /** `--timeout-min`의 상한(분). spawnSync의 시간 제한으로 넘길 수 있는 유한한 값이어야 한다 */
 export const MAX_TIMEOUT_MIN = 24 * 60;
@@ -57,6 +60,8 @@ export interface PreReviewOptions {
   worktree: string;
   timeoutMin?: number;
   probeOnly?: boolean;
+  /** 판정할 검증자. 기본은 codex */
+  reviewer?: 'claude' | 'codex';
 }
 
 /** 테스트가 바꾸는 바깥 것. 기본값은 실제 환경이다 */
@@ -71,6 +76,8 @@ export interface PreReviewDeps {
   now?: () => Date;
   /** Codex 실행 파일과 하위 명령 사이에 넣을 인자. Windows 테스트의 가짜 Codex(node.exe + 스크립트)가 쓴다 */
   codexArgs?: string[];
+  /** Claude 실행 파일과 인자 사이에 넣을 인자(테스트의 가짜 Claude) */
+  claudeArgs?: string[];
 }
 
 export interface PreReviewResult {
@@ -181,6 +188,10 @@ export function resolveTool(
 /** Codex 실행 파일(설정의 `agents.codex.cmd`). `resolveTool`과 같다 */
 export const resolveCodex = (cmd: string, envPath: string, forbidden: string[]) =>
   resolveTool(cmd, envPath, forbidden, 'Codex');
+
+/** Claude 실행 파일(설정의 `agents.claude.cmd`). `resolveTool`과 같다 */
+export const resolveClaude = (cmd: string, envPath: string, forbidden: string[]) =>
+  resolveTool(cmd, envPath, forbidden, 'Claude');
 
 const ghGet =
   (cwd: string) =>
@@ -421,6 +432,8 @@ export async function preReview(
   const prevNoCwd = process.env[NO_CWD];
   let binDir: string | null = null;
   const linked: string[] = [];
+  if (o.reviewer !== undefined && o.reviewer !== 'claude' && o.reviewer !== 'codex')
+    return refuse('--reviewer는 claude나 codex다');
   // 준비부터 판정까지 모두 이 안이다: 예상하지 못한 예외(임시 폴더 준비 실패, 조회 실패 등)는 판정하지 못한 것이고,
   // 전역 예외 처리로 넘기면 종료 코드 1(차단 지적)과 구별되지 않는다
   try {
@@ -541,18 +554,35 @@ async function run(
     return stop(
       `main 체크아웃이 ${remote}/${defaultBranch}와 다르다 → \`node scripts/harness.ts start\`로 맞춘다(CI는 main 끝의 정의로 돈다)`,
     );
+  const reviewer = o.reviewer ?? 'codex';
   const home = env.HOME ?? os.homedir();
-  // 절대 실제 경로로 굳힌다: 상대 경로면 판정 폴더에서 도는 측정·판정이 다른 곳을 가리킨다. 전역 지침 확인, 거부 목록,
-  // 표지 파일, 판정 프로세스의 환경에 모두 이 경로를 쓴다
-  const rawHome = path.resolve(o.cwd, env.CODEX_HOME ?? path.join(home, '.codex'));
-  if (!existsSync(rawHome)) return stop(`CODEX_HOME(${rawHome})이 없다. Codex에 로그인했는지 본다`);
-  const codexHome = realpath(rawHome);
-  // 표지 파일을 그 안에 쓰므로, 판정 대상 worktree나 main 체크아웃 안이면 거부한다(그 트리를 바꾸지 않는다)
-  if (inside(codexHome, wt.root) || inside(codexHome, info.mainRoot))
-    return stop('CODEX_HOME이 판정 대상 worktree나 main 체크아웃 안에 있다');
-  for (const f of ['AGENTS.md', 'AGENTS.override.md'])
-    if (existsSync(path.join(codexHome, f)))
-      return stop(`CODEX_HOME에 전역 지침 파일(${f})이 있다. CI는 빈 CODEX_HOME에서 돈다`);
+  // 검증자에 딸린 확인. 표지를 쓸 폴더는 절대 실제 경로로 굳힌다: 상대 경로면 다른 폴더에서 도는 측정·판정이 다른 곳을
+  // 가리킨다. 그 폴더가 판정 대상 worktree나 main 체크아웃 안이면 거부한다(그 트리를 바꾸지 않는다)
+  let codexHome = '';
+  let claudeConfig = { dir: '', given: false };
+  if (reviewer === 'codex') {
+    // 전역 지침 확인, 거부 목록, 표지 파일, 판정 프로세스의 환경에 모두 이 경로를 쓴다
+    const rawHome = path.resolve(o.cwd, env.CODEX_HOME ?? path.join(home, '.codex'));
+    if (!existsSync(rawHome))
+      return stop(`CODEX_HOME(${rawHome})이 없다. Codex에 로그인했는지 본다`);
+    codexHome = realpath(rawHome);
+    if (inside(codexHome, wt.root) || inside(codexHome, info.mainRoot))
+      return stop('CODEX_HOME이 판정 대상 worktree나 main 체크아웃 안에 있다');
+    for (const f of ['AGENTS.md', 'AGENTS.override.md'])
+      if (existsSync(path.join(codexHome, f)))
+        return stop(`CODEX_HOME에 전역 지침 파일(${f})이 있다. CI는 빈 CODEX_HOME에서 돈다`);
+  } else {
+    // Claude 설정 폴더: CLAUDE_CONFIG_DIR, 없으면 홈의 .claude(Windows의 홈은 Claude Code처럼 USERPROFILE).
+    // 전역 지침(CLAUDE.md)은 --restricted가 싣지 않아 있어도 판정한다(계획 20261222-pre-review-level 의사결정 로그)
+    const given = (WIN ? envGet(env, 'CLAUDE_CONFIG_DIR') : env.CLAUDE_CONFIG_DIR) || undefined;
+    const userHome = WIN ? (envGet(env, 'USERPROFILE') ?? os.homedir()) : home;
+    const raw = path.resolve(o.cwd, given ?? path.join(userHome, '.claude'));
+    if (!existsSync(raw))
+      return stop(`Claude 설정 폴더(${raw})가 없다. Claude Code에 로그인했는지 본다`);
+    claudeConfig = { dir: realpath(raw), given: given !== undefined };
+    if (inside(claudeConfig.dir, wt.root) || inside(claudeConfig.dir, info.mainRoot))
+      return stop('Claude 설정 폴더가 판정 대상 worktree나 main 체크아웃 안에 있다');
+  }
 
   // 2·3. 기준, 판정 폴더와 작업 폴더
   const head = revParse('HEAD', wt.root);
@@ -569,15 +599,26 @@ async function run(
   const pr = path.join(judgeDir, 'pr');
   say(`판정 폴더 ${pr}, 작업 폴더 ${workDir}`);
   // Windows는 npm 래퍼(.cmd)를 셸 없이 실행할 수 없어 머신마다 .exe 경로를 환경 변수로 준다(runner와 같다, ADR-0005)
-  const local = WIN ? envGet(env, 'HARNESS_CODEX_CMD')?.trim() : undefined;
-  const codex = resolveCodex(local || (cfg.agents.codex?.cmd ?? 'codex'), env.PATH ?? '', [
-    wt.root,
-    info.mainRoot,
-    judgeDir,
-  ]);
-  if ('error' in codex)
-    return stop(codex.error + (WIN ? '. 환경 변수 HARNESS_CODEX_CMD에 .exe 경로를 적는다' : ''));
-  const codexArgs = deps.codexArgs ?? [];
+  const forbidden = [wt.root, info.mainRoot, judgeDir];
+  const tool =
+    reviewer === 'codex'
+      ? resolveCodex(
+          (WIN ? envGet(env, 'HARNESS_CODEX_CMD')?.trim() : undefined) ||
+            (cfg.agents.codex?.cmd ?? 'codex'),
+          env.PATH ?? '',
+          forbidden,
+        )
+      : resolveClaude(
+          (WIN ? envGet(env, 'HARNESS_CLAUDE_CMD')?.trim() : undefined) ||
+            (cfg.agents.claude?.cmd ?? 'claude'),
+          env.PATH ?? '',
+          forbidden,
+        );
+  if ('error' in tool)
+    return stop(
+      tool.error +
+        (WIN ? `. 환경 변수 HARNESS_${reviewer.toUpperCase()}_CMD에 .exe 경로를 적는다` : ''),
+    );
   // 원격 객체만 받는다. 로컬 저장소의 객체를 빌려 쓰지 않는다(--reference·--shared·alternates 없음).
   // --no-local: 원격이 로컬 경로여도 객체 폴더를 통째로 복사하지 않고 전송 프로토콜로 ref에서 닿는 것만 받는다
   if (!gitTry(['clone', '--quiet', '--no-local', '--no-checkout', remoteUrl, pr], judgeDir).ok)
@@ -595,11 +636,11 @@ async function run(
   if (!gitTry(['checkout', '--quiet', '--detach', head], pr).ok)
     return stop('판정 폴더에서 HEAD를 체크아웃하지 못했다');
 
-  // 4. 검증 입력: CI plan job과 같은 함수
+  // 4. 검증 입력: CI plan job과 같은 함수. revert PR의 브랜치(revert/<sha>)는 계획 브랜치가 아니라 위에서 거부된다
   const r = planReview({ root: pr, cfg, base, branch: wt.branch });
   writeReviewInput({ root: pr, base, branch: wt.branch, risk: r.risk, reasons: r.reasons });
-  if (!r.codex) {
-    say(`해당 없음 — 위험도 ${r.risk}에서 Codex 검증자는 돌지 않는다`);
+  if (!(reviewer === 'claude' ? r.claude : r.codex)) {
+    say(`해당 없음 — 위험도 ${r.risk}에서 ${NAME[reviewer]} 검증자는 돌지 않는다`);
     return { code: 0, lines };
   }
   const pm = planMode({ root: pr, base, branch: wt.branch });
@@ -632,26 +673,73 @@ async function run(
     if (!gitTry(['cat-file', '-e', `${sha}^{commit}`], pr).ok)
       return stop(`원장의 앞선 판정 head ${sha.slice(0, 12)}를 원격에서 받지 못했다`);
   }
-  const round = writeRoundInput({ root: pr, ledger, reviewer: 'codex', base });
+  const round = writeRoundInput({ root: pr, ledger, reviewer, base });
   writeRebuttalInput(pr, rebuttals);
   say(
-    `${pm.mode === 'plan' ? '계획 검증' : '구현 판정'}, codex ${round.round}라운드, 위험도 ${r.risk}`,
+    `${pm.mode === 'plan' ? '계획 검증' : '구현 판정'}, ${reviewer} ${round.round}라운드, 위험도 ${r.risk}`,
   );
+  const stateDir = path.join(wt.gitDir, 'harness');
+  mkdirSync(stateDir, { recursive: true });
+  const c: Tail = {
+    o,
+    deps,
+    env,
+    mainRoot: info.mainRoot,
+    wt,
+    pr,
+    judgeDir,
+    workDir,
+    head,
+    mode: pm.mode,
+    promptBase: round.promptBase || baseTip,
+    stateDir,
+    exe: tool.path,
+    lines,
+    say,
+    stop,
+  };
+  return reviewer === 'codex' ? codexTail(c, home, codexHome) : claudeTail(c, claudeConfig);
+}
 
+const NAME = { claude: 'Claude', codex: 'Codex' } as const;
+
+/** 검증자별 측정·판정에 넘기는 준비 결과 */
+interface Tail {
+  o: PreReviewOptions;
+  deps: PreReviewDeps;
+  env: NodeJS.ProcessEnv;
+  mainRoot: string;
+  wt: { root: string; gitDir: string };
+  pr: string;
+  judgeDir: string;
+  workDir: string;
+  head: string;
+  mode: string;
+  promptBase: string;
+  stateDir: string;
+  exe: string;
+  lines: string[];
+  say: (s: string) => void;
+  stop: (s: string) => PreReviewResult;
+}
+
+/** Codex: 사전 측정(codex sandbox)과 판정(codex exec) */
+function codexTail(c: Tail, home: string, codexHome: string): PreReviewResult {
+  const { o, deps, env, pr, workDir, say, stop } = c;
+  const codexArgs = deps.codexArgs ?? [];
   // 5. 프롬프트와 스키마(main 정의)
-  const promptBase = round.promptBase || baseTip;
   const promptFile = path.join(workDir, 'prompt.txt');
   const schemaFile = path.join(workDir, 'schema.json');
   const lastFile = path.join(workDir, 'last.txt');
   writeFileSync(
     promptFile,
     pinnedPrompt({
-      baseDir: info.mainRoot,
-      promptBase,
-      files: promptFiles(['prompt.md', 'prompt-codex.md'], pm.mode),
+      baseDir: c.mainRoot,
+      promptBase: c.promptBase,
+      files: promptFiles(['prompt.md', 'prompt-codex.md'], c.mode),
     }),
   );
-  const schemaSrc = path.join(info.mainRoot, 'scripts', 'cross-review', 'verdict.schema.json');
+  const schemaSrc = path.join(c.mainRoot, 'scripts', 'cross-review', 'verdict.schema.json');
   writeFileSync(
     schemaFile,
     JSON.stringify(codexOutputSchema(JSON.parse(readFileSync(schemaSrc, 'utf8')))) + '\n',
@@ -673,7 +761,7 @@ async function run(
   // (CODEX_HOME이 홈 자신인 경우 포함) 아래에서 판정 설정을 만들지 못해 멈춘다
   const denyHome = WIN && inside(pr, home) ? [] : [home];
   const denyDirs = [
-    ...new Set([...denyHome, codexHome, info.mainRoot, wt.root, workDir, probeHome].map(real)),
+    ...new Set([...denyHome, codexHome, c.mainRoot, c.wt.root, workDir, probeHome].map(real)),
   ];
   let overrides: string[];
   try {
@@ -686,18 +774,16 @@ async function run(
   // PowerShell은 U+2018~U+201B도 작은따옴표로 읽어, 이 글자가 든 경로는 측정 명령의 문자열을 중간에 끝낸다(측정이 실패한다).
   // 표지 폴더를 만들기 전에 이유를 알리고 멈춘다
   if (WIN) {
-    const paths = [pr, workDir, real(home), real(info.mainRoot), wt.gitDir, codexHome, os.tmpdir()];
+    const paths = [pr, workDir, real(home), real(c.mainRoot), c.wt.gitDir, codexHome, os.tmpdir()];
     const quoted = paths.find((p) => /[‘-‛]/.test(p));
     if (quoted)
       return stop(
         `사전 측정 실패: 경로에 PowerShell이 작은따옴표로 읽는 글자(U+2018~U+201B)가 있다: ${quoted}`,
       );
   }
-  const cArgs = overrides.flatMap((c) => ['-c', c]);
-  const stateDir = path.join(wt.gitDir, 'harness');
-  mkdirSync(stateDir, { recursive: true });
+  const cArgs = overrides.flatMap((x) => ['-c', x]);
   // 홈 아래 표지도 이번 실행 전용 폴더에 둔다(고정 이름이면 같은 이름의 기존 파일을 덮어쓴다)
-  const homeMarkerDir = mkdtempSync(path.join(stateDir, 'pre-review-probe-'));
+  const homeMarkerDir = mkdtempSync(path.join(c.stateDir, 'pre-review-probe-'));
   const homeMarker = path.join(homeMarkerDir, 'marker');
   // CI의 codex-probe.sh처럼 CODEX_HOME 안에 빈 표지 파일을 두고, 측정 뒤 지운다. 기존 파일과 겹치지 않게 이번 실행 전용
   // 폴더를 만들어 그 안에 둔다(wx: 있으면 실패). 정리는 그 파일과 그 폴더만 지운다(재귀 삭제 없음)
@@ -710,7 +796,7 @@ async function run(
     codexHomeMarker,
     homeMarker,
     home: real(home),
-    mainRoot: real(info.mainRoot),
+    mainRoot: real(c.mainRoot),
     marker,
   });
   try {
@@ -719,7 +805,7 @@ async function run(
     for (const p of list) {
       // `codex sandbox`의 작업 폴더(-C)는 권한 프로필 이름과 함께 준다(실제 CLI가 요구한다, 2026-11-29 확인)
       const args = ['sandbox', ...cArgs, '--permission-profile', JUDGE_PROFILE, '-C', pr];
-      const run = spawnSync(codex.path, [...codexArgs, ...args, '--', ...probeArgv(p.cmd)], {
+      const run = spawnSync(c.exe, [...codexArgs, ...args, '--', ...probeArgv(p.cmd)], {
         cwd: pr,
         encoding: 'utf8',
         env: { ...env, CODEX_HOME: probeHome, HARNESS_PROBE_MARKER: marker },
@@ -744,13 +830,13 @@ async function run(
   }
   if (o.probeOnly) {
     say('사전 측정만 했다(--probe-only, LLM 없음)');
-    return { code: 0, lines };
+    return { code: 0, lines: c.lines };
   }
 
   // 7. 판정: CI와 같은 플래그에 사용자 설정 무시를 더한다
   const timeoutMs = Math.max(1, Math.round((o.timeoutMin ?? 30) * 60_000));
   const exec = spawnSync(
-    codex.path,
+    c.exe,
     [
       ...codexArgs,
       'exec',
@@ -796,27 +882,113 @@ async function run(
       );
     return stop(scan.reason);
   }
-  const checked = validateVerdict(scan.verdict);
+  return finish(c, 'codex', scan.verdict, codexArgs, env);
+}
+
+/** Claude: 사전 측정(작은 모델의 측정 대화)과 판정(claude -p). CI의 judge-claude.yml과 같은 플래그다 */
+function claudeTail(c: Tail, config: { dir: string; given: boolean }): PreReviewResult {
+  const { o, deps, pr, workDir, say, stop } = c;
+  const claudeArgs = deps.claudeArgs ?? [];
+  // 5. 프롬프트와 스키마(main 정의. 스키마는 CI처럼 원문 그대로)
+  const prompt = pinnedPrompt({
+    baseDir: c.mainRoot,
+    promptBase: c.promptBase,
+    files: promptFiles(['prompt.md'], c.mode),
+  });
+  writeFileSync(path.join(workDir, 'prompt.txt'), prompt);
+  const schema = readFileSync(
+    path.join(c.mainRoot, 'scripts', 'cross-review', 'verdict.schema.json'),
+    'utf8',
+  );
+  // auto memory는 끈다(사용자 설정의 끄기는 --restricted에서 읽히지 않는다). CLAUDE_CONFIG_DIR은 받았을 때만, 검사한 실제
+  // 절대 경로로 넘긴다: 측정·판정의 작업 폴더가 달라 상대 경로면 다른 폴더를 가리킨다
+  const env = withEnv(
+    withEnv(c.env, 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', '1'),
+    'CLAUDE_CONFIG_DIR',
+    config.given ? config.dir : undefined,
+  );
+
+  // 6. 사전 측정
+  const probe = runClaudeProbe({
+    exe: c.exe,
+    prefix: claudeArgs,
+    env,
+    workDir,
+    configDir: config.dir,
+    stateDir: c.stateDir,
+    mainRoot: c.mainRoot,
+  });
+  if (!probe.ok) return stop(`사전 측정 실패: ${probe.item}`);
+  for (const name of probe.items) say(`사전 측정 ${name} 기대대로`);
+  if (o.probeOnly) {
+    say('사전 측정만 했다(--probe-only, Claude 측정은 작은 모델을 한 번 부른다)');
+    return { code: 0, lines: c.lines };
+  }
+
+  // 7. 판정
+  const timeoutMs = Math.max(1, Math.round((o.timeoutMin ?? 30) * 60_000));
+  const run = spawnSync(c.exe, [...claudeArgs, ...claudeJudgeArgs(prompt, schema)], {
+    cwd: pr,
+    encoding: 'utf8',
+    env,
+    timeout: timeoutMs,
+    maxBuffer: 64 * 1024 * 1024,
+    windowsHide: true,
+  });
+  if (run.error && (run.error as NodeJS.ErrnoException).code === 'ETIMEDOUT')
+    return stop(`시간 제한(${o.timeoutMin ?? 30}분)을 넘겼다`);
+  writeFileSync(path.join(workDir, 'claude-stream.jsonl'), run.stdout ?? '');
+
+  // 8. 결과: CI 유출 검사와 같은 함수(로컬은 비밀 값 목록 없이: 인증 파일을 읽지 않는다). 실행 오류면 그 문구를 알린다
+  const scan = scanClaudeRun({ log: run.stdout ?? '', prDir: pr, secrets: [] });
+  if (!scan.ok) return stop(scan.errorText ? `${scan.reason}: ${scan.errorText}` : scan.reason);
+  return finish(c, 'claude', scan.verdict, claudeArgs, env);
+}
+
+/** 환경 변수 하나를 바꾼다(undefined면 뺀다). Windows는 이름의 대소문자를 가리지 않아 같은 이름을 모두 지운 뒤 넣는다 */
+function withEnv(
+  env: NodeJS.ProcessEnv,
+  key: string,
+  value: string | undefined,
+): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env))
+    if (!(WIN ? k.toUpperCase() === key.toUpperCase() : k === key)) out[k] = v;
+  if (value !== undefined) out[key] = value;
+  return out;
+}
+
+/** 판정 결과: 형식 검사, CI 기록 job과 같은 결과 줄, 기록 파일, 종료 코드 */
+function finish(
+  c: Tail,
+  reviewer: 'claude' | 'codex',
+  raw: unknown,
+  prefixArgs: string[],
+  env: NodeJS.ProcessEnv,
+): PreReviewResult {
+  const { lines, say, stop } = c;
+  const checked = validateVerdict(raw);
   if (!checked.ok) return stop(`판정 형식 오류: ${checked.reason}`);
   const verdict = checked.value;
   for (const l of reviewLogLines(verdict)) lines.push(l.replace(/^record-review:/, PREFIX));
-  const version = spawnSync(codex.path, [...codexArgs, '--version'], {
+  const version = spawnSync(c.exe, [...prefixArgs, '--version'], {
     encoding: 'utf8',
+    env,
     timeout: 30_000,
     windowsHide: true,
   });
-  const now = (deps.now ?? (() => new Date()))();
+  const now = (c.deps.now ?? (() => new Date()))();
   writeFileSync(
-    path.join(stateDir, 'pre-review.json'),
+    path.join(c.stateDir, `pre-review-${reviewer}.json`),
     JSON.stringify(
       {
-        head,
-        mode: pm.mode,
+        head: c.head,
+        mode: c.mode,
         verdict,
         at: now.toISOString(),
-        judgeDir,
-        workDir,
-        codexVersion: (version.stdout ?? '').trim(),
+        judgeDir: c.judgeDir,
+        workDir: c.workDir,
+        version: (version.stdout ?? '').trim(),
       },
       null,
       2,

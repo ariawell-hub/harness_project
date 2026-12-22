@@ -105,6 +105,12 @@ claimed_at: 2026-12-22T14:10:25+09:00 # new-task가 채운다
   - F1(P1, 사전 측정의 표식 확인·결과 누락·MCP 서버를 확인하는 실패 테스트가 없다): step0의 가짜 Claude 측정 시나리오에 표식이 다른 읽기, 결과가 없는 호출, MCP 서버가 붙은 세션을 더하고, 단위 테스트가 실패 항목 이름을 단언하게 했다(명령 테스트는 측정 시나리오마다 종료 코드 2와 판정 미호출).
   - F2(P2, 두 리뷰어가 각자의 라운드 입력을 받는지): step1에 직전 판정 head가 다른 원장으로 리뷰어별 라운드 입력을 단언하는 테스트를 더했다.
   - 다시 올리기 전 사전 리뷰: main의 `pre-review`는 같은 이유(전역 지침 파일)로 판정하지 않아 참고 판정을 받았다. 1회(`c97f0bf`, 2라운드 입력): 승인(F1 해소 확인).
+- 2026-12-22 계획 검증 2라운드(head `185eded`): `review/claude`·`review/codex` 모두 승인. 계획 해시 `307d202b55a1`.
+- 2026-12-22 step0 구현: `scripts/commands/pre-review-claude.ts`(플래그·측정 판정·측정 실행), `pre-review`의 `--reviewer`, 가짜 Claude(`scripts/test/fixtures/fake-claude.ts`)와 테스트를 더했다.
+  - 처음 돌린 테스트에서 2개가 실패했다. 결과 파일의 버전 조회가 판정과 다른 환경으로 돌아 가짜 기록에 남지 않았다: 버전 조회에도 판정과 같은 환경을 넘겼다. Windows에서 측정 프로세스가 비정상 종료하면 실행 기록이 비어 `session`으로 끝난다: Codex 테스트와 같이 Windows의 기대 결과를 `session`으로 두었다.
+  - 측정 판정의 표식 확인과 MCP 확인을 하나씩 빼는 변이를 넣어 단위 테스트가 각각 `token`·`mcp`로 실패하는 것을 보고 되돌렸다.
+  - AC 테스트 네 파일: 64개 통과, 실패 0, 건너뜀 0(Windows, 664초).
+  - 참고 실측(AC 밖): worktree 코드로 실제 Claude Code 2.1.353에 `--reviewer claude --probe-only`를 돌려 측정 항목 8개가 모두 기대대로 나왔다(종료 코드 0, 16초). 설정 폴더에 표지가 남지 않았다. head가 계획만 담은 커밋이라 "계획 검증" 입력으로 돌았다. main 진입점의 손 확인은 step1에서 한다.
 
 ## 의사결정 로그
 
@@ -130,4 +136,5 @@ claimed_at: 2026-12-22T14:10:25+09:00 # new-task가 채운다
 
 ## 다음 할 일
 
-- 계획만 담은 커밋 → 사전 리뷰(main의 `pre-review`, Codex) → push → 초안 PR → 계획 검증(G1).
+- step0: 구현 커밋 → 사전 리뷰 → `check` → `complete-step` → push → CI → 승인 요청.
+- step0 병합 뒤 step1(reviewer-level)을 `new-task --plan 20261222-pre-review-level --step 1`로 시작한다.
