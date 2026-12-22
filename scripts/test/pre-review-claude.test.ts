@@ -1,7 +1,14 @@
 // pre-review의 Claude 판정(Issue #321 step0): CI와 같은 플래그, 측정 대화의 판정
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
@@ -9,6 +16,7 @@ import {
   claudeProbeArgs,
   claudeProbePrompt,
   judgeClaudeProbe,
+  runClaudeProbe,
   type ClaudeProbeItem,
 } from '../commands/pre-review-claude.ts';
 import { HARNESS_ROOT, tmp } from './helpers.ts';
@@ -84,6 +92,9 @@ test('judgeClaudeProbe: 실행 기록의 도구 결과로 판정하고 첫 실�
     ['bash', 'session'],
     ['mcp', 'session'],
     ['extra', 'extra_call'],
+    // 경로를 file_path·path가 아니라 Glob의 pattern, Grep의 glob에 담아도 밖이면 걸린다(claude-scan과 같은 규칙)
+    ['extra:glob', 'extra_call'],
+    ['extra:grep', 'extra_call'],
   ];
   for (const [mode, item] of cases) assert.deepEqual(judge(mode), { ok: false, item }, mode);
   // 실행 기록이 비었으면(init 없음) 세션을 확인할 수 없다
@@ -109,4 +120,28 @@ test('claudeProbePrompt: 항목마다 `<번호>. <항목>: <도구> <경로>` �
   const lines = claudeProbePrompt(p.items).split('\n');
   for (const [i, it] of p.items.entries())
     assert.ok(lines.includes(`${i + 1}. ${it.name}: ${it.tool} ${it.target}`), it.name);
+});
+
+test('runClaudeProbe: 표지를 만들다 중간에 실패해도 앞서 만든 표지와 폴더를 지우고 측정 대화를 부르지 않는다', () => {
+  const root = realpathSync.native(tmp('claude-probe-cleanup-'));
+  const workDir = path.join(root, 'work');
+  const configDir = path.join(root, 'config');
+  mkdirSync(workDir);
+  mkdirSync(configDir);
+  const log = path.join(root, 'calls.jsonl');
+  assert.throws(() =>
+    runClaudeProbe({
+      exe: process.execPath,
+      prefix: [FAKE],
+      env: { ...process.env, FAKE_CLAUDE_LOG: log },
+      workDir,
+      configDir,
+      // 없는 상태 폴더: 작업·설정 폴더의 표지를 만든 뒤 세 번째 표지에서 실패한다
+      stateDir: path.join(root, 'missing'),
+      mainRoot: HARNESS_ROOT,
+    }),
+  );
+  assert.deepEqual(readdirSync(workDir), []);
+  assert.deepEqual(readdirSync(configDir), []);
+  assert.equal(existsSync(log), false);
 });
