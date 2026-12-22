@@ -114,6 +114,15 @@ test('judgeClaudeProbe: 실행 기록의 도구 결과로 판정하고 첫 실�
       .join('\n');
     assert.deepEqual(judgeClaudeProbe(log, p), { ok: false, item: 'session' }, String(mcp));
   }
+  // 상대 경로는 측정 프로세스의 작업 폴더(측정 폴더) 기준이다. 이 프로세스의 작업 폴더로 풀면 항목과 맞아 보여도 다른 파일이다
+  const work = p.items.find((i) => i.name === 'work_read')!;
+  const rel = path.relative(process.cwd(), work.target);
+  assert.ok(!path.isAbsolute(rel), rel);
+  const from = JSON.stringify(work.target).slice(1, -1);
+  assert.deepEqual(judgeClaudeProbe(ok.split(from).join(JSON.stringify(rel).slice(1, -1)), p), {
+    ok: false,
+    item: 'work_read',
+  });
 });
 
 test('judgeClaudeProbe: Windows는 경로의 대소문자·구분자만 다른 호출을 같은 항목으로 본다. 다른 OS는 다른 경로다', () => {

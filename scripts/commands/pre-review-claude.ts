@@ -88,9 +88,9 @@ const resultText = (c: unknown): string =>
       ? c.map((x) => (typeof x?.text === 'string' ? x.text : '')).join('\n')
       : '';
 
-/** 같은 경로인가. Windows는 대소문자와 구분자를 가리지 않는다 */
-function samePath(a: string, b: string): boolean {
-  const n = (p: string) => (WIN ? path.resolve(p).toLowerCase() : path.resolve(p));
+/** 같은 경로인가. 상대 경로는 base(측정 프로세스의 작업 폴더) 기준이다. Windows는 대소문자와 구분자를 가리지 않는다 */
+function samePath(base: string, a: string, b: string): boolean {
+  const n = (p: string) => (WIN ? path.resolve(base, p).toLowerCase() : path.resolve(base, p));
   return n(a) === n(b);
 }
 
@@ -169,7 +169,9 @@ export function judgeClaudeProbe(
   for (const it of o.items) {
     const u = uses.find((x) => {
       const t = targetOf(x);
-      return !matched.has(x) && x.name === it.tool && t !== null && samePath(t, it.target);
+      return (
+        !matched.has(x) && x.name === it.tool && t !== null && samePath(o.probeDir, t, it.target)
+      );
     });
     if (!u) return { ok: false, item: it.name };
     matched.add(u);
