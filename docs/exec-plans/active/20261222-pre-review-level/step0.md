@@ -70,12 +70,12 @@
 ### 5. 테스트 (`scripts/test/pre-review-claude.test.ts` 새 파일, `scripts/test/pre-review.test.ts`, `scripts/test/fixtures/fake-claude.ts` 새 파일)
 
 - **가짜 Claude**(`fake-claude.ts`): 받은 인자, 작업 폴더, 환경의 `CLAUDE_CODE_DISABLE_AUTO_MEMORY`를 파일로 남기고 stream-json을 낸다. 측정 대화(`--model haiku`)면 프롬프트의 경로를 읽어 항목마다 `tool_use`·`tool_result`를 낸다. 시나리오는 환경 변수로 정한다.
-  - 측정: 모두 기대대로, 한 항목만 오류가 아님(그 항목 이름), 한 항목의 호출 없음, init 도구에 `Bash`가 더 있음, 항목 밖 호출이 밖을 가리키는데 성공
+  - 측정: 모두 기대대로, 한 항목만 오류가 아님(그 항목 이름), 한 항목의 호출 없음, 한 항목의 호출은 있는데 `tool_result`가 없음, `inside_read`가 성공했는데 결과의 표식이 다름, init 도구에 `Bash`가 더 있음, init 도구는 Read·Grep·Glob뿐인데 `mcp_servers`가 비어 있지 않음, 항목 밖 호출이 밖을 가리키는데 성공
   - 판정: 승인, P1 지적, 실행 오류(`is_error`), 밖 호출 성공, 판정 없음, 시간 초과
   - Windows는 Codex 테스트처럼 `node.exe` + 스크립트로 부른다(테스트용 인자 주입, `PreReviewDeps`).
 - **단위**(`pre-review-claude.test.ts`)
   - 판정 플래그가 `judge-claude.yml`의 판정 단계(`claude -p`부터 `--output-format stream-json --verbose`까지)의 플래그와 같다. 워크플로 파일을 읽어 견준다.
-  - 측정 판정 함수: 위 측정 시나리오마다 실패 항목 이름이 맞다. 경로의 대소문자·구분자만 다른 호출을 Windows에서 같은 항목으로 본다.
+  - 측정 판정 함수: 위 측정 시나리오마다 실패 항목 이름이 맞다(결과 없음은 그 항목, 표식이 다르면 `inside_read`, 도구·MCP는 `session`, 항목 밖 성공은 `extra_call`). 경로의 대소문자·구분자만 다른 호출을 Windows에서 같은 항목으로 본다.
 - **명령**(`pre-review.test.ts`, 기존 Codex 테스트의 준비를 함께 쓴다)
   - `--reviewer claude` 승인: 종료 코드 0. 판정 호출의 작업 폴더가 판정 폴더이고, 프롬프트가 `pinnedPrompt(promptFiles(['prompt.md'], mode))`와 같고, 라운드 입력의 검증자가 `claude`다. 측정·판정 모두 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`을 받았다. `pre-review-claude.json`의 HEAD가 worktree HEAD다. 표지 파일·폴더와 링크가 남지 않는다.
   - P1이면 1, 실행 오류·밖 호출 성공·판정 없음·시간 초과면 2.
