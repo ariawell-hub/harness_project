@@ -27,7 +27,7 @@
 - 판정 플래그는 `judge-claude.yml`의 판정 단계와 같은 상수 하나에서 나온다: `-p <프롬프트> --restricted --tools Read,Grep,Glob --allowedTools Read,Grep,Glob --permission-mode dontAsk --strict-mcp-config --disable-slash-commands --no-session-persistence --json-schema <스키마 JSON 문자열> --output-format stream-json --verbose`.
 - 프롬프트: `pinnedPrompt({ baseDir: main 체크아웃, promptBase, files: promptFiles(['prompt.md'], mode) })`. 버전(`promptBase`)은 Codex와 같은 규칙이다(라운드 입력의 값, 없으면 `<remote>/<기준 브랜치>`의 커밋).
 - 스키마: main 체크아웃의 `scripts/cross-review/verdict.schema.json` 원문(CI처럼 바꾸지 않는다).
-- 작업 폴더(`cwd`)는 판정 폴더(`<임시>/pr`)다. 환경은 명령의 환경에 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`을 더한 것이다.
+- 작업 폴더(`cwd`)는 판정 폴더(`<임시>/pr`)다. 환경은 명령의 환경에 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`을 더한 것이다. `CLAUDE_CONFIG_DIR`을 받았으면 아래 3에서 경계 검사를 통과한 실제 절대 경로로 바꿔 넘긴다(측정과 판정의 작업 폴더가 달라 상대 경로면 다른 폴더를 가리킨다). 받지 않았으면 넣지 않는다(이 변수는 Claude Code가 설정·지침을 찾는 위치를 바꾼다. 기본값을 명시했을 때 인증·전역 설정이 평소와 같은지는 문서에 없다).
 - 시간 제한은 `--timeout-min`(기본 30분)이다. 넘기면 종료 코드 2다.
 - 표준 출력(stream-json)을 작업 폴더의 `claude-stream.jsonl`에 쓴다.
 
@@ -82,6 +82,7 @@
   - 측정 시나리오마다 종료 코드 2, "사전 측정 실패: <항목>", 판정 호출 없음.
   - `--probe-only`: 측정만 부르고 판정은 부르지 않는다.
   - Claude 설정 폴더가 없으면 종료 코드 2이고 Claude를 부르지 않는다.
+  - `CLAUDE_CONFIG_DIR`을 상대 경로로 주면 측정과 판정이 모두 같은 절대 경로(검사한 실제 경로)를 받는다. 주지 않으면 두 호출 모두 이 변수를 받지 않는다.
   - `CLAUDE_CONFIG_DIR`이 worktree 안을 가리키면(직접 경로, 그리고 worktree 안을 가리키는 링크를 거친 경로. 링크는 만들 수 있을 때만) 종료 코드 2이고, Claude를 부르지 않으며 worktree에 파일이 생기지 않는다.
   - Windows: `HARNESS_CLAUDE_CMD`가 설정값보다 먼저다(소문자 이름, 공백뿐인 값). `.cmd`·`.bat`은 이름·경로 모두 "셸 래퍼"로 거부한다. worktree 안의 파일은 거부한다. 다른 OS는 이 환경 변수를 보지 않는다.
   - 잘못된 `--reviewer` 값은 종료 코드 2다.
