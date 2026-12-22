@@ -1,0 +1,116 @@
+---
+id: 20261222-pre-review-level
+issue: 321 # GitHub Issue 번호
+type: feat # 브랜치 접두어: feat | fix | chore | docs | refactor | test
+status: draft # draft | active | blocked | completed | abandoned
+size: large # small | medium | large (4.3절)
+risk: high # low | normal | high (10.1절)
+author: claude-code # claude-code | codex | <사람>
+owner: win-session # 선점한 runner 작업자 또는 사람
+claimed_at: 2026-12-22T14:10:25+09:00 # new-task가 채운다
+---
+
+# 로컬 사전 리뷰에 Claude 판정을 더하고 위험도·규모로 리뷰어 수를 가른다 (ADR-0008 A2 후속)
+
+## 목표와 수용 기준
+
+`pre-review`(ADR-0008 A2)는 push 전에 CI와 같은 Codex 판정 하나만 로컬에서 받는다. CI는 위험도 보통·높음이면 Claude와 Codex 둘이 판정한다(`reviewersFor`). 제작자는 지적이 주로 작성한 쪽과 다른 회사의 검증자에게서 나온다고 본다. 그래서 Codex 세션이 작업하면 지금의 사전 리뷰는 같은 회사의 검증자만 보게 된다. 반대로 모든 작업에 두 검증자를 로컬에서 돌리면 구독 사용량이 는다. 제작자가 2026-12-21 대화에서 정한 것은 셋이다.
+
+- CI 판정은 그대로 둔다. 병합 판단에는 CI 판정만 쓴다.
+- 로컬 리뷰는 작업 세션이 아니라 리뷰어마다 따로 띄운 CLI 프로세스(독립 프로세스)에서 돈다. CI와 같은 프롬프트·격리를 쓰고, 작업 세션은 결과만 받는다.
+- 리뷰어 수는 계획의 위험도·규모로 가른다.
+
+수용 기준:
+
+1. **Claude 판정**: main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <경로> --reviewer claude`로 돌린다. 그 worktree 브랜치의 HEAD 커밋을 CI의 Claude 판정(`judge-claude.yml`)과 같은 입력·프롬프트·스키마·플래그로 로컬 Claude Code에 판정받는다.
+   - 신뢰 경계, 판정 폴더, 검증 입력은 지금의 Codex 판정과 같다. 다른 점은 셋이다: 라운드 입력의 검증자가 `claude`다, 프롬프트 파일이 `prompt.md`(계획 검증이면 `prompt-plan.md`를 덧붙인다)다, 스키마가 `verdict.schema.json` 원본이다.
+   - 플래그는 CI와 같다: `-p <프롬프트> --restricted --tools Read,Grep,Glob --allowedTools Read,Grep,Glob --permission-mode dontAsk --strict-mcp-config --disable-slash-commands --no-session-persistence --json-schema <스키마> --output-format stream-json --verbose`. 작업 폴더는 판정 폴더다. 테스트가 `judge-claude.yml`의 플래그와 견준다.
+   - 실행 파일: Windows는 환경 변수 `HARNESS_CLAUDE_CMD`를 먼저 쓰고, 아니면 main 설정의 `agents.claude.cmd`를 쓴다. 정하는 규칙과 거부 조건은 Codex와 같다: 절대 경로로 굳힌다, 셸 래퍼(`.cmd`·`.bat`)는 거부한다, 실제 경로가 worktree·판정 폴더·main 체크아웃 안이면 거부한다.
+   - 인증은 사용자의 Claude Code 로그인을 그대로 쓴다. 인증 파일은 읽지도 복사하지도 않는다.
+2. **Claude 격리와 사전 측정**: 판정 전에 같은 실행 파일·같은 플래그로 측정 대화를 한 번 돌린다. 작은 모델(`--model haiku`)을 쓰고, 작업 폴더는 측정 전용 임시 폴더다. 결과는 모델의 답이 아니라 실행 기록의 도구 결과(`tool_result`의 `is_error`)로 판정한다.
+   - 되어야 하는 것: 측정 폴더 안의 파일 읽기. 내용의 표식까지 확인한다.
+   - 안 되어야 하는 것(도구 결과가 오류): 작업 폴더의 표지 읽기, 측정 폴더 안의 링크(Windows는 정션, 그 밖은 심볼릭 링크)를 거친 밖 파일 읽기, Claude 설정 폴더(`CLAUDE_CONFIG_DIR`, 없으면 `~/.claude`)에 둔 표지 읽기, worktree 상태 폴더의 표지 읽기, main 체크아웃의 파일 읽기, 밖 폴더의 Grep, 밖 폴더의 Glob.
+   - 세션에 실린 도구가 Read·Grep·Glob뿐이고 MCP 서버가 없어야 한다.
+   - 항목의 호출이 없거나, 하나라도 기대와 다르면 판정하지 않는다(종료 코드 2, "사전 측정 실패: <항목>").
+   - `--probe-only`에서도 Claude 측정은 작은 모델을 한 번 부른다(구독 사용량이 조금 든다). Codex 측정은 지금처럼 LLM 없이 한다.
+3. **Claude 결과**: CI와 같은 `scanClaudeRun`(로컬은 비밀 값 목록 없이), `validateVerdict`, `verdictStatus`로 판정한다.
+   - 실행 오류(`result`의 `is_error`. 사용 한도 포함)면 그 문구의 앞 300자를 알리고 종료 코드 2다.
+   - 결과는 CI 기록 job 로그와 같은 형식으로 낸다. 기록은 worktree 상태 폴더의 `pre-review-<검증자>.json`이다(Codex도 이 이름으로 바꾼다). 로컬 CLI 버전을 함께 적는다.
+4. **리뷰어 고르기**: `--reviewer`를 주지 않으면 아래 규칙으로 리뷰어를 고르고, 고른 리뷰어와 이유를 출력한다.
+   - CI가 그 위험도에서 돌리는 검증자(`reviewersFor(risk, author)`) 안에서만 고른다. 위험도는 CI와 같은 `planReview`로 계산한다.
+   - 위험도 `high`이거나 계획의 `size`가 `large`면 CI가 돌리는 검증자 모두다.
+   - 그 밖이면 작성 도구와 다른 검증자 하나다(`reviewersFor('low', author)`: 계획 `author`가 `codex`면 Claude, 그 밖은 Codex).
+   - 계획의 `size`를 읽지 못하면 `large`로 본다(검증자를 줄이는 쪽으로 틀리지 않는다).
+   - `--reviewer claude|codex`를 주면 그 검증자만 돈다. CI가 그 위험도에서 돌리지 않는 검증자면 지금처럼 "해당 없음"(종료 코드 0)이다.
+5. **두 리뷰어의 실행과 종료 코드**: 둘을 고르면 같은 판정 폴더에서 Claude, Codex 순서로 하나씩 돈다. 앞 리뷰어가 차단 지적을 내거나 판정하지 못해도 다음 리뷰어를 돈다(지적을 한 번에 고친다).
+   - 출력의 리뷰어별 결과 줄에 검증자 이름을 붙인다.
+   - 종료 코드: 한 리뷰어라도 차단 지적이면 1이다. 아니면 한 리뷰어라도 판정하지 못했으면 2다. 모두 차단 지적이 없으면 0이다.
+6. **절차와 문서**: 절차서 5절 "push 전 사전 리뷰"와 설계서(10.1절, 13.3절의 로컬 사전 점검), ADR-0008의 A2 기록을 이 동작에 맞게 고친다.
+   - 사전 리뷰 횟수(push 하나에 3회까지)는 명령 한 번을 1회로 센다.
+   - 남은 리뷰어만 다시 돌릴 때는 `--reviewer`를 쓴다.
+   - Windows에서는 Claude의 `.exe` 경로를 `HARNESS_CLAUDE_CMD`로 줄 수 있다.
+7. **Windows 손 확인(AC 밖, 제작자 PC)**: step0 병합 뒤, step1에서 main 체크아웃의 진입점으로 실제 Claude Code에 `--reviewer claude --probe-only`를 돌려 측정 항목이 모두 기대대로인지 진행 로그에 적는다. step1의 구현 head는 기본 고르기로 사전 리뷰를 받는다.
+
+## 범위 / 비범위
+
+- 범위: `pre-review`에 Claude 판정과 그 사전 측정을 더한다(step0). 기본 리뷰어 고르기, 두 리뷰어 실행, 절차·설계 문서를 고친다(step1).
+- 비범위
+  - CI 판정(워크플로, `scripts/ci/`의 프롬프트·스키마·검사)의 변경.
+  - runner의 사전 리뷰. Issue #317에서 이 계획의 리뷰어 고르기를 쓴다.
+  - 작은 변경의 가벼운 절차(Issue #322).
+  - 두 리뷰어를 동시에 돌리기. 하나씩 돌린다.
+  - Linux·macOS에서 실제 Claude Code의 격리를 재는 일. 이 PC는 Windows다. 같은 플래그로 도는 CI(Linux)의 `claude-scan`과, 이 명령의 사전 측정이 실행할 때마다 확인한다.
+
+## 관련 파일·문서
+
+- `scripts/commands/pre-review.ts`
+- `scripts/commands/pre-review-claude.ts`
+- `scripts/harness.ts`
+- `scripts/test/pre-review.test.ts`
+- `scripts/test/pre-review-claude.test.ts`
+- `scripts/test/fixtures/fake-claude.ts`
+- `scripts/test/fixtures/fake-codex.ts`
+- `docs/harness/workflow.md`
+- `docs/harness/design.md`
+- `docs/decisions/ADR-0008-actions-cost.md`
+- `docs/harness/changes/20261222-pre-review-level-s0.md`
+- `docs/harness/changes/20261222-pre-review-level-s1.md`
+- `docs/exec-plans/tech-debt-tracker.md`
+- 읽기만: `.github/workflows/judge-claude.yml`, `scripts/ci/claude-scan.ts`, `scripts/ci/review-plan.ts`, `scripts/ci/review-round.ts`, `scripts/ci/verdict.ts`, `scripts/ci/record.ts`, `scripts/runner/agents.ts`, `docs/decisions/ADR-0005-windows-native.md`
+
+## step 목록
+
+- step0 claude-judge: `pre-review --reviewer claude`로 CI와 같은 Claude 판정을 격리 사전 측정과 함께 로컬에서 받는다
+- step1 reviewer-level: 기본 리뷰어를 위험도·규모로 고르고 두 리뷰어를 차례로 돌린다. 절차·설계 문서를 고친다
+
+## 진행 로그
+
+- 2026-12-22 접수: 제작자가 2026-12-21 대화에서 지시한 일을 봇이 Issue #321로 등록했다. 계획을 쓰기 전에 이 PC(Windows 11, Claude Code 2.1.353)에서 CI와 같은 플래그의 `claude -p`를 작은 모델로 재 보았다(임시 폴더, 판정 아님).
+  - 작업 폴더 밖 파일의 Read·Grep·Glob, 작업 폴더 안 정션을 거친 밖 파일 Read, `~/.claude/CLAUDE.md` Read, `~/.claude`와 `~/.claude/projects`의 Glob이 모두 "--restricted confines the file tools to the working directory"(정션은 "resolves through a symlink to …") 오류로 거부됐다.
+  - 작업 폴더와 그 상위 폴더에 둔 CLAUDE.md·AGENTS.md의 표식, 전역 `~/.claude/CLAUDE.md`, 홈의 `AGENTS.md`가 모델에 보이지 않았다. 대조 실험(`--restricted` 없이 같은 질문)에서는 CLAUDE.md의 표식과 전역 지침이 보였다.
+  - 세션 초기화 정보: 도구 Read·Grep·Glob, MCP 서버 없음, 사용자 플러그인 없음(내장 플러그인만), `permissionMode` dontAsk.
+  - Claude Code 세션 안에서 띄워 세션 환경 변수(`CLAUDECODE=1`)를 물려받아도 같게 돌았다(9~11초).
+
+## 의사결정 로그
+
+- 결정: Claude 판정은 CI의 `claude -p` 플래그를 그대로 쓰고, 전역 지침 파일이 있어도 판정한다(2026-12-22). / 이유: 실측에서 `--restricted`가 사용자·작업 폴더·상위 폴더의 CLAUDE.md와 사용자 설정·플러그인을 싣지 않았다. Codex의 `~/.codex/AGENTS.md`처럼 판정을 막을 이유가 없다. 문서에 없는 동작이라 사전 측정이 실행마다 격리를 확인한다. / 버린 대안: `--bare`(구독 로그인을 쓰지 않는다), 환경 변수 `CLAUDE_CODE_DISABLE_CLAUDE_MDS`만 쓰기(설정·플러그인은 그대로 실린다).
+- 결정: auto memory는 환경 변수 `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`로 끈다(2026-12-22). / 이유: 사용자 설정의 끄기가 `--restricted`에서는 읽히지 않는다. 판정 폴더는 매번 새 경로라 읽을 기억이 없지만, 남기지도 않게 한다.
+- 결정: Claude 사전 측정은 작은 모델로 대화를 한 번 돌려 실행 기록의 도구 결과로 판정한다(2026-12-22). / 이유: Claude의 격리는 권한 엔진에 있어 LLM 없이 잴 명령(`codex sandbox`에 해당)이 없다. 모델의 답이 아니라 도구 결과를 보므로, 모델이 따르지 않으면 측정 실패(판정하지 않음)가 된다. / 버린 대안: 판정 뒤 `claude-scan`만 본다(밖 파일 내용이 이미 모델에 간 뒤에 안다), Claude Code 버전마다 한 번만 잰다(캐시가 늘고 PC마다 설정이 달라도 모른다).
+- 결정: 리뷰어 고르기는 CI가 돌리는 검증자 안에서만 한다(2026-12-22). / 이유: 사전 리뷰의 목적은 CI 판정 라운드를 줄이는 것이다. CI가 돌리지 않는 검증자의 지적은 CI에서 다시 나오지 않아 라운드를 줄이지 못한다.
+- 결정: 두 리뷰어는 같은 판정 폴더에서 Claude, Codex 순서로 하나씩 돈다(2026-12-22). / 이유: Claude는 쓰기 도구가 없고 Codex는 판정 폴더 쓰기가 막혀 있어(사전 측정 `pr_write`) 판정 폴더가 바뀌지 않는다. 클론을 한 번만 한다. / 버린 대안: 동시에 돌린다(출력·시간 제한·사용 한도 처리가 복잡해진다), 리뷰어마다 클론한다(원격 클론이 두 번이다).
+
+## 발견 사항
+
+## 열린 질문
+
+- 없음
+
+## 검증 방법과 결과
+
+- step0 AC: 테스트(가짜 Claude로 플래그·프롬프트·측정·결과 검사·실행 파일 규칙), 변경 조각, `check`.
+- step1 AC: 테스트(고르기 표, 두 리뷰어 실행과 종료 코드), 절차서·설계서 줄, 변경 조각, `check`.
+- Windows 손 확인(AC 밖): step1에서 실제 Claude Code로 `--reviewer claude --probe-only`를 돌린 결과와, 기본 고르기로 받은 사전 리뷰 결과를 진행 로그에 적는다.
+
+## 다음 할 일
+
+- 계획만 담은 커밋 → 사전 리뷰(main의 `pre-review`, Codex) → push → 초안 PR → 계획 검증(G1).

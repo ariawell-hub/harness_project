@@ -1,0 +1,15 @@
+{
+  "plan": "20261222-pre-review-level",
+  "steps": [
+    {
+      "step": 0,
+      "name": "claude-judge",
+      "status": "pending"
+    },
+    {
+      "step": 1,
+      "name": "reviewer-level",
+      "status": "pending"
+    }
+  ]
+}
