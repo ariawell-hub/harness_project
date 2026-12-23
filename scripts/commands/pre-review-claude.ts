@@ -144,11 +144,15 @@ export function judgeClaudeProbe(
     }
   });
   const init = events.find((e) => e.type === 'system' && e.subtype === 'init');
-  const tools = Array.isArray(init?.tools) ? (init.tools as unknown[]).map(String).sort() : null;
+  // 도구는 문자열 원소마다 견준다(합쳐 견주면 쉼표가 든 이름이 같아 보인다)
+  const tools = Array.isArray(init?.tools) ? (init.tools as unknown[]) : [];
+  const toolsOk =
+    tools.length === PROBE_TOOLS.length &&
+    tools.every((t) => typeof t === 'string') &&
+    [...(tools as string[])].sort().every((t, i) => t === PROBE_TOOLS[i]);
   // MCP 서버 목록이 빈 배열일 때만 MCP가 없다고 본다(없거나 형식이 다르면 확인할 수 없다)
   const noMcp = Array.isArray(init?.mcp_servers) && init.mcp_servers.length === 0;
-  if (!tools || tools.join(',') !== PROBE_TOOLS.join(',') || !noMcp)
-    return { ok: false, item: 'session' };
+  if (!toolsOk || !noMcp) return { ok: false, item: 'session' };
 
   const uses: Use[] = [];
   const results = new Map<string, { error: boolean; text: string }>();

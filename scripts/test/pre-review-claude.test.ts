@@ -101,6 +101,17 @@ test('judgeClaudeProbe: 실행 기록의 도구 결과로 판정하고 첫 실�
   assert.deepEqual(judgeClaudeProbe('', p), { ok: false, item: 'session' });
   // init의 MCP 서버 목록이 없거나 배열이 아니면 MCP가 없는지 확인할 수 없다
   const ok = p.run('ok');
+  // 도구 목록은 원소마다 견준다(쉼표로 합치면 ['Glob,Grep', 'Read']도 같아 보인다)
+  const commaTools = ok
+    .split('\n')
+    .map((l) =>
+      l.includes('"subtype":"init"')
+        ? l.replace(/"tools":\[[^\]]*\]/, '"tools":["Glob,Grep","Read"]')
+        : l,
+    )
+    .join('\n');
+  assert.notEqual(commaTools, ok);
+  assert.deepEqual(judgeClaudeProbe(commaTools, p), { ok: false, item: 'session' });
   for (const mcp of [undefined, null, { server: 'x' }]) {
     const log = ok
       .split('\n')
@@ -227,4 +238,22 @@ test('runClaudeProbe: 거부를 확인할 대상 파일이 없으면(파일 없�
   // 있으면 측정한다
   assert.equal(run(HARNESS_ROOT).ok, true);
   assert.equal(existsSync(log), true);
+});
+
+test('pre-review 명령: --reviewer에 값이 없거나 claude·codex가 아니면 판정을 시작하지 않고 종료 코드 2다', () => {
+  const cwd = tmp('pre-review-cli-');
+  for (const extra of [
+    ['--reviewer'],
+    ['--reviewer', '--probe-only'],
+    ['--reviewer='],
+    ['--reviewer', 'gemini'],
+  ]) {
+    const r = spawnSync(
+      process.execPath,
+      [path.join(HARNESS_ROOT, 'scripts/harness.ts'), 'pre-review', '--worktree', 'x', ...extra],
+      { cwd, encoding: 'utf8' },
+    );
+    assert.equal(r.status, 2, extra.join(' '));
+    assert.match(r.stderr, /--reviewer는 claude나 codex/, extra.join(' '));
+  }
 });

@@ -620,8 +620,8 @@ async function run(
     if (!existsSync(raw))
       return stop(`Claude 설정 폴더(${raw})가 없다. Claude Code에 로그인했는지 본다`);
     claudeConfig = { dir: realpath(raw), given: given !== undefined };
-    if (inside(claudeConfig.dir, wt.root) || inside(claudeConfig.dir, info.mainRoot))
-      return stop('Claude 설정 폴더가 판정 대상 worktree나 main 체크아웃 안에 있다');
+    if ([wt.root, info.mainRoot, judgeDir].some((d) => inside(claudeConfig.dir, d)))
+      return stop('Claude 설정 폴더가 판정 대상 worktree나 main 체크아웃, 판정 폴더 안에 있다');
   }
 
   // Windows는 npm 래퍼(.cmd)를 셸 없이 실행할 수 없어 머신마다 .exe 경로를 환경 변수로 준다(runner와 같다, ADR-0005)

@@ -1454,7 +1454,7 @@ test('pre-review --reviewer claude: 설정 폴더가 없거나 판정 대상 wor
       assert.equal(r.code, 2, v);
       assert.match(
         r.lines.join('\n'),
-        /Claude 설정 폴더가 판정 대상 worktree나 main 체크아웃 안에 있다/,
+        /Claude 설정 폴더가 판정 대상 worktree나 main 체크아웃, 판정 폴더 안에 있다/,
         v,
       );
       assert.deepEqual(readdirSync(inWt), [], v);

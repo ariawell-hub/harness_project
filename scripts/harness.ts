@@ -1243,12 +1243,10 @@ async function main(argv: string[]): Promise<number> {
     case 'pre-review': {
       const wt = str('worktree');
       const t = parseTimeoutMin(str('timeout-min'));
+      // 파서가 strict: false라 값이 빠진 --reviewer는 문자열로 남지 않는다. 옵션 토큰으로 주었는지 본다
+      const reviewerGiven = tokens.some((x) => x.kind === 'option' && x.name === 'reviewer');
       const reviewer = str('reviewer');
-      if (
-        !wt ||
-        t === null ||
-        (reviewer !== undefined && reviewer !== 'claude' && reviewer !== 'codex')
-      ) {
+      if (!wt || t === null || (reviewerGiven && reviewer !== 'claude' && reviewer !== 'codex')) {
         process.stderr.write(
           `pre-review: --worktree <경로>가 필요하다(--reviewer는 claude나 codex, --timeout-min은 ${MAX_TIMEOUT_MIN} 이하의 양수인 분)\n`,
         );
@@ -1259,7 +1257,7 @@ async function main(argv: string[]): Promise<number> {
         worktree: wt,
         timeoutMin: t,
         probeOnly: flag('probe-only'),
-        reviewer,
+        reviewer: reviewer === 'claude' || reviewer === 'codex' ? reviewer : undefined,
       });
       for (const l of r.lines) log(l);
       return r.code;
