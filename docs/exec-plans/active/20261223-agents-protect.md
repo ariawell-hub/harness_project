@@ -31,6 +31,7 @@ claimed_at: 2026-12-23T11:36:33+09:00
 
 - 2026-12-23 접수: 세션 시작 절차가 main 체크아웃의 추적 안 된 파일(`.agents/skills/harness/`, `.agents/skills/web-verify/`, 2026-12-16 생성) 때문에 main을 당기지 못했다. 두 파일은 `.claude/skills/`의 같은 스킬과 바이트가 같다. 제작자가 같은 날 대화에서 "커밋하고 `.agents/**`를 보호 경로에 추가"로 정해 봇이 Issue #324를 등록했다.
 - 2026-12-23 구현: `codeowners.test.ts`의 실제 설정 테스트에 세 폴더 단언을 먼저 더해 `/.agents/`로 실패하는 것을 봤다. 설정에 `.agents/**`를 넣고 `codeowners --write`로 CODEOWNERS를 다시 만들었다(보호 경로 30개). 사본 둘을 main 체크아웃에서 복사했고 `cmp`로 `.claude/skills/`의 원본과 같음을 확인했다.
+- 2026-12-23 이어받음: 구현 커밋(`1c73ad2`) 뒤 세션이 멈춰 push되지 않았다. 제작자가 같은 날 대화에서 다른 세션(같은 작업자 `win-session`)에게 마무리를 맡겼다. `origin/main`(`a3bfeb8`)을 병합했다(충돌 없음). `codeowners.test.ts` 7개 통과, `codeowners` 통과(보호 경로 30개), 두 사본이 `.claude/skills/`의 원본·main 체크아웃의 추적 안 된 사본과 바이트가 같다(`cmp`).
 
 ## 의사결정 로그
 
