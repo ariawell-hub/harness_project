@@ -33,14 +33,16 @@ import { writeRebuttalInput, type Rebuttal } from '../ci/rebuttal.ts';
 import { reviewLogLines } from '../ci/record.ts';
 import { validateVerdict, verdictStatus } from '../ci/verdict.ts';
 import { writeReviewInput } from '../ci/review-input.ts';
-import { planReview } from '../ci/review-plan.ts';
+import { planReview, reviewersFor } from '../ci/review-plan.ts';
 import { pinnedPrompt, promptFiles, writeRoundInput } from '../ci/review-round.ts';
 import type { Ledger } from '../ci/ledger.ts';
 import { loadConfig } from '../lib/config.ts';
 import { envGet } from '../lib/exec.ts';
 import { gitTry, repoInfo, revParse } from '../lib/git.ts';
 import { getGitHub, type GitHubPort } from '../lib/github.ts';
-import { parseBranch } from '../lib/plan.ts';
+import type { Risk } from '../gates/risk-gate.ts';
+import { parseBranch, parseDoc } from '../lib/plan.ts';
+import { planReader } from '../lib/plan-read.ts';
 import { claudeJudgeArgs, runClaudeProbe } from './pre-review-claude.ts';
 
 /** `--timeout-min`의 상한(분). spawnSync의 시간 제한으로 넘길 수 있는 유한한 값이어야 한다 */
@@ -554,7 +556,6 @@ async function run(
     return stop(
       `main 체크아웃이 ${remote}/${defaultBranch}와 다르다 → \`node scripts/harness.ts start\`로 맞춘다(CI는 main 끝의 정의로 돈다)`,
     );
-  const reviewer = o.reviewer ?? 'codex';
   const home = env.HOME ?? os.homedir();
 
   // 2·3. 기준, 판정 폴더와 작업 폴더
@@ -591,60 +592,28 @@ async function run(
   // 4. 검증 입력: CI plan job과 같은 함수. revert PR의 브랜치(revert/<sha>)는 계획 브랜치가 아니라 위에서 거부된다
   const r = planReview({ root: pr, cfg, base, branch: wt.branch });
   writeReviewInput({ root: pr, base, branch: wt.branch, risk: r.risk, reasons: r.reasons });
-  if (!(reviewer === 'claude' ? r.claude : r.codex)) {
-    say(`해당 없음 — 위험도 ${r.risk}에서 ${NAME[reviewer]} 검증자는 돌지 않는다`);
-    return { code: 0, lines };
-  }
-  // 검증자에 딸린 확인과 실행 파일은 CI가 고른 검증자일 때만 본다(해당 없음이면 그 CLI가 없어도 된다).
-  // 표지를 쓸 폴더는 절대 실제 경로로 굳힌다: 상대 경로면 다른 폴더에서 도는 측정·판정이 다른 곳을
-  // 가리킨다. 그 폴더가 판정 대상 worktree나 main 체크아웃 안이면 거부한다(그 트리를 바꾸지 않는다)
-  let codexHome = '';
-  let claudeConfig = { dir: '', given: false };
-  if (reviewer === 'codex') {
-    // 전역 지침 확인, 거부 목록, 표지 파일, 판정 프로세스의 환경에 모두 이 경로를 쓴다
-    const rawHome = path.resolve(o.cwd, env.CODEX_HOME ?? path.join(home, '.codex'));
-    if (!existsSync(rawHome))
-      return stop(`CODEX_HOME(${rawHome})이 없다. Codex에 로그인했는지 본다`);
-    codexHome = realpath(rawHome);
-    if (inside(codexHome, wt.root) || inside(codexHome, info.mainRoot))
-      return stop('CODEX_HOME이 판정 대상 worktree나 main 체크아웃 안에 있다');
-    for (const f of ['AGENTS.md', 'AGENTS.override.md'])
-      if (existsSync(path.join(codexHome, f)))
-        return stop(`CODEX_HOME에 전역 지침 파일(${f})이 있다. CI는 빈 CODEX_HOME에서 돈다`);
+  // 5. 리뷰어: --reviewer를 주면 그 검증자만, 주지 않으면 위험도·규모로 고른다(CI 검증자 안에서만)
+  let picked: ReviewerName[];
+  if (o.reviewer) {
+    if (!(o.reviewer === 'claude' ? r.claude : r.codex)) {
+      say(`해당 없음 — 위험도 ${r.risk}에서 ${NAME[o.reviewer]} 검증자는 돌지 않는다`);
+      return { code: 0, lines };
+    }
+    picked = [o.reviewer];
   } else {
-    // Claude 설정 폴더: CLAUDE_CONFIG_DIR, 없으면 홈의 .claude(Windows의 홈은 Claude Code처럼 USERPROFILE).
-    // 전역 지침(CLAUDE.md)은 --restricted가 싣지 않아 있어도 판정한다(계획 20261222-pre-review-level 의사결정 로그)
-    const given = (WIN ? envGet(env, 'CLAUDE_CONFIG_DIR') : env.CLAUDE_CONFIG_DIR) || undefined;
-    const userHome = WIN ? (envGet(env, 'USERPROFILE') ?? os.homedir()) : home;
-    const raw = path.resolve(o.cwd, given ?? path.join(userHome, '.claude'));
-    if (!existsSync(raw))
-      return stop(`Claude 설정 폴더(${raw})가 없다. Claude Code에 로그인했는지 본다`);
-    claudeConfig = { dir: realpath(raw), given: given !== undefined };
-    if ([wt.root, info.mainRoot, judgeDir].some((d) => inside(claudeConfig.dir, d)))
-      return stop('Claude 설정 폴더가 판정 대상 worktree나 main 체크아웃, 판정 폴더 안에 있다');
+    const pick = localReviewers({
+      risk: r.risk,
+      size: planSize(pr, wt.branch),
+      author: r.author,
+      ci: r,
+    });
+    picked = REVIEWER_ORDER.filter((x) => pick[x]);
+    if (picked.length === 0) {
+      say(`해당 없음 — ${pick.reason}`);
+      return { code: 0, lines };
+    }
+    say(`리뷰어: ${picked.join(', ')} — ${pick.reason}`);
   }
-
-  // Windows는 npm 래퍼(.cmd)를 셸 없이 실행할 수 없어 머신마다 .exe 경로를 환경 변수로 준다(runner와 같다, ADR-0005)
-  const forbidden = [wt.root, info.mainRoot, judgeDir];
-  const tool =
-    reviewer === 'codex'
-      ? resolveCodex(
-          (WIN ? envGet(env, 'HARNESS_CODEX_CMD')?.trim() : undefined) ||
-            (cfg.agents.codex?.cmd ?? 'codex'),
-          env.PATH ?? '',
-          forbidden,
-        )
-      : resolveClaude(
-          (WIN ? envGet(env, 'HARNESS_CLAUDE_CMD')?.trim() : undefined) ||
-            (cfg.agents.claude?.cmd ?? 'claude'),
-          env.PATH ?? '',
-          forbidden,
-        );
-  if ('error' in tool)
-    return stop(
-      tool.error +
-        (WIN ? `. 환경 변수 HARNESS_${reviewer.toUpperCase()}_CMD에 .exe 경로를 적는다` : ''),
-    );
   const pm = planMode({ root: pr, base, branch: wt.branch });
   const gh = deps.github ?? getGitHub(info.mainRoot);
   const open = gh.findPRByBranch(wt.branch);
@@ -675,32 +644,204 @@ async function run(
     if (!gitTry(['cat-file', '-e', `${sha}^{commit}`], pr).ok)
       return stop(`원장의 앞선 판정 head ${sha.slice(0, 12)}를 원격에서 받지 못했다`);
   }
-  const round = writeRoundInput({ root: pr, ledger, reviewer, base });
   writeRebuttalInput(pr, rebuttals);
-  say(
-    `${pm.mode === 'plan' ? '계획 검증' : '구현 판정'}, ${reviewer} ${round.round}라운드, 위험도 ${r.risk}`,
-  );
   const stateDir = path.join(wt.gitDir, 'harness');
   mkdirSync(stateDir, { recursive: true });
-  const c: Tail = {
+  const shared: Shared = {
     o,
     deps,
     env,
+    cfg,
+    home,
     mainRoot: info.mainRoot,
     wt,
     pr,
     judgeDir,
     workDir,
     head,
+    base,
+    baseTip,
+    risk: r.risk,
     mode: pm.mode,
-    promptBase: round.promptBase || baseTip,
+    ledger,
     stateDir,
-    exe: tool.path,
     lines,
-    say,
-    stop,
   };
-  return reviewer === 'codex' ? codexTail(c, home, codexHome) : claudeTail(c, claudeConfig);
+  // 앞 리뷰어의 결과와 관계없이 다음 리뷰어를 돈다(지적을 한 번에 고쳐야 push와 판정 라운드가 준다)
+  const results = picked.map((reviewer) => ({ reviewer, code: runReviewer(shared, reviewer) }));
+  const code = results.some((x) => x.code === 1) ? 1 : results.some((x) => x.code === 2) ? 2 : 0;
+  say(
+    `결과 — ${results.map((x) => `${x.reviewer} ${resultLabel(x.code, o.probeOnly === true)}`).join(', ')}`,
+  );
+  return { code, lines };
+}
+
+type ReviewerName = NonNullable<PreReviewOptions['reviewer']>;
+
+/** 리뷰어를 도는 순서 */
+const REVIEWER_ORDER: ReviewerName[] = ['claude', 'codex'];
+
+/** 리뷰어별 결과의 이름(마지막 요약 줄) */
+function resultLabel(code: number, probeOnly: boolean): string {
+  if (code === 0) return probeOnly ? '사전 측정 통과' : '차단 지적 없음';
+  if (code === 1) return '수정 요청';
+  return probeOnly ? '사전 측정 못 함' : '판정 못 함';
+}
+
+/**
+ * 사전 리뷰의 리뷰어 고르기(계획 20261222-pre-review-level). CI가 그 위험도에서 돌리는 검증자(ci) 안에서만 고른다.
+ * 위험도 high나 규모 large, 규모를 모르면 CI 검증자 모두다. 그 밖은 작성 도구와 다른 검증자 하나다(CI의 위험도 low 규칙)
+ */
+export function localReviewers(o: {
+  risk: Risk;
+  size: string;
+  author: string;
+  ci: { claude: boolean; codex: boolean };
+}): { claude: boolean; codex: boolean; reason: string } {
+  const known = o.size === 'small' || o.size === 'medium' || o.size === 'large';
+  if (o.risk === 'high' || o.size === 'large' || !known) {
+    const why = o.risk === 'high' ? '위험도 high' : known ? '규모 large' : '규모를 모름';
+    return { claude: o.ci.claude, codex: o.ci.codex, reason: `${why} → CI 검증자 모두` };
+  }
+  const one = reviewersFor('low', o.author);
+  return {
+    claude: one.claude && o.ci.claude,
+    codex: one.codex && o.ci.codex,
+    reason: `규모 ${o.size}·위험도 ${o.risk} → 작성 도구(${o.author || '모름'})와 다른 검증자 하나`,
+  };
+}
+
+/** PR 트리의 계획 frontmatter `size`. 계획 브랜치가 아니거나 계획을 찾거나 읽지 못하면 ''(규모를 모른다). 던지지 않는다 */
+export function planSize(root: string, branch: string): string {
+  const b = parseBranch(branch);
+  if (!b) return '';
+  try {
+    const reader = planReader(root);
+    const ref = reader.find(b.id);
+    const text = ref ? reader.read(ref.file) : null;
+    const size = text === null ? undefined : parseDoc(text).frontmatter?.size;
+    return typeof size === 'string' ? size : '';
+  } catch {
+    return '';
+  }
+}
+
+/** 리뷰어들이 함께 쓰는 준비 결과 */
+interface Shared {
+  o: PreReviewOptions;
+  deps: PreReviewDeps;
+  env: NodeJS.ProcessEnv;
+  cfg: ReturnType<typeof loadConfig>;
+  home: string;
+  mainRoot: string;
+  wt: { root: string; gitDir: string; branch: string };
+  pr: string;
+  judgeDir: string;
+  workDir: string;
+  head: string;
+  base: string;
+  baseTip: string;
+  risk: Risk;
+  mode: string;
+  ledger: Ledger | null;
+  stateDir: string;
+  lines: string[];
+}
+
+/**
+ * 리뷰어 하나: 검증자에 딸린 확인, 실행 파일, 라운드 입력, 사전 측정과 판정. 결과는 종료 코드(0·1·2)다.
+ * 출력 줄은 `pre-review: [<검증자>]`로 시작한다. 예상하지 못한 예외도 이 리뷰어의 2로 끝내고 다음 리뷰어로 넘어간다
+ */
+function runReviewer(s: Shared, reviewer: ReviewerName): number {
+  const prefix = `${PREFIX} [${reviewer}]`;
+  const say = (x: string) => s.lines.push(`${prefix} ${x}`);
+  const stop = (x: string): PreReviewResult => {
+    say(`판정하지 않는다 — ${x}`);
+    return { code: 2, lines: s.lines };
+  };
+  const refuse = (x: string) => stop(x).code;
+  try {
+    // 검증자에 딸린 확인과 실행 파일은 CI가 고른 검증자일 때만 본다(해당 없음이면 그 CLI가 없어도 된다).
+    // 표지를 쓸 폴더는 절대 실제 경로로 굳힌다: 상대 경로면 다른 폴더에서 도는 측정·판정이 다른 곳을
+    // 가리킨다. 그 폴더가 판정 대상 worktree나 main 체크아웃 안이면 거부한다(그 트리를 바꾸지 않는다)
+    let codexHome = '';
+    let claudeConfig = { dir: '', given: false };
+    if (reviewer === 'codex') {
+      // 전역 지침 확인, 거부 목록, 표지 파일, 판정 프로세스의 환경에 모두 이 경로를 쓴다
+      const rawHome = path.resolve(s.o.cwd, s.env.CODEX_HOME ?? path.join(s.home, '.codex'));
+      if (!existsSync(rawHome))
+        return refuse(`CODEX_HOME(${rawHome})이 없다. Codex에 로그인했는지 본다`);
+      codexHome = realpath(rawHome);
+      if (inside(codexHome, s.wt.root) || inside(codexHome, s.mainRoot))
+        return refuse('CODEX_HOME이 판정 대상 worktree나 main 체크아웃 안에 있다');
+      for (const f of ['AGENTS.md', 'AGENTS.override.md'])
+        if (existsSync(path.join(codexHome, f)))
+          return refuse(`CODEX_HOME에 전역 지침 파일(${f})이 있다. CI는 빈 CODEX_HOME에서 돈다`);
+    } else {
+      // Claude 설정 폴더: CLAUDE_CONFIG_DIR, 없으면 홈의 .claude(Windows의 홈은 Claude Code처럼 USERPROFILE).
+      // 전역 지침(CLAUDE.md)은 --restricted가 싣지 않아 있어도 판정한다(계획 20261222-pre-review-level 의사결정 로그)
+      const given =
+        (WIN ? envGet(s.env, 'CLAUDE_CONFIG_DIR') : s.env.CLAUDE_CONFIG_DIR) || undefined;
+      const userHome = WIN ? (envGet(s.env, 'USERPROFILE') ?? os.homedir()) : s.home;
+      const raw = path.resolve(s.o.cwd, given ?? path.join(userHome, '.claude'));
+      if (!existsSync(raw))
+        return refuse(`Claude 설정 폴더(${raw})가 없다. Claude Code에 로그인했는지 본다`);
+      claudeConfig = { dir: realpath(raw), given: given !== undefined };
+      if ([s.wt.root, s.mainRoot, s.judgeDir].some((d) => inside(claudeConfig.dir, d)))
+        return refuse('Claude 설정 폴더가 판정 대상 worktree나 main 체크아웃, 판정 폴더 안에 있다');
+    }
+
+    // Windows는 npm 래퍼(.cmd)를 셸 없이 실행할 수 없어 머신마다 .exe 경로를 환경 변수로 준다(runner와 같다, ADR-0005)
+    const forbidden = [s.wt.root, s.mainRoot, s.judgeDir];
+    const tool =
+      reviewer === 'codex'
+        ? resolveCodex(
+            (WIN ? envGet(s.env, 'HARNESS_CODEX_CMD')?.trim() : undefined) ||
+              (s.cfg.agents.codex?.cmd ?? 'codex'),
+            s.env.PATH ?? '',
+            forbidden,
+          )
+        : resolveClaude(
+            (WIN ? envGet(s.env, 'HARNESS_CLAUDE_CMD')?.trim() : undefined) ||
+              (s.cfg.agents.claude?.cmd ?? 'claude'),
+            s.env.PATH ?? '',
+            forbidden,
+          );
+    if ('error' in tool)
+      return refuse(
+        tool.error +
+          (WIN ? `. 환경 변수 HARNESS_${reviewer.toUpperCase()}_CMD에 .exe 경로를 적는다` : ''),
+      );
+    // 라운드 입력은 이 검증자의 원장 기록으로 다시 쓴다(앞 리뷰어의 입력을 지운다)
+    const round = writeRoundInput({ root: s.pr, ledger: s.ledger, reviewer, base: s.base });
+    say(
+      `${s.mode === 'plan' ? '계획 검증' : '구현 판정'}, ${reviewer} ${round.round}라운드, 위험도 ${s.risk}`,
+    );
+    const c: Tail = {
+      o: s.o,
+      deps: s.deps,
+      env: s.env,
+      mainRoot: s.mainRoot,
+      wt: s.wt,
+      pr: s.pr,
+      judgeDir: s.judgeDir,
+      workDir: s.workDir,
+      head: s.head,
+      mode: s.mode,
+      promptBase: round.promptBase || s.baseTip,
+      stateDir: s.stateDir,
+      exe: tool.path,
+      lines: s.lines,
+      prefix,
+      say,
+      stop,
+    };
+    return (reviewer === 'codex' ? codexTail(c, s.home, codexHome) : claudeTail(c, claudeConfig))
+      .code;
+  } catch (e) {
+    const msg = (e instanceof Error ? e.message : String(e)).split('\n')[0].slice(0, 200);
+    return stop(`예상하지 못한 오류: ${msg}`).code;
+  }
 }
 
 const NAME = { claude: 'Claude', codex: 'Codex' } as const;
@@ -721,6 +862,8 @@ interface Tail {
   stateDir: string;
   exe: string;
   lines: string[];
+  /** 이 리뷰어의 출력 줄 접두어(`pre-review: [<검증자>]`) */
+  prefix: string;
   say: (s: string) => void;
   stop: (s: string) => PreReviewResult;
 }
@@ -897,7 +1040,8 @@ function claudeTail(c: Tail, config: { dir: string; given: boolean }): PreReview
     promptBase: c.promptBase,
     files: promptFiles(['prompt.md'], c.mode),
   });
-  writeFileSync(path.join(workDir, 'prompt.txt'), prompt);
+  // Codex의 prompt.txt와 겹치지 않게 이름을 가른다(두 리뷰어가 같은 작업 폴더를 쓴다)
+  writeFileSync(path.join(workDir, 'claude-prompt.txt'), prompt);
   const schema = readFileSync(
     path.join(c.mainRoot, 'scripts', 'cross-review', 'verdict.schema.json'),
     'utf8',
@@ -972,7 +1116,7 @@ function finish(
   const checked = validateVerdict(raw);
   if (!checked.ok) return stop(`판정 형식 오류: ${checked.reason}`);
   const verdict = checked.value;
-  for (const l of reviewLogLines(verdict)) lines.push(l.replace(/^record-review:/, PREFIX));
+  for (const l of reviewLogLines(verdict)) lines.push(l.replace(/^record-review:/, c.prefix));
   const version = spawnSync(c.exe, [...prefixArgs, '--version'], {
     encoding: 'utf8',
     env,

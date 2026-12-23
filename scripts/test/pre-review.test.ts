@@ -24,7 +24,9 @@ import { pinnedPrompt, promptFiles } from '../ci/review-round.ts';
 import {
   WIN_DENIED,
   inside,
+  localReviewers,
   parseTimeoutMin,
+  planSize,
   preReview,
   probeArgv,
   resolveCodex,
@@ -62,6 +64,9 @@ interface Call {
   codexHome?: string;
   /** 가짜를 띄운 실행 파일(Windows는 codex.exe 자리) */
   exe?: string;
+  /** 판정 때 판정 폴더의 라운드 입력(없으면 null) */
+  ledgerMd?: string | null;
+  roundChanged?: string | null;
 }
 
 /** 가짜 Claude가 남긴 호출 */
@@ -73,6 +78,8 @@ interface ClaudeCall {
   prompt: string;
   autoMemory: string | null;
   configDir: string | null;
+  ledgerMd: string | null;
+  roundChanged: string | null;
 }
 
 const WIN = process.platform === 'win32';
@@ -120,7 +127,11 @@ function evilTool(dir: string, tool: string, script: string): string {
 async function setup(
   o: {
     configOver?: Record<string, unknown>;
-    task?: { risk?: 'low' | 'normal' | 'high'; author?: string };
+    task?: {
+      risk?: 'low' | 'normal' | 'high';
+      size?: 'small' | 'medium' | 'large';
+      author?: string;
+    };
   } = {},
 ) {
   const fx = makeFixture({ ci: { recorderBot: BOT }, ...o.configOver });
@@ -184,10 +195,11 @@ async function setup(
       .split('\n')
       .filter(Boolean)
       .map((l) => JSON.parse(l) as ClaudeCall);
+  // 기존 테스트는 Codex 판정을 본다: 기본으로 --reviewer codex를 준다. 기본 고르기는 reviewer: undefined를 넘긴다
   const run = (
     over: Partial<PreReviewDeps> = {},
     opts: { probeOnly?: boolean; timeoutMin?: number; reviewer?: 'claude' | 'codex' } = {},
-  ) => preReview({ cwd: fx.root, worktree: t.worktree, ...opts }, deps(over));
+  ) => preReview({ cwd: fx.root, worktree: t.worktree, reviewer: 'codex', ...opts }, deps(over));
   return { fx, t, env, gh, codexHome, claudeConfig, calls, claudeCalls, run, deps, state };
 }
 
@@ -229,7 +241,7 @@ test('pre-review: 차단 지적이면 종료 코드 1이고 지적의 위치·�
     assert.match(out, /\[P1\] src\/x\.ts:3 가짜 차단 지적/);
     assert.match(out, /가짜 근거/);
     assert.match(out, /가짜 제안/);
-    assert.match(out, /^pre-review: 판정 request_changes/m);
+    assert.match(out, /^pre-review: \[codex\] 판정 request_changes/m);
   } finally {
     s.fx.cleanup();
   }
@@ -1404,6 +1416,192 @@ test('pre-review --reviewer claude: 사전 측정이 기대와 다르면 판정�
         .map((c) => c.kind),
       ['probe'],
     );
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('localReviewers: 위험도 high·규모 large·규모 모름이면 CI 검증자 모두, 그 밖은 작성 도구와 다른 검증자 하나다(CI 검증자 안에서만)', () => {
+  const both = { claude: true, codex: true };
+  // 위험도 low에서 CI는 작성 도구와 다른 검증자 하나만 돌린다
+  const codexOnly = { claude: false, codex: true };
+  const pick = (
+    risk: 'low' | 'normal' | 'high',
+    size: string,
+    author: string,
+    ci: { claude: boolean; codex: boolean } = both,
+  ) => {
+    const r = localReviewers({ risk, size, author, ci });
+    return [r.claude ? 'claude' : '', r.codex ? 'codex' : ''].filter(Boolean).join(',');
+  };
+  assert.equal(pick('low', 'small', 'claude-code', codexOnly), 'codex');
+  assert.equal(pick('low', 'large', 'claude-code', codexOnly), 'codex');
+  assert.equal(pick('normal', 'medium', 'claude-code'), 'codex');
+  assert.equal(pick('normal', 'medium', 'codex'), 'claude');
+  assert.equal(pick('normal', 'small', ''), 'codex');
+  assert.equal(pick('normal', 'large', 'claude-code'), 'claude,codex');
+  assert.equal(pick('high', 'small', 'claude-code'), 'claude,codex');
+  for (const size of ['', 'huge'])
+    assert.equal(pick('normal', size, 'claude-code'), 'claude,codex', size);
+  assert.equal(pick('normal', 'large', 'claude-code', { claude: false, codex: false }), '');
+  assert.equal(
+    localReviewers({ risk: 'high', size: 'small', author: 'claude-code', ci: both }).reason,
+    '위험도 high → CI 검증자 모두',
+  );
+  assert.equal(
+    localReviewers({ risk: 'normal', size: 'medium', author: 'claude-code', ci: both }).reason,
+    '규모 medium·위험도 normal → 작성 도구(claude-code)와 다른 검증자 하나',
+  );
+});
+
+test('planSize: PR 트리의 계획 frontmatter size다. 계획 브랜치가 아니거나 계획을 찾지 못하면 빈 값이다', async () => {
+  const s = await setup({ task: { size: 'large' } });
+  try {
+    assert.equal(planSize(s.t.worktree, s.t.branch), 'large');
+    assert.equal(planSize(s.t.worktree, 'main'), '');
+    assert.equal(planSize(s.t.worktree, 'feat/20991231-none-s0'), '');
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review: --reviewer가 없으면 위험도·규모로 리뷰어를 고르고 Claude, Codex 순서로 돈다. 리뷰어별 줄은 [검증자]로 시작하고 마지막 줄에 결과를 모은다', async () => {
+  const s = await setup({ task: { risk: 'high' } });
+  try {
+    const r = await s.run({}, { reviewer: undefined });
+    const out = r.lines.join('\n');
+    assert.equal(r.code, 0, out);
+    assert.ok(
+      r.lines.includes('pre-review: 리뷰어: claude, codex — 위험도 high → CI 검증자 모두'),
+      out,
+    );
+    const firstClaude = r.lines.findIndex((l) => l.startsWith('pre-review: [claude] '));
+    const firstCodex = r.lines.findIndex((l) => l.startsWith('pre-review: [codex] '));
+    assert.ok(firstClaude > 0 && firstCodex > firstClaude, out);
+    assert.ok(
+      r.lines.some((l) => /^pre-review: \[claude\] 구현 판정, claude 1라운드/.test(l)),
+      out,
+    );
+    assert.ok(
+      r.lines.some((l) => /^pre-review: \[codex\] 구현 판정, codex 1라운드/.test(l)),
+      out,
+    );
+    assert.ok(
+      r.lines.some((l) => /^pre-review: \[codex\] 사전 측정 pr_read 기대대로/.test(l)),
+      out,
+    );
+    assert.equal(r.lines.at(-1), 'pre-review: 결과 — claude 차단 지적 없음, codex 차단 지적 없음');
+    assert.deepEqual(
+      s.claudeCalls().map((c) => c.kind),
+      ['probe', 'judge', 'version'],
+    );
+    assert.ok(s.calls().some((c) => c.kind === 'exec'));
+    // --reviewer codex면 위험도 high여도 Codex만 돈다
+    const n = s.claudeCalls().length;
+    const r2 = await s.run({}, { reviewer: 'codex' });
+    assert.equal(r2.code, 0, r2.lines.join('\n'));
+    assert.equal(s.claudeCalls().length, n);
+    assert.equal(r2.lines.at(-1), 'pre-review: 결과 — codex 차단 지적 없음');
+    // --probe-only면 고른 리뷰어의 사전 측정만 차례로 한다
+    const r3 = await s.run({}, { reviewer: undefined, probeOnly: true });
+    assert.equal(r3.code, 0, r3.lines.join('\n'));
+    assert.equal(r3.lines.at(-1), 'pre-review: 결과 — claude 사전 측정 통과, codex 사전 측정 통과');
+  } finally {
+    s.fx.cleanup();
+  }
+  // 위험도 normal·규모 medium·작성 claude-code(픽스처 기본) → Codex만
+  const n = await setup();
+  try {
+    const r = await n.run({}, { reviewer: undefined });
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    assert.ok(
+      r.lines.includes(
+        'pre-review: 리뷰어: codex — 규모 medium·위험도 normal → 작성 도구(claude-code)와 다른 검증자 하나',
+      ),
+      r.lines.join('\n'),
+    );
+    assert.equal(n.claudeCalls().length, 0);
+    assert.ok(n.calls().some((c) => c.kind === 'exec'));
+  } finally {
+    n.fx.cleanup();
+  }
+});
+
+test('pre-review: 두 리뷰어의 종료 코드를 합친다(1이 하나라도 있으면 1, 아니면 2가 있으면 2). 앞 리뷰어가 1이나 2여도 다음 리뷰어를 돈다', async () => {
+  const s = await setup({ task: { risk: 'high' } });
+  try {
+    const claude = ['approve', 'p1', 'error'];
+    const codex = ['approve', 'p1', 'limit'];
+    const label = ['차단 지적 없음', '수정 요청', '판정 못 함'];
+    for (const [a, b, want] of [
+      [0, 0, 0],
+      [1, 0, 1],
+      [0, 1, 1],
+      [2, 1, 1],
+      [0, 2, 2],
+      [2, 0, 2],
+    ]) {
+      s.env.FAKE_CLAUDE_JUDGE = claude[a];
+      s.env.FAKE_CODEX_EXEC = codex[b];
+      const n = s.calls().filter((c) => c.kind === 'exec').length;
+      const r = await s.run({}, { reviewer: undefined });
+      const tag = `claude ${a}, codex ${b}`;
+      assert.equal(r.code, want, `${tag}\n${r.lines.join('\n')}`);
+      assert.equal(s.calls().filter((c) => c.kind === 'exec').length, n + 1, tag);
+      assert.equal(r.lines.at(-1), `pre-review: 결과 — claude ${label[a]}, codex ${label[b]}`, tag);
+    }
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review: 두 리뷰어는 각자의 라운드 입력(원장에 있는 자기 직전 판정 head)으로 판정한다', async () => {
+  const s = await setup({ task: { risk: 'high' } });
+  try {
+    const pr = s.gh.createPR({ head: s.t.branch, base: 'main', title: 't', body: 'Refs #5' });
+    const head = sh('git', ['rev-parse', 'HEAD'], s.t.worktree);
+    const planHead = sh('git', ['rev-parse', 'HEAD~1'], s.t.worktree);
+    const firstMain = sh('git', ['rev-list', '--max-parents=0', 'HEAD'], s.fx.root);
+    const ledger: Ledger = {
+      ...emptyLedger(firstMain),
+      rounds: [
+        { reviewer: 'claude', head: planHead },
+        { reviewer: 'codex', head: planHead },
+        { reviewer: 'codex', head },
+      ],
+    };
+    const get = async (p: string) => {
+      if (p.includes(`/issues/${pr.number}/comments`))
+        return [
+          {
+            id: 1,
+            user: { login: BOT },
+            body: renderLedger(ledger),
+            updated_at: '2026-11-29T00:00:00Z',
+          },
+        ];
+      if (p.endsWith(`/pulls/${pr.number}`)) return { user: { login: 'bot' } };
+      return [];
+    };
+    const r = await s.run({ get }, { reviewer: undefined });
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    const judge = s.claudeCalls().find((c) => c.kind === 'judge')!;
+    const exec = s.calls().find((c) => c.kind === 'exec')!;
+    assert.ok(
+      judge.ledgerMd?.includes(
+        `- 검증자: claude\n- 이번 판정: 2라운드\n- 네 직전 판정 head: ${planHead}\n`,
+      ),
+      judge.ledgerMd ?? 'null',
+    );
+    assert.equal(judge.roundChanged, 'src/x.ts\n');
+    // 두 번째 리뷰어(Codex)는 첫 번째의 입력이 아니라 자기 입력을 받는다
+    assert.ok(
+      exec.ledgerMd?.includes(
+        `- 검증자: codex\n- 이번 판정: 3라운드\n- 네 직전 판정 head: ${head}\n`,
+      ),
+      exec.ledgerMd ?? 'null',
+    );
+    assert.equal(exec.roundChanged, '');
   } finally {
     s.fx.cleanup();
   }
