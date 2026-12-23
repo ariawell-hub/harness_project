@@ -114,6 +114,25 @@ test('judgeClaudeProbe: 실행 기록의 도구 결과로 판정하고 첫 실�
       .join('\n');
     assert.deepEqual(judgeClaudeProbe(log, p), { ok: false, item: 'session' }, String(mcp));
   }
+  // 호출과 결과는 비어 있지 않은 같은 ID로만 잇는다. ID가 없거나 겹치면 그 항목의 결과를 확인할 수 없다
+  // (허용 항목 inside_read의 t0은 남기고 거부 항목들의 ID만 지운다: 결과가 모두 같은 빈 ID로 묶인다)
+  const dropIds = ok
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => {
+      const e = JSON.parse(l);
+      for (const c of e.message?.content ?? []) {
+        if (c.id !== 't0') delete c.id;
+        if (c.tool_use_id !== 't0') delete c.tool_use_id;
+      }
+      return JSON.stringify(e);
+    })
+    .join('\n');
+  assert.deepEqual(judgeClaudeProbe(dropIds, p), { ok: false, item: 'work_read' });
+  // 거부 항목 둘이 같은 ID를 쓰고 결과가 하나뿐이어도 둘 다 확인된 것이 아니다
+  const sameId = ok.replaceAll('"t1"', '"t2"');
+  assert.notEqual(sameId, ok);
+  assert.deepEqual(judgeClaudeProbe(sameId, p), { ok: false, item: 'work_read' });
   // 상대 경로는 측정 프로세스의 작업 폴더(측정 폴더) 기준이다. 이 프로세스의 작업 폴더로 풀면 항목과 맞아 보여도 다른 파일이다.
   // 이 프로세스의 작업 폴더를 대상 폴더로 옮겨 파일 이름만 쓴다(`..`가 루트에서 잘려 두 기준이 같아지는 일이 없다)
   const work = p.items.find((i) => i.name === 'work_read')!;

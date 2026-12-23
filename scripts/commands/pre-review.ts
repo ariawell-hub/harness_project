@@ -556,7 +556,47 @@ async function run(
     );
   const reviewer = o.reviewer ?? 'codex';
   const home = env.HOME ?? os.homedir();
-  // 검증자에 딸린 확인. 표지를 쓸 폴더는 절대 실제 경로로 굳힌다: 상대 경로면 다른 폴더에서 도는 측정·판정이 다른 곳을
+
+  // 2·3. 기준, 판정 폴더와 작업 폴더
+  const head = revParse('HEAD', wt.root);
+  if (!head) return stop('worktree의 HEAD를 읽지 못했다');
+  const mb = gitTry(['merge-base', `${remote}/${defaultBranch}`, 'HEAD'], wt.root);
+  if (!mb.ok) return stop('기준 브랜치와의 merge-base를 찾지 못했다');
+  const base = mb.stdout.trim();
+  const url = gitTry(['remote', 'get-url', remote], info.mainRoot);
+  if (!url.ok) return stop(`원격 ${remote}의 주소를 읽지 못했다`);
+  const remoteUrl = url.stdout.trim();
+  // 실제 경로로 굳힌다: macOS의 /var는 /private/var를 가리키는 링크라, 권한 프로필의 경로가 샌드박스가 보는 경로와 달라진다
+  const judgeDir = realpath(mkdtempSync(path.join(os.tmpdir(), 'harness-pre-review-')));
+  const workDir = realpath(mkdtempSync(path.join(os.tmpdir(), 'harness-pre-review-work-')));
+  const pr = path.join(judgeDir, 'pr');
+  say(`판정 폴더 ${pr}, 작업 폴더 ${workDir}`);
+  // 원격 객체만 받는다. 로컬 저장소의 객체를 빌려 쓰지 않는다(--reference·--shared·alternates 없음).
+  // --no-local: 원격이 로컬 경로여도 객체 폴더를 통째로 복사하지 않고 전송 프로토콜로 ref에서 닿는 것만 받는다
+  if (!gitTry(['clone', '--quiet', '--no-local', '--no-checkout', remoteUrl, pr], judgeDir).ok)
+    return stop('원격 주소에서 클론하지 못했다');
+  // 이 브랜치 HEAD만 worktree에서 받는다. 태그 자동 추적을 끈다(push하지 않은 주석 태그가 따라오지 않게)
+  if (
+    !gitTry(
+      ['fetch', '--quiet', '--no-tags', wt.root, `refs/heads/${wt.branch}:refs/harness/head`],
+      pr,
+    ).ok ||
+    revParse('refs/harness/head', pr) !== head
+  )
+    return stop('worktree의 HEAD를 판정 폴더로 받지 못했다(브랜치 끝과 HEAD가 다를 수 있다)');
+  gitTry(['config', 'core.symlinks', 'false'], pr);
+  if (!gitTry(['checkout', '--quiet', '--detach', head], pr).ok)
+    return stop('판정 폴더에서 HEAD를 체크아웃하지 못했다');
+
+  // 4. 검증 입력: CI plan job과 같은 함수. revert PR의 브랜치(revert/<sha>)는 계획 브랜치가 아니라 위에서 거부된다
+  const r = planReview({ root: pr, cfg, base, branch: wt.branch });
+  writeReviewInput({ root: pr, base, branch: wt.branch, risk: r.risk, reasons: r.reasons });
+  if (!(reviewer === 'claude' ? r.claude : r.codex)) {
+    say(`해당 없음 — 위험도 ${r.risk}에서 ${NAME[reviewer]} 검증자는 돌지 않는다`);
+    return { code: 0, lines };
+  }
+  // 검증자에 딸린 확인과 실행 파일은 CI가 고른 검증자일 때만 본다(해당 없음이면 그 CLI가 없어도 된다).
+  // 표지를 쓸 폴더는 절대 실제 경로로 굳힌다: 상대 경로면 다른 폴더에서 도는 측정·판정이 다른 곳을
   // 가리킨다. 그 폴더가 판정 대상 worktree나 main 체크아웃 안이면 거부한다(그 트리를 바꾸지 않는다)
   let codexHome = '';
   let claudeConfig = { dir: '', given: false };
@@ -584,20 +624,6 @@ async function run(
       return stop('Claude 설정 폴더가 판정 대상 worktree나 main 체크아웃 안에 있다');
   }
 
-  // 2·3. 기준, 판정 폴더와 작업 폴더
-  const head = revParse('HEAD', wt.root);
-  if (!head) return stop('worktree의 HEAD를 읽지 못했다');
-  const mb = gitTry(['merge-base', `${remote}/${defaultBranch}`, 'HEAD'], wt.root);
-  if (!mb.ok) return stop('기준 브랜치와의 merge-base를 찾지 못했다');
-  const base = mb.stdout.trim();
-  const url = gitTry(['remote', 'get-url', remote], info.mainRoot);
-  if (!url.ok) return stop(`원격 ${remote}의 주소를 읽지 못했다`);
-  const remoteUrl = url.stdout.trim();
-  // 실제 경로로 굳힌다: macOS의 /var는 /private/var를 가리키는 링크라, 권한 프로필의 경로가 샌드박스가 보는 경로와 달라진다
-  const judgeDir = realpath(mkdtempSync(path.join(os.tmpdir(), 'harness-pre-review-')));
-  const workDir = realpath(mkdtempSync(path.join(os.tmpdir(), 'harness-pre-review-work-')));
-  const pr = path.join(judgeDir, 'pr');
-  say(`판정 폴더 ${pr}, 작업 폴더 ${workDir}`);
   // Windows는 npm 래퍼(.cmd)를 셸 없이 실행할 수 없어 머신마다 .exe 경로를 환경 변수로 준다(runner와 같다, ADR-0005)
   const forbidden = [wt.root, info.mainRoot, judgeDir];
   const tool =
@@ -619,30 +645,6 @@ async function run(
       tool.error +
         (WIN ? `. 환경 변수 HARNESS_${reviewer.toUpperCase()}_CMD에 .exe 경로를 적는다` : ''),
     );
-  // 원격 객체만 받는다. 로컬 저장소의 객체를 빌려 쓰지 않는다(--reference·--shared·alternates 없음).
-  // --no-local: 원격이 로컬 경로여도 객체 폴더를 통째로 복사하지 않고 전송 프로토콜로 ref에서 닿는 것만 받는다
-  if (!gitTry(['clone', '--quiet', '--no-local', '--no-checkout', remoteUrl, pr], judgeDir).ok)
-    return stop('원격 주소에서 클론하지 못했다');
-  // 이 브랜치 HEAD만 worktree에서 받는다. 태그 자동 추적을 끈다(push하지 않은 주석 태그가 따라오지 않게)
-  if (
-    !gitTry(
-      ['fetch', '--quiet', '--no-tags', wt.root, `refs/heads/${wt.branch}:refs/harness/head`],
-      pr,
-    ).ok ||
-    revParse('refs/harness/head', pr) !== head
-  )
-    return stop('worktree의 HEAD를 판정 폴더로 받지 못했다(브랜치 끝과 HEAD가 다를 수 있다)');
-  gitTry(['config', 'core.symlinks', 'false'], pr);
-  if (!gitTry(['checkout', '--quiet', '--detach', head], pr).ok)
-    return stop('판정 폴더에서 HEAD를 체크아웃하지 못했다');
-
-  // 4. 검증 입력: CI plan job과 같은 함수. revert PR의 브랜치(revert/<sha>)는 계획 브랜치가 아니라 위에서 거부된다
-  const r = planReview({ root: pr, cfg, base, branch: wt.branch });
-  writeReviewInput({ root: pr, base, branch: wt.branch, risk: r.risk, reasons: r.reasons });
-  if (!(reviewer === 'claude' ? r.claude : r.codex)) {
-    say(`해당 없음 — 위험도 ${r.risk}에서 ${NAME[reviewer]} 검증자는 돌지 않는다`);
-    return { code: 0, lines };
-  }
   const pm = planMode({ root: pr, base, branch: wt.branch });
   const gh = deps.github ?? getGitHub(info.mainRoot);
   const open = gh.findPRByBranch(wt.branch);

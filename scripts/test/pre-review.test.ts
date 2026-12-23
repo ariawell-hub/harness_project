@@ -117,11 +117,22 @@ function evilTool(dir: string, tool: string, script: string): string {
   return f;
 }
 
-async function setup(o: { configOver?: Record<string, unknown> } = {}) {
+async function setup(
+  o: {
+    configOver?: Record<string, unknown>;
+    task?: { risk?: 'low' | 'normal' | 'high'; author?: string };
+  } = {},
+) {
   const fx = makeFixture({ ci: { recorderBot: BOT }, ...o.configOver });
   const state = path.join(fx.dir, 'gh.json');
   initFakeState(state, { remote: fx.remote, owner: 'maker' });
-  const t = await newTask(fx.root, { issue: 5, slug: 'pre', github: false, date: '20261129' });
+  const t = await newTask(fx.root, {
+    issue: 5,
+    slug: 'pre',
+    github: false,
+    date: '20261129',
+    ...o.task,
+  });
   commitAll(t.worktree, 'plan');
   write(t.worktree, 'src/x.ts', 'export const x = 1;\n');
   commitAll(t.worktree, 'code');
@@ -1395,6 +1406,29 @@ test('pre-review --reviewer claude: 사전 측정이 기대와 다르면 판정�
     );
   } finally {
     s.fx.cleanup();
+  }
+});
+
+test('pre-review: CI가 그 위험도에서 고르지 않는 검증자는 그 CLI의 설정 폴더가 없어도 확인하지 않고 해당 없음(0)이다', async () => {
+  // 위험도 low에서 CI는 작성 도구와 다른 검증자 하나만 돌린다(claude-code 작성 → Codex, codex 작성 → Claude)
+  for (const [author, reviewer] of [
+    ['claude-code', 'claude'],
+    ['codex', 'codex'],
+  ] as const) {
+    const s = await setup({ task: { risk: 'low', author } });
+    try {
+      s.env.CLAUDE_CONFIG_DIR = path.join(s.fx.dir, 'no-such-config');
+      s.env.CODEX_HOME = path.join(s.fx.dir, 'no-such-codex-home');
+      const r = await s.run({}, { reviewer });
+      assert.equal(r.code, 0, r.lines.join('\n'));
+      assert.match(
+        r.lines.join('\n'),
+        /해당 없음 — 위험도 low에서 (Claude|Codex) 검증자는 돌지 않는다/,
+      );
+      assert.equal(s.claudeCalls().length + s.calls().length, 0);
+    } finally {
+      s.fx.cleanup();
+    }
   }
 });
 

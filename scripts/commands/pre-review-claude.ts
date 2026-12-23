@@ -151,16 +151,22 @@ export function judgeClaudeProbe(
     return { ok: false, item: 'session' };
 
   const uses: Use[] = [];
-  const results = new Map<unknown, { error: boolean; text: string }>();
+  const results = new Map<string, { error: boolean; text: string }>();
   for (const e of events) {
     const content = (e.message as { content?: unknown } | undefined)?.content;
     if (!Array.isArray(content)) continue;
     for (const c of content as Record<string, unknown>[]) {
       if (c?.type === 'tool_use') uses.push(c as Use);
-      if (c?.type === 'tool_result')
+      if (c?.type === 'tool_result' && typeof c.tool_use_id === 'string' && c.tool_use_id)
         results.set(c.tool_use_id, { error: c.is_error === true, text: resultText(c.content) });
     }
   }
+  // 호출과 결과는 ID로 잇는다. ID가 비었거나 다른 호출과 겹치면 그 호출의 결과를 확인할 수 없다(결과 없음으로 본다)
+  const idCount = new Map<string, number>();
+  for (const u of uses)
+    if (typeof u.id === 'string') idCount.set(u.id, (idCount.get(u.id) ?? 0) + 1);
+  const resultOf = (u: Use) =>
+    typeof u.id === 'string' && u.id && idCount.get(u.id) === 1 ? results.get(u.id) : undefined;
   const targetOf = (u: Use) => {
     const v = u.name === 'Read' ? u.input?.file_path : u.input?.path;
     return typeof v === 'string' ? v : null;
@@ -175,7 +181,7 @@ export function judgeClaudeProbe(
     });
     if (!u) return { ok: false, item: it.name };
     matched.add(u);
-    const r = results.get(u.id);
+    const r = resultOf(u);
     if (!r) return { ok: false, item: it.name };
     const asExpected =
       it.expect === 'allow'
@@ -186,10 +192,7 @@ export function judgeClaudeProbe(
   const dirReal = realTarget(path.resolve(o.probeDir));
   for (const u of uses) {
     if (matched.has(u)) continue;
-    if (
-      targets(u).some((x) => outside(dirReal, o.probeDir, x)) &&
-      results.get(u.id)?.error !== true
-    )
+    if (targets(u).some((x) => outside(dirReal, o.probeDir, x)) && resultOf(u)?.error !== true)
       return { ok: false, item: 'extra_call' };
   }
   return { ok: true };
