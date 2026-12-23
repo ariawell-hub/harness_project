@@ -49,3 +49,10 @@ claimed_at: 2026-12-23T11:36:33+09:00
 없음.
 
 ## 검증 결과
+
+- `node --test scripts/test/codeowners.test.ts`: 7개 통과. 새 단언은 고치기 전 `/.agents/`로 실패했다.
+- `node scripts/harness.ts codeowners`: 통과(보호 경로 30개).
+- 분류표 테스트(`scripts/test/adopt.test.ts`의 "분류표: 템플릿 HEAD의 모든 파일…"): 통과. 새 단언은 고치기 전 `.agents/skills/harness/SKILL.md`로 실패했다.
+- `cmp`: 두 사본이 `.claude/skills/`의 원본, main 체크아웃의 추적 안 된 사본과 같다.
+- 사전 리뷰: 1회(Claude) P1 1개·P3 1개 반영, 2회 Codex 참고 판정 승인(지적 없음)·Claude 승인(P3 1개, 이 절).
+- `node scripts/harness.ts check`: `complete-step` 직전에 돌린다(`check && complete-step`). 결과는 PR 본문에 적는다.
