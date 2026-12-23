@@ -1,5 +1,6 @@
-// pre-review: push 전에 CI의 판정과 같은 판정을 로컬에서 먼저 받는다(ADR-0008 A2, Issue #278 step0). 검증자는 Codex(기본)나
-// Claude다(Issue #321 step0, Claude 쪽은 pre-review-claude.ts).
+// pre-review: push 전에 CI의 판정과 같은 판정을 로컬에서 먼저 받는다(ADR-0008 A2, Issue #278 step0). 검증자는 Claude와
+// Codex다(Issue #321, Claude 쪽은 pre-review-claude.ts). --reviewer를 주지 않으면 위험도·규모로 고르고(localReviewers),
+// 주면 그 검증자만 돈다.
 //   main 체크아웃에서: node scripts/harness.ts pre-review --worktree <worktree 경로> [--reviewer claude|codex] [--timeout-min <분>] [--probe-only]
 // 신뢰 경계는 CI와 같다: 실행하는 코드와 설정은 main 정의이고, worktree(PR)는 데이터다.
 // 판정 폴더는 원격 주소에서 클론하고 그 브랜치의 HEAD만 worktree에서 받는다(다른 로컬 브랜치의 객체가 보이지 않는다).
@@ -32,7 +33,7 @@ import { planMode } from '../ci/plan-hash.ts';
 import { writeRebuttalInput, type Rebuttal } from '../ci/rebuttal.ts';
 import { reviewLogLines } from '../ci/record.ts';
 import { validateVerdict, verdictStatus } from '../ci/verdict.ts';
-import { writeReviewInput } from '../ci/review-input.ts';
+import { REVIEW_DIR, writeReviewInput } from '../ci/review-input.ts';
 import { planReview, reviewersFor } from '../ci/review-plan.ts';
 import { pinnedPrompt, promptFiles, writeRoundInput } from '../ci/review-round.ts';
 import type { Ledger } from '../ci/ledger.ts';
@@ -62,7 +63,7 @@ export interface PreReviewOptions {
   worktree: string;
   timeoutMin?: number;
   probeOnly?: boolean;
-  /** 판정할 검증자. 기본은 codex */
+  /** 판정할 검증자. 주지 않으면 위험도·규모로 하나나 둘을 고른다(localReviewers) */
   reviewer?: 'claude' | 'codex';
 }
 
@@ -678,6 +679,9 @@ async function run(
 
 type ReviewerName = NonNullable<PreReviewOptions['reviewer']>;
 
+/** writeRoundInput이 지우고 다시 쓰는 라운드 입력 파일(scripts/ci/review-round.ts) */
+const ROUND_FILES = ['ledger.md', 'round-changed.txt', 'round-diff.patch', 'round-main.txt'];
+
 /** 리뷰어를 도는 순서 */
 const REVIEWER_ORDER: ReviewerName[] = ['claude', 'codex'];
 
@@ -812,7 +816,9 @@ function runReviewer(s: Shared, reviewer: ReviewerName): number {
         tool.error +
           (WIN ? `. 환경 변수 HARNESS_${reviewer.toUpperCase()}_CMD에 .exe 경로를 적는다` : ''),
       );
-    // 라운드 입력은 이 검증자의 원장 기록으로 다시 쓴다(앞 리뷰어의 입력을 지운다)
+    // 라운드 입력은 이 검증자의 원장 기록으로 다시 쓴다(앞 리뷰어의 입력을 지운다). writeRoundInput은 rmSync로 지우므로
+    // 앞 리뷰어가 쓴 파일은 removeFile로 먼저 지운다(removeFile의 주석. 목록은 writeRoundInput과 같다)
+    for (const name of ROUND_FILES) removeFile(path.join(s.pr, REVIEW_DIR, name));
     const round = writeRoundInput({ root: s.pr, ledger: s.ledger, reviewer, base: s.base });
     say(
       `${s.mode === 'plan' ? '계획 검증' : '구현 판정'}, ${reviewer} ${round.round}라운드, 위험도 ${s.risk}`,
@@ -1116,7 +1122,11 @@ function finish(
   const checked = validateVerdict(raw);
   if (!checked.ok) return stop(`판정 형식 오류: ${checked.reason}`);
   const verdict = checked.value;
-  for (const l of reviewLogLines(verdict)) lines.push(l.replace(/^record-review:/, c.prefix));
+  // 판정 줄의 record-review:를 리뷰어 접두어로 바꾸고, 그 뒤 지적 줄(들여 쓴 줄)에도 접두어를 붙인다
+  for (const l of reviewLogLines(verdict))
+    lines.push(
+      l.startsWith('record-review:') ? l.replace(/^record-review:/, c.prefix) : c.prefix + l,
+    );
   const version = spawnSync(c.exe, [...prefixArgs, '--version'], {
     encoding: 'utf8',
     env,

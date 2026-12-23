@@ -231,16 +231,16 @@ test('pre-review: 승인이면 종료 코드 0이고 pre-review-codex.json에 HE
   }
 });
 
-test('pre-review: 차단 지적이면 종료 코드 1이고 지적의 위치·제목·근거·제안 줄을 낸다', async () => {
+test('pre-review: 차단 지적이면 종료 코드 1이고 지적의 위치·제목·근거·제안 줄을 낸다. 지적 줄도 [검증자] 접두어로 시작한다', async () => {
   const s = await setup();
   try {
     s.env.FAKE_CODEX_EXEC = 'p1';
     const r = await s.run();
     assert.equal(r.code, 1);
     const out = r.lines.join('\n');
-    assert.match(out, /\[P1\] src\/x\.ts:3 가짜 차단 지적/);
-    assert.match(out, /가짜 근거/);
-    assert.match(out, /가짜 제안/);
+    assert.match(out, /^pre-review: \[codex\] {2}\[P1\] src\/x\.ts:3 가짜 차단 지적$/m);
+    assert.match(out, /^pre-review: \[codex\] {4}근거: 가짜 근거$/m);
+    assert.match(out, /^pre-review: \[codex\] {4}제안: 가짜 제안$/m);
     assert.match(out, /^pre-review: \[codex\] 판정 request_changes/m);
   } finally {
     s.fx.cleanup();
