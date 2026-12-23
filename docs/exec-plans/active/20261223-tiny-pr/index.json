@@ -1,0 +1,15 @@
+{
+  "plan": "20261223-tiny-pr",
+  "steps": [
+    {
+      "step": 0,
+      "name": "tiny-judge",
+      "status": "pending"
+    },
+    {
+      "step": 1,
+      "name": "docs-inert",
+      "status": "pending"
+    }
+  ]
+}
