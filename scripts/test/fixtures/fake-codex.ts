@@ -5,7 +5,7 @@
 //                       | exit:<n>:<명령 조각>(그 조각이 든 명령만 종료 코드 n, 나머지는 ok)
 //   FAKE_CODEX_EXEC: approve(기본) | p1 | open(새 지적 없이 앞선 지적 F1이 열림) | limit | bad | sleep
 //                    | tool:<이름>[,<이름>](승인 앞에 그 도구의 tool_call 항목을 남긴다)
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const args = process.argv.slice(2);
@@ -71,7 +71,18 @@ if (args[0] === 'sandbox') {
 
 if (args[0] === 'exec') {
   const stdin = readFileSync(0, 'utf8');
-  log({ kind: 'exec', stdin, codexHome: process.env.CODEX_HOME ?? '' });
+  // 판정 때 판정 폴더(작업 폴더)에 있던 라운드 입력(없으면 null)
+  const round = (f: string) => {
+    const p = path.join('.harness-review', f);
+    return existsSync(p) ? readFileSync(p, 'utf8') : null;
+  };
+  log({
+    kind: 'exec',
+    stdin,
+    codexHome: process.env.CODEX_HOME ?? '',
+    ledgerMd: round('ledger.md'),
+    roundChanged: round('round-changed.txt'),
+  });
   const mode = process.env.FAKE_CODEX_EXEC ?? 'approve';
   const last = valueOf('-o');
   const event = (o: unknown) => process.stdout.write(JSON.stringify(o) + '\n');

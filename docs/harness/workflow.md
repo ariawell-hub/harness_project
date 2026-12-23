@@ -147,12 +147,15 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
   - 지적 대응, 뒤처짐 갱신(`origin/main` 병합), 본문 수정이 겹치면 한 push로 끝낸다.
   - 올리기 전에 위험도를 확인한다. `harness.config.json`의 판정 관련 키(`commands` 포함)를 바꾸면 구축 단계에서도 위험도 높음이라 초안으로 올려야 한다. 잘못 올리면 되돌리고 다시 판정받는 라운드가 생긴다.
   - Actions나 검증자가 멈춘 것을 알면(사용량 소진, 사용 한도) 풀릴 때까지 올리지 않는다. 판정 없는 실행이 돌고 나중에 다시 실행해야 한다.
-- **push 전 사전 리뷰**: 대화 세션은 판정 라운드가 되는 push 전에 CI와 같은 Codex 판정을 로컬에서 먼저 받는다(ADR-0008 A2). main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <worktree 경로>`를 부른다. worktree의 진입점은 PR 코드라 쓰지 않는다(명령도 거부한다). main 체크아웃이 `origin/main`과 다르면 거부하므로 먼저 `start`로 당긴다.
+- **push 전 사전 리뷰**: 대화 세션은 판정 라운드가 되는 push 전에 CI와 같은 Claude·Codex 판정을 로컬에서 먼저 받는다(ADR-0008 A2). main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <worktree 경로>`를 부른다. worktree의 진입점은 PR 코드라 쓰지 않는다(명령도 거부한다). main 체크아웃이 `origin/main`과 다르면 거부하므로 먼저 `start`로 당긴다.
   - 언제: 계획만 담은 head(계획 검증, 4.1절), 구현 head, 지적 대응을 올리기 전이다. 기록만 바꾸는 push와 `origin/main` 병합 갱신에는 돌리지 않는다. runner는 아직 돌리지 않는다(Issue #317).
-  - Windows에서는 Codex의 `.exe` 경로를 머신별 환경 변수 `HARNESS_CODEX_CMD`로 준다(npm 설치본의 `codex.cmd`는 셸 없이 실행할 수 없다, [ADR-0005](../decisions/ADR-0005-windows-native.md)). 샌드박스는 `mxc`이고 사전 측정은 Windows PowerShell로 한다.
+  - 리뷰어: 위험도 high나 규모 large(계획 frontmatter `size`. 모르면 large로 본다)면 CI가 판정하는 검증자 모두, 그 밖은 작성 도구와 다른 검증자 하나다(CI의 위험도 낮음 규칙). CI가 그 위험도에서 돌리지 않는 검증자는 고르지 않는다. 명령이 `리뷰어: <이름들> — <이유>`로 고른 리뷰어를 알려 준다. 둘이면 Claude, Codex 순서로 돌고, 앞 리뷰어의 결과와 관계없이 다음 리뷰어도 돈다. 리뷰어별 줄은 `pre-review: [<검증자>]`로 시작한다.
+  - Windows에서는 Codex의 `.exe` 경로를 머신별 환경 변수 `HARNESS_CODEX_CMD`로 준다(npm 설치본의 `codex.cmd`는 셸 없이 실행할 수 없다, [ADR-0005](../decisions/ADR-0005-windows-native.md)). 샌드박스는 `mxc`이고 사전 측정은 Windows PowerShell로 한다. Claude도 `.exe` 경로를 `HARNESS_CLAUDE_CMD`로 줄 수 있다(없으면 설정의 `agents.claude.cmd`, 그다음 `PATH`의 `claude`).
+  - Claude 판정은 CI와 같은 `--restricted`와 읽기 도구(Read·Grep·Glob)로 판정 폴더에서 돈다. 판정 전 사전 측정으로 작은 모델을 한 번 부른다(`--probe-only`도 부른다).
   - 커밋한 HEAD만 본다. 먼저 커밋하고, 구현 head는 `complete-step` 전에 돌린다(완료 커밋 뒤에 코드를 고치면 step을 되돌려야 한다, 4절).
-  - 종료 코드 1이면 차단 지적을 고치고 다시 돌린다. 사전 리뷰는 push 하나에 3회까지다. 3회 뒤에도 남은 지적은 진행 로그에 적고 올린다.
-  - 종료 코드 2가 사용 한도면 한도가 풀릴 때까지 올리지 않는다. CI 판정도 같은 한도라 판정 없이 끝난다(위 "검증자가 멈춘 것을 알면"). 종료 코드 2가 그 밖의 이유(사전 측정 실패 등)면 사전 리뷰 없이 올리고 진행 로그에 이유를 적는다.
+  - 종료 코드는 리뷰어별 결과를 합친다. 한 리뷰어라도 1이면 1, 아니면 한 리뷰어라도 2면 2, 모두 0이면 0이다. 마지막 줄에 리뷰어별 결과가 있다(예: `pre-review: 결과 — claude 차단 지적 없음, codex 수정 요청`).
+  - 종료 코드 1이면 차단 지적을 고치고 다시 돌린다. 사전 리뷰는 push 하나에 3회까지다. 명령 한 번을 1회로 센다(리뷰어가 둘이어도 1회). 3회 뒤에도 남은 지적은 진행 로그에 적고 올린다. 한 리뷰어만 다시 볼 때(다른 리뷰어는 지적이 없었거나 판정하지 못했을 때)는 `--reviewer <claude|codex>`로 그 리뷰어만 돌린다.
+  - 리뷰어의 종료 코드 2가 사용 한도면 한도가 풀릴 때까지 올리지 않는다. CI 판정도 같은 한도라 판정 없이 끝난다(위 "검증자가 멈춘 것을 알면"). 종료 코드 2가 그 밖의 이유(사전 측정 실패 등)면 사전 리뷰 없이 올리고 진행 로그에 이유를 적는다.
   - 진행 로그에 `사전 리뷰 <n>회: 차단 지적 <m>개 고침[, 남은 지적 …]` 한 줄을 남긴다.
   - 사전 리뷰는 참고다. 병합 판단에는 CI 판정만 쓴다. 사전 리뷰의 지적에 반박하지 않는다(반박은 CI 원장의 지적에만 쓴다, 8절). 틀렸다고 보면 고치지 않고 올린다.
 - `gh pr merge --auto --squash`로 자동 병합을 켠다. 필수 체크가 통과하면 GitHub이 병합한다.
@@ -220,7 +223,7 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
   - 지적 본문(근거·제안)은 판정 실행의 `record` job 로그(`record-review:` 줄)에서 본다. runner도 같은 줄을 읽어 지적 대응 세션에 데이터로 넘긴다. 실행은 PR head 커밋 상태의 링크로 찾는다(`workflow_run` 실행은 브랜치가 `main`으로 표시된다). P0·P1을 고쳐 push하면 `check` 통과 뒤 다시 판정한다.
   - `error`(판정 없음)는 검증자 장애다. 판정 job 로그의 오류 문구를 보고, 인증·한도 문제면 제작자에게 알린다. 다른 검증자로 대신하지 않는다.
   - **승인 이어받기**: PR을 `origin/main` 병합으로 갱신했을 때, 변경이 그대로면(patch-id 같음, PR 파일이 바이트 단위로 같음, main에서 바뀐 파일과 겹치지 않음) 판정 없이 `이어받음 <sha>`가 기록된다. 위험도 높음도 같다(ADR-0008 F4). 그 밖의 경우는 다시 판정한다.
-  - 로컬 사전 점검: Codex 판정은 push 전에 `pre-review`로 먼저 받는다(위 "push 전 사전 리뷰"). Claude 판정의 지적도 미리 보려면 worktree에서 `review-plan`으로 입력 폴더(`.harness-review/`)를 만든 뒤 `judge-claude.yml`의 판정 단계와 같은 인자로 `claude -p`를 돌린다. 병합 판단에는 CI 결과만 쓴다.
+  - 로컬 사전 점검: Claude·Codex 판정은 push 전에 `pre-review`로 먼저 받는다(위 "push 전 사전 리뷰"). 병합 판단에는 CI 결과만 쓴다.
 - 무관한 검사 실패는 별도 PR로 먼저 고친다. flaky 테스트는 같은 커밋에서 한 번만 재실행하고, 통과하면 TD로 등록한 뒤 격리한다.
 
 ```ts

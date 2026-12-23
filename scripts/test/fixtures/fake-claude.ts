@@ -5,7 +5,7 @@
 //                      | mcp(init에 MCP 서버) | extra[:glob|:grep|:link|:deep](항목 밖에서 밖을 읽는 호출이 성공)
 //                      | crash(종료 코드 없이 죽는다)
 //   FAKE_CLAUDE_JUDGE: approve(기본) | p1 | error(실행 오류) | outside(판정 폴더 밖 읽기가 성공) | none(판정 없음) | sleep
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 const args = process.argv.slice(2);
@@ -17,6 +17,11 @@ const prompt = valueOf('-p') ?? '';
 const kind =
   args[0] === '--version' ? 'version' : args.includes('--json-schema') ? 'judge' : 'probe';
 const f = process.env.FAKE_CLAUDE_LOG;
+// 판정 때 작업 폴더(판정 폴더)에 있던 라운드 입력(없으면 null)
+const round = (name: string) => {
+  const p = path.join('.harness-review', name);
+  return existsSync(p) ? readFileSync(p, 'utf8') : null;
+};
 if (f)
   appendFileSync(
     f,
@@ -28,6 +33,8 @@ if (f)
       prompt,
       autoMemory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? null,
       configDir: process.env.CLAUDE_CONFIG_DIR ?? null,
+      ledgerMd: kind === 'judge' ? round('ledger.md') : null,
+      roundChanged: kind === 'judge' ? round('round-changed.txt') : null,
     }) + '\n',
   );
 
