@@ -19,7 +19,7 @@
 - 이 리포 설정 테스트에 셋을 단언한다.
   - 훑기가 찾은 리포의 `lab/`·`docs/` 파일은 건너뛰기 대상(`testInert`)이 아니다. 훑기가 헛돌지 않는 것도 단언한다(`docs/QUALITY_SCORE.md`를 찾는다).
   - `git ls-files`의 리포 파일 가운데 건너뛰기 대상이고 `lab/` 밖인 것은 `classify`가 `'skip'`이다(대상 리포로 복사·병합·생성되는 템플릿 파일이 아니다). `lab/**`는 위 훑기가 지킨다.
-  - `scripts/test/`의 어떤 줄에도 `HARNESS_ROOT`와 `'README.md'`가 함께 있지 않다(테스트가 이 리포의 루트 `README.md`를 읽지 않는다).
+  - 테스트가 이 리포의 루트 `README.md`를 읽지 않는다: `scripts/test/`의 파일 가운데 따옴표(종류 무관) 안의 `README.md`(앞에 폴더가 없는 것)와 `HARNESS_ROOT`를 함께 쓰는 파일은 테스트에 둔 허용 목록에 있어야 한다. 목록의 파일마다 `README.md`가 픽스처 이름일 뿐인 이유를 주석으로 적고, 그 파일을 직접 읽어 확인한다(지금 후보: `adopt.test.ts`, `adopt-docs.test.ts`, `guard.test.ts`, `pr-size.test.ts`). 목록 밖 파일이 둘을 함께 쓰면 실패한다.
 - 지금 설정(`docs/exec-plans/active/**`, `docs/exec-plans/completed/**`, `lab/**`)에서 세 단언이 통과하는지 먼저 확인한다.
 
 ### 2. 설정 (`harness.config.json`의 `testInertPaths`)
