@@ -114,6 +114,7 @@
     ".github/**",
     ".claude/**",
     ".codex/**",
+    ".agents/**",
     "CODEOWNERS",
     ".gitignore",
     ".gitattributes",
