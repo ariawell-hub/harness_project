@@ -1502,10 +1502,24 @@ test('pre-review: --reviewer가 없으면 위험도·규모로 리뷰어를 고�
     assert.equal(r2.code, 0, r2.lines.join('\n'));
     assert.equal(s.claudeCalls().length, n);
     assert.equal(r2.lines.at(-1), 'pre-review: 결과 — codex 차단 지적 없음');
-    // --probe-only면 고른 리뷰어의 사전 측정만 차례로 한다
+    // --probe-only면 고른 리뷰어의 사전 측정만 차례로 한다(두 리뷰어 모두 판정은 부르지 않는다)
+    const claudeBefore = s.claudeCalls().length;
+    const codexBefore = s.calls().length;
     const r3 = await s.run({}, { reviewer: undefined, probeOnly: true });
     assert.equal(r3.code, 0, r3.lines.join('\n'));
     assert.equal(r3.lines.at(-1), 'pre-review: 결과 — claude 사전 측정 통과, codex 사전 측정 통과');
+    assert.deepEqual(
+      s
+        .claudeCalls()
+        .slice(claudeBefore)
+        .map((c) => c.kind),
+      ['probe'],
+    );
+    const codexProbe = s.calls().slice(codexBefore);
+    assert.ok(
+      codexProbe.length > 0 && codexProbe.every((c) => c.kind === 'sandbox'),
+      JSON.stringify(codexProbe.map((c) => c.kind)),
+    );
   } finally {
     s.fx.cleanup();
   }
