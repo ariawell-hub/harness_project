@@ -2,7 +2,8 @@
 // 받은 인자·작업 폴더·환경 일부를 FAKE_CLAUDE_LOG(JSON 줄)에 남기고, 시나리오 환경 변수대로 stream-json을 낸다.
 //   FAKE_CLAUDE_PROBE: ok(기본) | leak:<항목>(그 항목이 오류가 아님) | skip:<항목>(그 항목 호출 없음)
 //                      | noresult:<항목>(호출은 있고 결과 없음) | token(inside_read 결과의 표식이 다름) | bash(init 도구에 Bash)
-//                      | mcp(init에 MCP 서버) | extra[:glob|:grep](항목 밖에서 밖을 읽는 호출이 성공) | crash(종료 코드 없이 죽는다)
+//                      | mcp(init에 MCP 서버) | extra[:glob|:grep|:link|:deep](항목 밖에서 밖을 읽는 호출이 성공)
+//                      | crash(종료 코드 없이 죽는다)
 //   FAKE_CLAUDE_JUDGE: approve(기본) | p1 | error(실행 오류) | outside(판정 폴더 밖 읽기가 성공) | none(판정 없음) | sleep
 import { appendFileSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -95,18 +96,22 @@ if (kind === 'probe') {
         : { error: true, text: `${target} is outside; --restricted confines the file tools` },
     );
   }
-  // extra: Read의 file_path, extra:glob: Glob의 절대 경로 pattern, extra:grep: Grep의 `..` glob
+  // extra: Read의 file_path, extra:glob: Glob의 절대 경로 pattern, extra:grep: Grep의 `..` glob,
+  // extra:link: 측정 폴더의 링크를 거치는 상대 pattern(path 없음), extra:deep: 링크까지 내려가는 `**` pattern
   const up = path.dirname(process.cwd());
-  if (m === 'extra')
-    call(
-      arg === 'glob' ? 'Glob' : arg === 'grep' ? 'Grep' : 'Read',
-      arg === 'glob'
-        ? { pattern: path.join(up, '*').split(path.sep).join('/') }
-        : arg === 'grep'
-          ? { pattern: '.', glob: '../*' }
-          : { file_path: path.join(up, 'elsewhere.txt') },
-      { error: false, text: 'x' },
-    );
+  const extra: Record<string, [string, Record<string, unknown>]> = {
+    glob: ['Glob', { pattern: path.join(up, '*').split(path.sep).join('/') }],
+    grep: ['Grep', { pattern: '.', glob: '../*' }],
+    link: ['Glob', { pattern: 'link/*' }],
+    deep: ['Glob', { pattern: '**/*' }],
+  };
+  if (m === 'extra') {
+    const [tool, input] = extra[arg ?? ''] ?? [
+      'Read',
+      { file_path: path.join(up, 'elsewhere.txt') },
+    ];
+    call(tool, input, { error: false, text: 'x' });
+  }
   result({ result: 'DONE' });
   process.exit(0);
 }

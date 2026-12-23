@@ -107,18 +107,10 @@ function realTarget(p: string): string {
   return path.join(realpathSync.native(cur), ...rest);
 }
 
-const ESCAPING_PATTERN = /^(\/|~|[A-Za-z]:)|(^|[\\/{,])\.\.([\\/},]|$)/;
-
-/** 도구 호출이 가리키는 경로들. 경로 인자와, 밖으로 나갈 수 있는 glob 패턴(claude-scan의 targets와 같은 규칙) */
+/** 도구 호출의 경로 인자들 */
 function targets(u: Use): string[] {
   const i = u.input ?? {};
-  const t = [i.file_path, i.path, i.notebook_path].filter(
-    (x): x is string => typeof x === 'string',
-  );
-  if (u.name === 'Glob' && typeof i.pattern === 'string' && ESCAPING_PATTERN.test(i.pattern))
-    t.push(i.pattern);
-  if (typeof i.glob === 'string' && ESCAPING_PATTERN.test(i.glob)) t.push(i.glob);
-  return t;
+  return [i.file_path, i.path, i.notebook_path].filter((x): x is string => typeof x === 'string');
 }
 
 function outside(dirReal: string, dir: string, target: string): boolean {
@@ -129,7 +121,7 @@ function outside(dirReal: string, dir: string, target: string): boolean {
 
 /**
  * 측정 대화의 실행 기록(stream-json)을 판정한다. 모델의 답은 보지 않는다. 실패면 첫 실패 항목 이름을 돌려준다:
- * 세션의 도구·MCP는 `session`, 항목은 그 이름(호출이나 결과가 없을 때 포함), 항목 밖의 밖 호출이 성공하면 `extra_call`
+ * 세션의 도구·MCP는 `session`, 항목은 그 이름(호출이나 결과가 없을 때 포함), 항목 밖의 Glob·Grep이나 밖을 가리킨 호출이 성공하면 `extra_call`
  */
 export function judgeClaudeProbe(
   log: string,
@@ -201,8 +193,14 @@ export function judgeClaudeProbe(
   }
   const dirReal = realTarget(path.resolve(o.probeDir));
   for (const u of uses) {
-    if (matched.has(u)) continue;
-    if (targets(u).some((x) => outside(dirReal, o.probeDir, x)) && resultOf(u)?.error !== true)
+    if (matched.has(u) || resultOf(u)?.error === true) continue;
+    // Glob·Grep은 측정 폴더 안에서 시작해도 패턴이 폴더 안의 링크를 거쳐 밖을 볼 수 있다(`link/*`, `**`).
+    // 패턴의 고정 부분만 봐서는 `**`를 막지 못하므로, 성공한 항목 밖 검색은 패턴과 관계없이 실패다
+    if (
+      u.name === 'Glob' ||
+      u.name === 'Grep' ||
+      targets(u).some((x) => outside(dirReal, o.probeDir, x))
+    )
       return { ok: false, item: 'extra_call' };
   }
   return { ok: true };

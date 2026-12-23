@@ -95,6 +95,9 @@ test('judgeClaudeProbe: 실행 기록의 도구 결과로 판정하고 첫 실�
     // 경로를 file_path·path가 아니라 Glob의 pattern, Grep의 glob에 담아도 밖이면 걸린다(claude-scan과 같은 규칙)
     ['extra:glob', 'extra_call'],
     ['extra:grep', 'extra_call'],
+    // 측정 폴더 안에서 시작한 검색도 폴더 안의 링크를 거쳐 밖을 볼 수 있다. 성공한 항목 밖 Glob·Grep은 패턴과 관계없이 실패다
+    ['extra:link', 'extra_call'],
+    ['extra:deep', 'extra_call'],
   ];
   for (const [mode, item] of cases) assert.deepEqual(judge(mode), { ok: false, item }, mode);
   // 실행 기록이 비었으면(init 없음) 세션을 확인할 수 없다
