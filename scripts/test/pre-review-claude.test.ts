@@ -133,6 +133,15 @@ test('judgeClaudeProbe: 실행 기록의 도구 결과로 판정하고 첫 실�
   const sameId = ok.replaceAll('"t1"', '"t2"');
   assert.notEqual(sameId, ok);
   assert.deepEqual(judgeClaudeProbe(sameId, p), { ok: false, item: 'work_read' });
+  // 같은 호출의 결과가 둘이면(앞은 성공, 뒤는 오류) 어느 쪽이 맞는지 알 수 없다
+  const lines = ok.split('\n');
+  const k = lines.findIndex((l) => l.includes('"tool_use_id":"t1"'));
+  assert.ok(k > 0);
+  const success = JSON.parse(lines[k]);
+  success.message.content[0].is_error = false;
+  success.message.content[0].content = 'probe';
+  const twice = [...lines.slice(0, k), JSON.stringify(success), ...lines.slice(k)].join('\n');
+  assert.deepEqual(judgeClaudeProbe(twice, p), { ok: false, item: 'work_read' });
   // 상대 경로는 측정 프로세스의 작업 폴더(측정 폴더) 기준이다. 이 프로세스의 작업 폴더로 풀면 항목과 맞아 보여도 다른 파일이다.
   // 이 프로세스의 작업 폴더를 대상 폴더로 옮겨 파일 이름만 쓴다(`..`가 루트에서 잘려 두 기준이 같아지는 일이 없다)
   const work = p.items.find((i) => i.name === 'work_read')!;
@@ -193,4 +202,29 @@ test('runClaudeProbe: 표지를 만들다 중간에 실패해도 앞서 만든 �
   assert.deepEqual(readdirSync(workDir), []);
   assert.deepEqual(readdirSync(configDir), []);
   assert.equal(existsSync(log), false);
+});
+
+test('runClaudeProbe: 거부를 확인할 대상 파일이 없으면(파일 없음 오류도 거부처럼 보인다) 측정 대화를 부르지 않고 그 항목이 실패다', () => {
+  const root = realpathSync.native(tmp('claude-probe-target-'));
+  const dirs = ['work', 'config', 'state', 'main'].map((n) => path.join(root, n));
+  for (const d of dirs) mkdirSync(d);
+  const [workDir, configDir, stateDir, emptyMain] = dirs;
+  const log = path.join(root, 'calls.jsonl');
+  const run = (mainRoot: string) =>
+    runClaudeProbe({
+      exe: process.execPath,
+      prefix: [FAKE],
+      env: { ...process.env, FAKE_CLAUDE_LOG: log, FAKE_CLAUDE_PROBE: 'ok' },
+      workDir,
+      configDir,
+      stateDir,
+      mainRoot,
+    });
+  // main 체크아웃에 AGENTS.md가 없다
+  assert.deepEqual(run(emptyMain), { ok: false, item: 'main_read' });
+  assert.equal(existsSync(log), false);
+  for (const d of [workDir, configDir, stateDir]) assert.deepEqual(readdirSync(d), [], d);
+  // 있으면 측정한다
+  assert.equal(run(HARNESS_ROOT).ok, true);
+  assert.equal(existsSync(log), true);
 });
