@@ -108,8 +108,8 @@ const HELP = `하네스 명령 (node scripts/harness.ts <명령>)
   new-task --plan <계획 id> --step <N>     다음 step의 브랜치·worktree
   complete-step                            계획 전용 커밋(현재 worktree의 step 완료 처리)
   pr-ready [--undo]                        승인 요청 전 조건 확인 뒤 PR 초안 해제(--undo: 초안으로 되돌림)
-  pre-review --worktree <경로> [--timeout-min <분>] [--probe-only]
-                                           main 체크아웃에서: push 전에 그 worktree HEAD를 CI와 같은 Codex 판정으로
+  pre-review --worktree <경로> [--reviewer claude|codex] [--timeout-min <분>] [--probe-only]
+                                           main 체크아웃에서: push 전에 그 worktree HEAD를 CI와 같은 판정(기본 Codex)으로
                                            로컬에서 먼저 본다(참고. 0 차단 지적 없음, 1 있음, 2 판정 못 함, 절차서 5절)
   pr-state [--pr <번호>]                   PR의 필수 체크를 출처와 함께 보이고 분류한다(읽기만. 번호가 없으면 현재 브랜치의 PR)
   update-turn [--release | --status]       뒤처진 PR의 갱신 차례를 잡는다(worktree 안, 절차서 5절. --release: 푼다,
@@ -1243,9 +1243,12 @@ async function main(argv: string[]): Promise<number> {
     case 'pre-review': {
       const wt = str('worktree');
       const t = parseTimeoutMin(str('timeout-min'));
-      if (!wt || t === null) {
+      // 파서가 strict: false라 값이 빠진 --reviewer는 문자열로 남지 않는다. 옵션 토큰으로 주었는지 본다
+      const reviewerGiven = tokens.some((x) => x.kind === 'option' && x.name === 'reviewer');
+      const reviewer = str('reviewer');
+      if (!wt || t === null || (reviewerGiven && reviewer !== 'claude' && reviewer !== 'codex')) {
         process.stderr.write(
-          `pre-review: --worktree <경로>가 필요하다(--timeout-min은 ${MAX_TIMEOUT_MIN} 이하의 양수인 분)\n`,
+          `pre-review: --worktree <경로>가 필요하다(--reviewer는 claude나 codex, --timeout-min은 ${MAX_TIMEOUT_MIN} 이하의 양수인 분)\n`,
         );
         return 2;
       }
@@ -1254,6 +1257,7 @@ async function main(argv: string[]): Promise<number> {
         worktree: wt,
         timeoutMin: t,
         probeOnly: flag('probe-only'),
+        reviewer: reviewer === 'claude' || reviewer === 'codex' ? reviewer : undefined,
       });
       for (const l of r.lines) log(l);
       return r.code;
