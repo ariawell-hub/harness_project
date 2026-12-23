@@ -72,7 +72,9 @@ export function tinyChange(o: { root: string; base: string; branch: string }): T
   - 보호 문서 오타지만 위험도를 정상 계산하지 못함(`harnessGuard`나 `assessRisk`가 던지는 상황. 예: 그 함수가 읽는 설정 값을 잘못 준다): 두 검증자가 true이고 `reasons`에 `정상 계산하지 못해`가 든다. `tinyChange` 자체는 충족인지 함께 단언한다(검증자가 남는 이유가 오타 기준 불충족이 아니어야 한다).
   - 확인된 revert(`revert.verified`): revert 이유가 들고 `오타 기준`은 들지 않는다.
 - `recordReview({ needed: false, … })`의 설명에 `오타 기준`이 든다.
-- `scripts/test/pre-review.test.ts`: 검증자 없이 "해당 없음"으로 끝나는 기존 사례(위험도 low에서 `--reviewer claude`)에서 "해당 없음" 줄 바로 뒤에 `이유: `로 시작하고 `planReview`의 이유가 든 줄이 나온다.
+- `scripts/test/pre-review.test.ts`: "해당 없음" 두 곳 모두 "해당 없음" 줄 바로 뒤에 `이유: `로 시작하고 `planReview`의 이유가 든 줄이 나온다.
+  - `--reviewer` 경로: 검증자 없이 끝나는 기존 사례(위험도 low에서 `--reviewer claude`).
+  - 리뷰어 고르기 경로: 보호 문서 오타로 오타 기준을 채운 소규모 계획 PR을 `--reviewer` 없이 돌리면 종료 코드 0, 가짜 Claude·Codex 호출 0회이고, 이유 줄에 `오타 기준 충족`이 든다.
 
 ### 6. 문서
 

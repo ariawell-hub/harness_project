@@ -106,6 +106,7 @@ claimed_at: 2026-12-23T11:26:05+09:00 # new-task가 채운다
   - F1: `planReview`는 `harnessGuard`나 `assessRisk`가 던져도 high를 낸다. high와 오타 기준만으로 검증자를 끄면, 판정 job에서만 계산이 실패하고 gates의 `risk-gate`는 낮게 계산한 경우 제작자 승인도 검증자도 없다 → 정상 계산한 high에서만 생략하고, 계산 실패의 high는 두 검증자를 남긴다(수용 기준 2, step0 작업 2·5·금지사항).
   - F2: step1의 훑기 단언은 지금 설정에서도 통과해 `test-effect`가 `check-skip.test.ts`를 `ineffective`로 본다 → 이 리포 설정으로 `README.md`가 건너뛰기 대상이라는 단언을 같은 파일에 둔다(설정 전 실패, 수용 기준 3, step1 작업 1).
   - F3: `pre-review`는 검증자가 없으면 위험도나 리뷰어 고르기 이유만 내고 끝나 `reasons`가 보이지 않는다 → 검증자 없이 끝날 때 `reasons`를 한 줄 더 내게 `pre-review.ts`를 범위에 넣었다(의사결정 로그). 작업 4의 "절차서(아래 5)"는 문서 항목 번호인 6으로 고쳤다.
+  - 사전 리뷰 2회(`831c639`, Claude, main 진입점 `--reviewer claude`): 승인, P2 1개·P3 1개. 둘 다 받아들였다. P2: 이유 줄 테스트가 `--reviewer` 없는 리뷰어 고르기 경로(오타 기준 PR이 실제로 지나는 곳)를 덮지 않는다 → step0 작업 5에 그 사례를 더했다. P3: `README.md` 허용 목록 후보에 `check-skip.test.ts` 자신이 빠졌다 → step1 작업 1에 더했다.
 
 ## 의사결정 로그
 

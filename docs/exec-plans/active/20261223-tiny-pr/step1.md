@@ -20,7 +20,7 @@
 - 이 리포 설정 테스트에 셋을 단언한다.
   - 훑기가 찾은 리포의 `lab/`·`docs/` 파일은 건너뛰기 대상(`testInert`)이 아니다. 훑기가 헛돌지 않는 것도 단언한다(`docs/QUALITY_SCORE.md`를 찾는다).
   - `git ls-files`의 리포 파일 가운데 건너뛰기 대상이고 `lab/` 밖인 것은 `classify`가 `'skip'`이다(대상 리포로 복사·병합·생성되는 템플릿 파일이 아니다). `lab/**`는 위 훑기가 지킨다.
-  - 테스트가 이 리포의 루트 `README.md`를 읽지 않는다: `scripts/test/`의 파일 가운데 따옴표(종류 무관) 안의 `README.md`(앞에 폴더가 없는 것)와 `HARNESS_ROOT`를 함께 쓰는 파일은 테스트에 둔 허용 목록에 있어야 한다. 목록의 파일마다 `README.md`가 픽스처 이름일 뿐인 이유를 주석으로 적고, 그 파일을 직접 읽어 확인한다(지금 후보: `adopt.test.ts`, `adopt-docs.test.ts`, `guard.test.ts`, `pr-size.test.ts`). 목록 밖 파일이 둘을 함께 쓰면 실패한다.
+  - 테스트가 이 리포의 루트 `README.md`를 읽지 않는다: `scripts/test/`의 파일 가운데 따옴표(종류 무관) 안의 `README.md`(앞에 폴더가 없는 것)와 `HARNESS_ROOT`를 함께 쓰는 파일은 테스트에 둔 허용 목록에 있어야 한다. 목록의 파일마다 `README.md`가 픽스처 이름일 뿐인 이유를 주석으로 적고, 그 파일을 직접 읽어 확인한다(지금 후보: `adopt.test.ts`, `adopt-docs.test.ts`, `guard.test.ts`, `pr-size.test.ts`, 그리고 아래 `README.md` 단언을 더하는 `check-skip.test.ts` 자신). 목록 밖 파일이 둘을 함께 쓰면 실패한다.
 - 같은 이 리포 설정 테스트에 `testInert('README.md', cfg)`가 참이라는 단언을 더한다. 설정을 바꾸기 전에는 실패하고 바꾼 뒤 통과한다. `check`의 `test-effect`는 추가·수정한 테스트 파일이 merge-base에서 실패하기를 요구하는데, 위 세 단언은 지금 설정에서도 통과해 이 단언이 없으면 `ineffective`로 `check`가 실패한다. 아래 2에서 `docs/references/**`·`docs/generated/**`를 더하면 그 경로의 파일 하나씩도 같은 방식으로 단언한다.
 - 지금 설정(`docs/exec-plans/active/**`, `docs/exec-plans/completed/**`, `lab/**`)에서 세 단언이 통과하고 `README.md` 단언만 실패하는지 먼저 확인한다.
 
