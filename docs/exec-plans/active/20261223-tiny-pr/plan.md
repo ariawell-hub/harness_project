@@ -33,20 +33,22 @@ claimed_at: 2026-12-23T11:26:05+09:00 # new-task가 채운다
    - 형식: 짝지은 줄이 base와 head 모두에서 아래가 아니다. frontmatter 안(구분 줄 `---` 포함), 울타리 코드 블록(` ``` `·`~~~`) 안(울타리 줄 포함), 들여쓴 코드(4칸 이상 공백이나 탭으로 시작하고 목록 표시 `-`·`*`·`+`·`1.`로 이어지지 않는 줄), 제목 줄(`#`로 시작하는 줄, Setext 제목의 글 줄과 `=`·`-` 밑줄 줄), HTML이 든 줄(`<` 뒤에 영문자·`/`·`!`가 오는 줄. 태그와 주석).
    - 형식(계속): 두 줄에서 다음의 차례가 같다: 인라인 코드(`` `…` ``), 링크·이미지 대상(`](…)`), 참조 정의(`[x]: …`)의 대상, 맨 URL(`http://`·`https://`로 시작하는 낱말).
    - git은 사용자 설정의 영향을 받지 않게 부른다: `-c core.quotePath=false`, 경로는 `-z`로 받고, diff는 `--no-color --no-ext-diff --no-textconv`다.
-2. **판정 생략**: `planReview`가 계산한 위험도가 high이고 오타 기준을 충족하면 `claude: false`, `codex: false`이고 `reasons`에 `오타 기준 충족: 파일 N개, 줄 M개`를 더한다.
+2. **판정 생략**: `planReview`가 정상 계산한 위험도가 high이고 오타 기준을 충족하면 `claude: false`, `codex: false`이고 `reasons`에 `오타 기준 충족: 파일 N개, 줄 M개`를 더한다.
+   - 정상 계산: `harnessGuard`와 `assessRisk`가 모두 던지지 않고 끝났다. 어느 하나라도 던져 fail-closed로 high가 됐으면 오타 기준을 채워도 검증자는 지금과 같고(두 검증자), `reasons`에 `오타 기준 충족이나 위험도를 정상 계산하지 못해 판정한다`를 더한다. `risk-gate`는 gates 워크플로에서 따로 계산하므로, 판정 job에서만 계산이 실패하면 위험도가 낮게 나와 제작자 승인이 걸리지 않을 수 있다. 그때 검증자까지 빠지면 아무도 보지 않는다.
    - 위험도 계산은 그대로 한다. high이면 `risk-gate`가 같은 계산으로 제작자 head 승인을 요구한다(`planReview`는 `gates`와 같은 위험도를 낸다).
    - 오타 기준을 충족해도 위험도가 high가 아니면 검증자는 지금과 같고, `reasons`에 `오타 기준 충족이나 위험도 <risk>라 판정한다(제작자 승인 없음)`를 더한다.
    - 충족하지 않으면 검증자는 지금과 같고, `reasons`에 `오타 기준 불충족: <첫 이유>`를 더한다(소규모 계획일 때만. plan job 로그에 보인다).
    - 확인된 revert PR이 먼저다(지금과 같다).
    - 기록 job의 "해당 없음" 설명에 오타 기준도 이유로 적는다(`recordReview`).
    - 판정 워크플로는 main의 스크립트·설정으로 `review-plan`을 돌리므로(`--config-root ../base`) PR이 자기 기준을 바꿔 판정을 피할 수 없다. 워크플로는 바꾸지 않는다.
-   - `pre-review`는 같은 `planReview`를 쓰므로 기준을 채우면 "해당 없음"(종료 코드 0)이다. `pre-review.ts`는 고치지 않는다(그 출력의 "해당 없음" 문구는 위험도만 말하므로, 절차서에 `reasons`의 `오타 기준 충족`을 보라고 적는다).
+   - `pre-review`는 같은 `planReview`를 쓰므로 기준을 채우면 고를 검증자가 없어 "해당 없음"(종료 코드 0)이다. 지금의 "해당 없음" 줄은 위험도나 리뷰어 고르기 이유만 말하므로, 검증자 없이 끝날 때 `planReview`의 `reasons`를 한 줄 더 낸다(`pre-review.ts`). 리뷰어 고르기(`localReviewers`)와 판정 흐름은 바꾸지 않는다.
    - 앞선 head의 판정에서 열린 지적(원장)이 있는 PR이 나중 head에서 판정을 생략하게 되면 원장이 어떻게 되는지 step0에서 확인해 절차서와 ADR에 적는다.
 3. **test 건너뛰기**: 테스트가 읽지 않는 문서 경로를 `testInertPaths`에 더한다. 루트 `README.md`를 더하고, 다른 후보(`docs/references/**`, `docs/generated/**`)는 아래 검사를 통과할 때만 더한다.
    - 테스트가 읽는 문서는 넣지 않는다. 기존 `lab/` 훑기 테스트(Issue #225)를 넓혀, 이 리포 설정에서 아래가 하나라도 어긋나면 실패한다.
    - `scripts/test/`의 테스트가 따옴표 안에 적은 리포의 `lab/`·`docs/` 파일은 건너뛰기 대상이 아니다. 픽스처가 만드는 빈 자리 표시 파일(`.gitkeep`)은 훑기에서 뺀다.
    - 건너뛰기 대상인 리포 파일 가운데 `lab/` 밖의 것은 `adopt` manifest의 분류(`classify`)가 `skip`이다(대상 리포로 복사·병합·생성되는 템플릿 파일은 `adopt` 테스트가 읽는다).
    - 테스트가 `HARNESS_ROOT`의 루트 `README.md`를 읽지 않는다. 따옴표 안의 `README.md`와 `HARNESS_ROOT`를 함께 쓰는 테스트 파일은 이유를 적은 허용 목록에 있어야 한다.
+   - 같은 테스트 파일에 이 리포 설정으로 `README.md`가 건너뛰기 대상이라는 단언을 둔다. `check`의 `test-effect`는 추가·수정한 테스트 파일이 merge-base에서 실패하기를 요구한다. 위 훑기 단언은 지금 설정에서도 통과하므로, 설정을 바꾸기 전에 실패하는 단언이 함께 있어야 한다.
 4. **문서**: 설계서(4.3절, 6절의 건너뛰기 목록, 10.1절의 위험도별 검증 수준 표와 "낮음에서도 다른 도구 검증자를 남기는 이유"), 하네스 아키텍처 문서의 모듈 표, 절차서 1절의 규모 표, 새 ADR-0009(줄이는 보장·남기는 보장·버린 대안·다시 볼 때), ADR 색인, step마다 변경 조각.
    - 줄이는 보장: 위험도 높음에서 오타 기준을 채운 변경의 LLM 판정(다른 모델의 시각, 검증자 의견으로 위험도를 올리는 길). 그 경우 한두 글자로 뜻이 뒤집히는 수정(예: "한다"→"하지 않는다")과 면제 파일(계획 파일·변경 조각)은 제작자만 본다. 테스트가 읽지 않는 문서만 바꾼 PR은 PR에서 `test`를 돌리지 않는다.
    - 남기는 보장: 병합되는 모든 글을 사람(제작자 승인)이나 LLM 가운데 하나는 본다. `check`의 나머지 하위 검사(fmt, lint, doc-lint, bypass-scan, secret-scan), `gates`(revert-check, plan-gate, harness-guard, risk-gate, deps-guard), 보호 경로의 제작자 승인과 자체 테스트(`selftest`), main의 전체 `test`.
@@ -58,7 +60,7 @@ claimed_at: 2026-12-23T11:26:05+09:00 # new-task가 채운다
   - 계획 파일·`complete-step`·Issue 접수를 줄이는 일. 제작자가 고르지 않았다.
   - 워크플로 파일(`.github/workflows/`) 변경과 판정 워크플로 job 수 자체를 줄이는 일(ADR-0008 B3).
   - 보호 경로를 바꾼 PR의 자체 테스트(`selftest`) 생략.
-  - `pre-review.ts` 변경. Issue #321이 고치는 중이고, 같은 `planReview`를 써서 따라온다.
+  - `pre-review.ts`의 리뷰어 고르기와 판정 흐름 변경. Issue #321(PR #323, #326 병합)이 넣었고 같은 `planReview`를 써서 따라온다. 이 계획은 검증자 없이 끝날 때 `reasons`를 내는 출력만 고친다.
   - 중·대 규모 계획의 step PR. 오타 기준은 소규모 계획에만 쓴다.
 
 ## 관련 파일·문서
@@ -69,6 +71,8 @@ claimed_at: 2026-12-23T11:26:05+09:00 # new-task가 채운다
 - `scripts/test/tiny-change.test.ts`
 - `harness.config.json`(`testInertPaths`만)
 - `scripts/test/check-skip.test.ts`
+- `scripts/commands/pre-review.ts`(검증자 없이 끝날 때의 출력만)
+- `scripts/test/pre-review.test.ts`
 - `docs/harness/design.md`
 - `docs/harness/workflow.md`
 - `docs/harness/architecture.md`
@@ -76,7 +80,7 @@ claimed_at: 2026-12-23T11:26:05+09:00 # new-task가 채운다
 - `docs/decisions/index.md`
 - `docs/harness/changes/20261223-tiny-pr-s0.md`
 - `docs/harness/changes/20261223-tiny-pr-s1.md`
-- 읽기만: `scripts/gates/risk-gate.ts`, `scripts/gates/harness-guard.ts`, `scripts/gates/plan-gate.ts`, `scripts/commands/check.ts`, `scripts/commands/pre-review.ts`, `scripts/harness.ts`, `scripts/lib/plan.ts`, `scripts/lib/plan-read.ts`, `scripts/lib/changes.ts`, `scripts/ci/ledger.ts`, `scripts/ci/ledger-store.ts`, `scripts/adopt/manifest.ts`, `scripts/test/adopt.test.ts`, `scripts/test/ci.test.ts`, `scripts/test/helpers.ts`, `.github/workflows/judge-claude.yml`, `.github/workflows/judge-codex.yml`, `docs/decisions/ADR-0008-actions-cost.md`
+- 읽기만: `scripts/gates/risk-gate.ts`, `scripts/gates/harness-guard.ts`, `scripts/gates/plan-gate.ts`, `scripts/commands/check.ts`, `scripts/gates/test-effect.ts`, `scripts/harness.ts`, `scripts/lib/plan.ts`, `scripts/lib/plan-read.ts`, `scripts/lib/changes.ts`, `scripts/ci/ledger.ts`, `scripts/ci/ledger-store.ts`, `scripts/adopt/manifest.ts`, `scripts/test/adopt.test.ts`, `scripts/test/ci.test.ts`, `scripts/test/helpers.ts`, `.github/workflows/judge-claude.yml`, `.github/workflows/judge-codex.yml`, `docs/decisions/ADR-0008-actions-cost.md`
 
 ## step 목록
 
@@ -97,6 +101,11 @@ claimed_at: 2026-12-23T11:26:05+09:00 # new-task가 채운다
   - 루트 `README.md` 읽기 검사가 한 줄 일치뿐이라 약하다 → 파일 단위로 보고, 따옴표 안의 `README.md`와 `HARNESS_ROOT`를 함께 쓰는 파일은 이유를 적은 허용 목록에 있어야 하게 했다(step1).
   - `size: small`이어도 폴더형 계획은 면제가 없어 오타 기준을 채우지 못한다 → 의도한 동작으로 step0의 실패 사례와 절차서 안내에 넣었다.
   - 사전 리뷰 1회: 차단 지적 0개 고침(Claude. Codex는 전역 지침 파일로 판정하지 않음).
+- 2026-12-23 계획 검증 1라운드(head `10ab5d3`, PR #325): `review/claude` 승인, `review/codex` 수정 요청(P1 3개, F1~F3). 이 계획을 쓴 세션이 그 뒤 멈췄다.
+- 2026-12-23 이어받음: 제작자가 같은 날 대화에서 다른 세션(같은 작업자 `win-session`)에게 이어받기를 맡겼다. `origin/main`(`a3bfeb8`, #321 step1 병합)을 병합했다(충돌 없음). F1~F3을 모두 받아들였다.
+  - F1: `planReview`는 `harnessGuard`나 `assessRisk`가 던져도 high를 낸다. high와 오타 기준만으로 검증자를 끄면, 판정 job에서만 계산이 실패하고 gates의 `risk-gate`는 낮게 계산한 경우 제작자 승인도 검증자도 없다 → 정상 계산한 high에서만 생략하고, 계산 실패의 high는 두 검증자를 남긴다(수용 기준 2, step0 작업 2·5·금지사항).
+  - F2: step1의 훑기 단언은 지금 설정에서도 통과해 `test-effect`가 `check-skip.test.ts`를 `ineffective`로 본다 → 이 리포 설정으로 `README.md`가 건너뛰기 대상이라는 단언을 같은 파일에 둔다(설정 전 실패, 수용 기준 3, step1 작업 1).
+  - F3: `pre-review`는 검증자가 없으면 위험도나 리뷰어 고르기 이유만 내고 끝나 `reasons`가 보이지 않는다 → 검증자 없이 끝날 때 `reasons`를 한 줄 더 내게 `pre-review.ts`를 범위에 넣었다(의사결정 로그). 작업 4의 "절차서(아래 5)"는 문서 항목 번호인 6으로 고쳤다.
 
 ## 의사결정 로그
 
@@ -107,6 +116,8 @@ claimed_at: 2026-12-23T11:26:05+09:00 # new-task가 채운다
 - 결정: 오타 기준 모듈은 `scripts/ci/tiny-change.ts`에 둔다. / 이유: `planReview`(ci)만 쓰고, 바뀐 파일 목록 등 gates의 도우미를 재사용할 수 있다. lib에 두면 lib→gates 역의존이 생긴다(아키텍처 문서의 레이어 규칙).
 - 결정: 기록 job의 "해당 없음" 설명은 이유 목록에 오타 기준을 더하는 문구로만 바꾼다. / 이유: 오타 기준인지 따로 알리려면 판정 워크플로에 출력을 더해야 한다. plan job 로그의 `reasons`에 이유가 남는다. / 버린 대안: 워크플로에 `tiny` 출력을 더한다(워크플로 변경은 비범위).
 - 결정: `test` 건너뛰기에 더하는 문서는 테스트가 읽지 않는 것만이다(2026-12-23). / 이유: 이 리포는 테스트가 실제 문서를 읽는다. `docs/index.md`(`adopt-docs.test.ts`), `docs/QUALITY_SCORE.md`·`docs/exec-plans/tech-debt-tracker.md`(`metrics-local.test.ts`), `adopt`가 복사·생성하는 `docs/decisions/**`·`docs/product/**`·`docs/index.md`가 그렇다. 남는 후보가 루트 `README.md`, `docs/references/**`, `docs/generated/**`(셋 다 `adopt` 분류가 `skip`)라 이 리포에서의 효과는 작다. 대상 리포는 `testInertPaths`를 자기 설정으로 둔다. / 버린 대안: `docs/**`를 통째로 넣는다(테스트가 읽는 문서의 변경을 PR에서 못 잡는다, R4).
+- 결정: 판정 생략은 정상 계산한 위험도 high에서만 한다(2026-12-23, 계획 검증 1라운드 F1). / 이유: `planReview`의 high에는 fail-closed의 high가 섞인다. gates의 `risk-gate`는 따로 계산하므로 두 계산이 엇갈리면 "제작자 승인이 있을 때만 생략"이라는 위 결정이 깨진다. / 버린 대안: `risk-gate`의 결과를 판정 job에 넘긴다(워크플로 변경, 비범위).
+- 결정: `pre-review`는 검증자 없이 끝날 때 `planReview`의 `reasons`를 한 줄 더 낸다(2026-12-23, F3). / 이유: 처음 계획은 Issue #321이 `pre-review.ts`를 고치는 중이라 손대지 않았다. #321이 병합돼(PR #323, #326) 그 이유가 없어졌다. 오타 기준으로 판정을 생략하는지 push 전에 알 수 있어야 사전 리뷰가 쓸모 있다. 고치는 곳은 "해당 없음" 두 곳의 출력 한 줄이다. / 버린 대안: 절차서에서 CI plan job 로그(`review-plan`)를 보라고 안내한다(F3의 제안. push한 뒤에야 볼 수 있다).
 
 ## 발견 사항
 
@@ -116,10 +127,10 @@ claimed_at: 2026-12-23T11:26:05+09:00 # new-task가 채운다
 
 ## 검증 방법과 결과
 
-- step0 AC: `tinyChange` 단위 테스트(기준마다 통과·실패 사례), `planReview` 통합 테스트(보호 문서 오타 → 위험도 high·검증자 0명, 일반 문서 오타 → 위험도 low·검증자 1명, 기준 불충족 → 지금과 같음, revert 우선), 문서 줄, `check`.
-- step1 AC: 훑기 테스트(테스트가 읽는 문서가 건너뛰기 대상이 아님), 설정에 `README.md`, 설계서 6절 줄, `check`.
+- step0 AC: `tinyChange` 단위 테스트(기준마다 통과·실패 사례), `planReview` 통합 테스트(보호 문서 오타 → 위험도 high·검증자 0명, 일반 문서 오타 → 위험도 low·검증자 1명, 기준 불충족 → 지금과 같음, 위험도 계산 실패 → 두 검증자, revert 우선), `pre-review`의 "해당 없음" 이유 줄, 문서 줄, `check`.
+- step1 AC: 훑기 테스트(테스트가 읽는 문서가 건너뛰기 대상이 아님, 설정 전에는 실패하는 `README.md` 단언), 설정에 `README.md`, 설계서 6절 줄, `check`(`test-effect` 포함).
 
 ## 다음 할 일
 
-- 계획만 담은 커밋 → 사전 리뷰 → push → 초안 PR → 계획 검증(G1).
+- 고친 계획을 커밋 → 사전 리뷰 → push → 계획 검증(G1) 2라운드.
 - G1 승인 뒤 step0 구현.
