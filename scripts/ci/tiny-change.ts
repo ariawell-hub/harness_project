@@ -216,8 +216,8 @@ const KIND_TEXT: Record<Kind, string> = {
   span: '여러 줄에 걸칠 수 있는 인라인 코드·링크·참조 정의가 든 문단의 줄',
 };
 
-/** 여는 울타리: 공백과 인용문·목록 표시 뒤의 ```·~~~. 넉넉하게 연다(코드로 더 보는 것은 불충족 쪽이다) */
-const FENCE_OPEN = /^((?:[ \t]*(?:>|[-*+]|\d{1,9}[.)]))*)([ \t]*)(`{3,}|~{3,})/;
+/** 여는 울타리: 공백과 인용문·목록 표시 뒤의 ```·~~~. 목록 표시는 뒤에 공백이 있어야 목록이다(`-~~~`는 문장이다) */
+const FENCE_OPEN = /^((?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t])))*)([ \t]*)(`{3,}|~{3,})/;
 /** 닫는 울타리: 인용문 표시와 공백 뒤에 울타리 글자만 있는 줄. 들여쓰기는 classify가 엄격하게 본다 */
 const FENCE_CLOSE = /^((?:[ \t]*>)*)([ \t]*)(`{3,}|~{3,})[ \t]*$/;
 /** 빈 줄로 끝나지 않는 HTML 영역: 여는 꼴과 닫는 꼴. 원문 HTML 블록은 연 태그로 닫는다 */
@@ -300,8 +300,14 @@ function classify(text: string): { kinds: (Kind | null)[]; defs: Set<string> } {
       continue;
     }
     if (open) {
-      // 백틱 울타리의 정보 문자열에 백틱이 있으면 울타리가 아니다(인라인 코드다)
-      if (paraHtml || (open[3][0] === '`' && l.slice(open[0].length).includes('`'))) {
+      // 백틱 울타리의 정보 문자열에 백틱이 있으면 울타리가 아니다(인라인 코드다).
+      // 1이 아닌 번호 목록은 문단 바로 뒤에서 목록을 시작하지 못한다(문단의 이어진 줄이다)
+      const ordered = [...open[1].matchAll(/(\d+)[.)]/g)].some((m) => Number(m[1]) !== 1);
+      if (
+        paraHtml ||
+        (open[3][0] === '`' && l.slice(open[0].length).includes('`')) ||
+        (ordered && k > 0 && lines[k - 1].trim() !== '')
+      ) {
         stuck = k;
         continue;
       }
@@ -331,8 +337,14 @@ function classify(text: string): { kinds: (Kind | null)[]; defs: Set<string> } {
     const l = lines[k];
     if (kinds[k]) continue;
     const ws = /^[ \t]*/.exec(l)![0];
-    if (indentOf(ws) >= 4 && l.trim() !== '' && !/^\s*(?:[-*+]|\d+\.)(?:\s|$)/.test(l))
-      kinds[k] = 'indented';
+    // 4칸 이상 들여쓴 목록 꼴은 바로 앞이 문단·목록의 줄일 때만 목록이다(들여쓴 코드는 문단을 끊지 못한다).
+    // 빈 줄·제목·코드 뒤면 목록 밖의 들여쓴 코드일 수 있다
+    const listItem =
+      /^\s*(?:[-*+]|\d+\.)(?:\s|$)/.test(l) &&
+      k > 0 &&
+      lines[k - 1].trim() !== '' &&
+      kinds[k - 1] === null;
+    if (indentOf(ws) >= 4 && l.trim() !== '' && !listItem) kinds[k] = 'indented';
     else if (/^ {0,3}#/.test(l)) kinds[k] = 'heading';
   }
   // 3) 문단(빈 줄이나 위의 꼴로 나뉜 줄 묶음) 단위: Setext 밑줄·인용문·HTML·여러 줄 인라인 구조가 든 문단은
