@@ -230,17 +230,22 @@ const HTML_SPANS: [RegExp, (m: RegExpExecArray) => RegExp][] = [
 ];
 /** 수평선(`***`·`---`·`___`, 사이에 공백 가능) */
 const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
-/** 줄 앞의 인용문·목록 표시(목록 표시는 뒤에 공백이 있거나 줄 끝일 때) */
-const CONTAINER = /^(?:[ \t]*(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$)))+/;
-/** 인용문·목록 표시 뒤의 내용이 5열 이상 들여썼다: 표시 뒤 한 칸 + 들여쓴 코드다 */
-const markerCode = (l: string) => {
-  const m = CONTAINER.exec(l);
-  const rest = m ? l.slice(m[0].length) : '';
-  return rest.trim() !== '' && indentOf(/^[ \t]*/.exec(rest)![0]) >= 5;
-};
+/**
+ * 줄 앞의 인용문·목록 표시(목록 표시는 뒤에 공백이 있거나 줄 끝일 때)를 하나씩 뗀다. 표시 뒤가 5열 이상 들여썼으면
+ * 그 뒤는 표시 뒤 한 칸 + 들여쓴 코드다(`code`): 코드가 목록 표시로 시작해도 더 떼지 않는다
+ */
+function container(l: string): { rest: string; code: boolean } {
+  let rest = l;
+  let marked = false;
+  for (let m; (m = /^([ \t]*)(>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$))/.exec(rest)); marked = true) {
+    if (marked && indentOf(m[1]) >= 5) break;
+    rest = rest.slice(m[0].length);
+  }
+  return { rest, code: rest.trim() !== '' && indentOf(/^[ \t]*/.exec(rest)![0]) >= 5 };
+}
 /** 문단을 열거나 잇는 줄인가: 인용문·목록 표시를 뗀 내용이 비지 않았고 제목·수평선이 아니다(들여쓴 코드는 classify가 먼저 분류한다) */
 const opensParagraph = (l: string) => {
-  const t = l.replace(CONTAINER, '').trim();
+  const t = container(l).rest.trim();
   return t !== '' && !THEMATIC_BREAK.test(t) && !/^#{1,6}(?:[ \t]|$)/.test(t);
 };
 /** 줄 앞부분의 인용문 표시(`>`) 수 */
@@ -359,7 +364,8 @@ function classify(text: string): { kinds: (Kind | null)[]; defs: Set<string> } {
       k > 0 &&
       kinds[k - 1] === null &&
       opensParagraph(lines[k - 1]);
-    if ((indentOf(ws) >= 4 && l.trim() !== '' && !listItem) || markerCode(l)) kinds[k] = 'indented';
+    if ((indentOf(ws) >= 4 && l.trim() !== '' && !listItem) || container(l).code)
+      kinds[k] = 'indented';
     else if (/^ {0,3}#/.test(l)) kinds[k] = 'heading';
   }
   // 3) 문단(빈 줄이나 위의 꼴로 나뉜 줄 묶음) 단위: Setext 밑줄·인용문·HTML·여러 줄 인라인 구조가 든 문단은
