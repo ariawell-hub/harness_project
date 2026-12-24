@@ -203,7 +203,7 @@ function pairs(root: string, mb: string, file: string): Pair[] {
   return all;
 }
 
-type Kind = 'frontmatter' | 'code' | 'indented' | 'heading' | 'html' | 'quote';
+type Kind = 'frontmatter' | 'code' | 'indented' | 'heading' | 'html' | 'quote' | 'span';
 const KIND_TEXT: Record<Kind, string> = {
   frontmatter: 'frontmatter 안의 줄',
   code: '코드 블록 안의 줄',
@@ -211,6 +211,7 @@ const KIND_TEXT: Record<Kind, string> = {
   heading: '제목 줄',
   html: 'HTML 블록이나 HTML이 든 문단의 줄',
   quote: '인용문 줄',
+  span: '여러 줄에 걸칠 수 있는 인라인 코드·링크·참조 정의가 든 문단의 줄',
 };
 
 /** 여는 울타리: 공백과 인용문·목록 표시 뒤의 ```·~~~. 넉넉하게 연다(코드로 더 보는 것은 불충족 쪽이다) */
@@ -286,8 +287,9 @@ function classify(text: string): { kinds: (Kind | null)[]; defs: Set<string> } {
       kinds[k] = 'indented';
     else if (/^ {0,3}#/.test(l)) kinds[k] = 'heading';
   }
-  // 3) 문단(빈 줄이나 위의 꼴로 나뉜 줄 묶음) 단위: Setext 밑줄·인용문·HTML이 든 문단은 문단 전체를 뺀다.
-  // 여러 줄 Setext 제목, 인용문의 이어진 줄, 빈 줄로 끝나는 HTML 블록 안의 줄이 그렇다
+  // 3) 문단(빈 줄이나 위의 꼴로 나뉜 줄 묶음) 단위: Setext 밑줄·인용문·HTML·여러 줄 인라인 구조가 든 문단은
+  // 문단 전체를 뺀다. 여러 줄 Setext 제목, 인용문의 이어진 줄, 빈 줄로 끝나는 HTML 블록 안의 줄, 다른 줄에서 닫히는
+  // 코드 스팬·링크 대상·레이블, 다음 줄에 대상이 오는 참조 정의가 그렇다
   for (let k = i; k < lines.length;) {
     if (kinds[k] || lines[k].trim() === '') {
       k++;
@@ -300,6 +302,7 @@ function classify(text: string): { kinds: (Kind | null)[]; defs: Set<string> } {
       if (m > k && /^ {0,3}(?:=+|-+)[ \t]*$/.test(lines[m])) kind = 'heading';
       else if (/^ {0,3}>/.test(lines[m])) kind = 'quote';
       else if (/<[A-Za-z/!?]/.test(withoutCode(lines[m]))) kind = 'html';
+      else if (spansLines(lines[m])) kind = 'span';
     }
     if (kind) for (let m = k; m < e; m++) kinds[m] = kind;
     k = e;
@@ -326,6 +329,40 @@ function codeSpans(l: string): [number, number][] | null {
   return spans;
 }
 
+/**
+ * 다른 줄로 이어질 수 있는 인라인 구조가 있는가: 줄 안에서 짝을 찾지 못한 백틱(코드 스팬을 가릴 수 없는 줄 포함),
+ * 참조 정의 표시(`]:`), 수가 맞지 않는 대괄호, 줄 안에서 닫히지 않은 링크 괄호. 줄만 보고 판정할 수 없다(불충족 쪽)
+ */
+function spansLines(l: string): boolean {
+  const spans = codeSpans(l);
+  if (!spans) return true;
+  if ([...l.matchAll(/`+/g)].some((r) => !spans.some(([a, b]) => r.index >= a && r.index < b)))
+    return true;
+  const t = withoutCode(l);
+  const count = (re: RegExp) => t.match(re)?.length ?? 0;
+  return /\]:/.test(t) || count(/\[/g) !== count(/\]/g) || linkTargets(t).open;
+}
+
+/** `](` 뒤의 링크·이미지 대상. 괄호 짝을 맞추고 이스케이프한 글자는 세지 않는다. open: 줄 끝까지 닫히지 않았다 */
+function linkTargets(l: string): { targets: string[]; open: boolean } {
+  const targets: string[] = [];
+  let open = false;
+  for (let at = l.indexOf(']('); at >= 0; at = l.indexOf('](', at + 2)) {
+    let depth = 1;
+    let k = at + 2;
+    for (; k < l.length && depth > 0; k++) {
+      if (l[k] === '\\') {
+        k++;
+        continue;
+      }
+      depth += l[k] === '(' ? 1 : l[k] === ')' ? -1 : 0;
+    }
+    if (depth > 0) open = true;
+    targets.push(l.slice(at + 2, depth > 0 ? k : k - 1));
+  }
+  return { targets, open };
+}
+
 /** 코드 스팬을 공백 하나로 바꾼 줄. 스팬을 가릴 수 없으면 그대로(HTML을 더 찾는 쪽) */
 function withoutCode(l: string): string {
   let out = '';
@@ -345,21 +382,8 @@ function structure(l: string, defs: Set<string>): { code: string; links: string;
   // 코드 스팬을 가릴 수 없으면 줄 전체를 코드로 본다(줄이 바뀌면 불충족)
   const spans = codeSpans(l);
   const code = spans ? spans.map(([a, b]) => l.slice(a, b)) : [l];
-  // 링크·이미지 대상: `](` 뒤에서 괄호 짝을 맞춰 닫는 괄호까지(이스케이프 제외, 닫히지 않으면 줄 끝까지)
-  const links: string[] = [];
-  for (let at = l.indexOf(']('); at >= 0; at = l.indexOf('](', at + 2)) {
-    let depth = 1;
-    let k = at + 2;
-    for (; k < l.length && depth > 0; k++) {
-      // 백슬래시로 이스케이프한 글자는 괄호로 세지 않는다
-      if (l[k] === '\\') {
-        k++;
-        continue;
-      }
-      depth += l[k] === '(' ? 1 : l[k] === ')' ? -1 : 0;
-    }
-    links.push(l.slice(at + 2, depth > 0 ? k : k - 1));
-  }
+  // 링크·이미지 대상(닫히지 않으면 줄 끝까지)
+  const links = linkTargets(l).targets;
   const ref = /^ {0,3}\[[^\]]+\]:\s*(\S+)/.exec(l);
   if (ref) links.push(`ref:${ref[1]}`);
   // 참조식 링크: `[글][레이블]`의 레이블은 늘, `[레이블]`·`[레이블][]`은 문서에 정의된 레이블일 때 링크다

@@ -284,6 +284,15 @@ test('tinyChange: 여러 줄 구조(인용문·목록 안의 울타리, 여러 �
     ['<div>\n안의 글이다\n</div>\n', '<div>\n안의 긁이다\n</div>\n', 'HTML'],
     ['> 인용한 글이다\n', '> 인용한 긁이다\n', '인용문'],
     ['> 인용 첫 줄이다\n이어진 글이다\n', '> 인용 첫 줄이다\n이어진 긁이다\n', '인용문'],
+    // 여러 줄에 걸친 인라인 코드, 참조 정의, 링크 대상, 레이블은 문단 전체를 뺀다
+    ['실행 `git\nstatus` 명령이다\n', '실행 `git\nstatos` 명령이다\n', '여러 줄'],
+    ['본문 [a]를 본다\n\n[a]:\n  docs/a.md\n', '본문 [a]를 본다\n\n[a]:\n  docs/b.md\n', '여러 줄'],
+    ['[안내](\n  docs/a.md)를 본다\n', '[안내](\n  docs/b.md)를 본다\n', '여러 줄'],
+    [
+      '[긴\n레이블]을 본다\n\n[긴 레이블]: docs/a.md\n',
+      '[긴\n레이불]을 본다\n\n[긴 레이블]: docs/a.md\n',
+      '여러 줄',
+    ],
     // 이스케이프한 백틱은 코드 스팬을 열지 않는다: 뒤의 태그는 HTML이다
     [
       '- 글 \\`<b>굵게</b>` 쓴다\n- 둘째 글이다\n',
@@ -344,9 +353,8 @@ test('tinyChange: CRLF 줄바꿈으로 저장된 문서의 frontmatter 줄도 fr
 });
 
 test('tinyChange: 인라인 코드·링크 대상·참조 정의 대상·URL이 바뀐 줄은 불충족이다', () => {
-  const doc = [
-    '# 문서',
-    '',
+  // 줄마다 따로 문단이다(참조 정의가 든 문단은 문단 전체를 뺀다)
+  const body = [
     '명령 `node a.ts`를 부른다',
     '[안내](docs/a.md)를 본다',
     '[ref]: docs/a.md',
@@ -358,37 +366,38 @@ test('tinyChange: 인라인 코드·링크 대상·참조 정의 대상·URL이 
     '주소 www.example.com/a 를 본다',
     '주소 HTTP://example.com/a 를 본다',
     '[이스케이프](docs/a\\)b.md)를 본다',
-    '',
-    '[a]: docs/a.md',
-    '[b]: docs/b.md',
-    '',
-  ].join('\n');
-  const cases: [number, string, string][] = [
-    [3, '명령 `node b.ts`를 부른다', '인라인 코드가'],
-    [4, '[안내](docs/b.md)를 본다', '링크 대상이'],
-    [5, '[ref]: docs/b.md', '링크 대상이'],
-    [6, '주소 https://example.com/b 를 본다', 'URL이'],
-    // 백틱 두 개로 연 코드 스팬은 백틱 두 개에서 닫힌다(안의 백틱 하나는 코드의 글자다)
-    [7, '겹 백틱 `` a`c `` 코드', '인라인 코드가'],
-    // 링크 대상 안의 괄호는 짝을 맞춰 닫는 괄호까지 본다
-    [8, '[괄호](docs/a(1).mx)를 본다', '링크 대상이'],
-    // 참조식 링크의 레이블은 링크 대상을 고른다(문서에 정의된 레이블이면 짧은 꼴도 같다)
-    [9, '[안내][b] 참조식 링크', '링크 대상이'],
-    [10, '[b] 짧은 참조식 링크', '링크 대상이'],
-    // www. 자동 링크와 대문자 스킴도 URL이다
-    [11, '주소 www.example.com/b 를 본다', 'URL이'],
-    [12, '주소 HTTP://example.com/b 를 본다', 'URL이'],
-    // 이스케이프한 괄호는 링크 대상을 닫지 않는다
-    [13, '[이스케이프](docs/a\\)c.md)를 본다', '링크 대상이'],
+    '[a]: docs/a.md\n[b]: docs/b.md',
   ];
-  for (const [n, to, want] of cases) {
+  const doc = ['# 문서', ...body].join('\n\n') + '\n';
+  const SPAN = '여러 줄에 걸칠 수 있는 인라인 코드·링크·참조 정의가 든 문단의 줄';
+  const cases: [string, string, string][] = [
+    ['명령 `node a.ts`', '명령 `node b.ts`', '인라인 코드가 바뀌었다'],
+    ['[안내](docs/a.md)', '[안내](docs/b.md)', '링크 대상이 바뀌었다'],
+    ['[ref]: docs/a.md', '[ref]: docs/b.md', SPAN],
+    ['https://example.com/a ', 'https://example.com/b ', 'URL이 바뀌었다'],
+    // 백틱 두 개로 연 코드 스팬은 백틱 두 개에서 닫힌다(안의 백틱 하나는 코드의 글자다)
+    ['`` a`b ``', '`` a`c ``', '인라인 코드가 바뀌었다'],
+    // 링크 대상 안의 괄호는 짝을 맞춰 닫는 괄호까지 본다
+    ['(docs/a(1).md)', '(docs/a(1).mx)', '링크 대상이 바뀌었다'],
+    // 참조식 링크의 레이블은 링크 대상을 고른다(문서에 정의된 레이블이면 짧은 꼴도 같다)
+    ['[안내][a]', '[안내][b]', '링크 대상이 바뀌었다'],
+    ['[a] 짧은', '[b] 짧은', '링크 대상이 바뀌었다'],
+    // www. 자동 링크와 대문자 스킴도 URL이다
+    ['www.example.com/a', 'www.example.com/b', 'URL이 바뀌었다'],
+    ['HTTP://example.com/a', 'HTTP://example.com/b', 'URL이 바뀌었다'],
+    // 이스케이프한 괄호는 링크 대상을 닫지 않는다
+    ['a\\)b.md', 'a\\)c.md', '링크 대상이 바뀌었다'],
+  ];
+  for (const [from, to, want] of cases) {
+    const n = doc.split('\n').findIndex((l) => l.includes(from)) + 1;
+    assert.ok(n > 0, from);
     const r = repo({ 'docs/doc.md': doc });
-    head(r, { 'docs/doc.md': line(doc, n, to) });
-    fails(r, `${want} 바뀌었다: docs/doc.md:${n}`);
+    head(r, { 'docs/doc.md': doc.replace(from, to) });
+    fails(r, `${want}: docs/doc.md:${n}`);
   }
   // 둘레의 글만 고치면 충족이다
   const r = repo({ 'docs/doc.md': doc });
-  head(r, { 'docs/doc.md': line(doc, 4, '[안내](docs/a.md)를 봔다') });
+  head(r, { 'docs/doc.md': doc.replace('[안내](docs/a.md)를 본다', '[안내](docs/a.md)를 봔다') });
   assert.equal(run(r).ok, true, run(r).reason);
 });
 
