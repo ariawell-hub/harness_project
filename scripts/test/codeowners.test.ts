@@ -78,6 +78,9 @@ test('codeownersText: 이 리포의 보호 경로 전체가 설정 순서대로 
   assert.ok(rules.includes('/scripts/ @ariawell-hub'));
   assert.ok(rules.includes('/.github/ @ariawell-hub'));
   assert.ok(rules.includes('/docs/exec-plans/TEMPLATE*.md @ariawell-hub'));
+  // 에이전트가 지시로 읽는 폴더(Claude Code, Codex 설정과 Codex 스킬)는 모두 보호 경로다(Issue #324)
+  for (const dir of ['/.claude/', '/.codex/', '/.agents/'])
+    assert.ok(rules.includes(`${dir} @ariawell-hub`), dir);
   assert.ok(codeownersText(cfg).endsWith('\n'));
 });
 
