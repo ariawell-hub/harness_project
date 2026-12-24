@@ -1,0 +1,16 @@
+{
+  "plan": "20261223-tiny-pr",
+  "steps": [
+    {
+      "step": 0,
+      "name": "tiny-judge",
+      "status": "completed",
+      "completed_at": "2026-12-24T19:09:28+09:00"
+    },
+    {
+      "step": 1,
+      "name": "docs-inert",
+      "status": "pending"
+    }
+  ]
+}

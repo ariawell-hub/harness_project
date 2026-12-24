@@ -6,6 +6,7 @@ import { assessRisk, type Risk, type RiskSignal } from '../gates/risk-gate.ts';
 import type { HarnessConfig } from '../lib/config.ts';
 import { parseBranch, parseDoc } from '../lib/plan.ts';
 import { planReader } from '../lib/plan-read.ts';
+import { tinyChange } from './tiny-change.ts';
 
 export function reviewersFor(risk: Risk, author: string): { claude: boolean; codex: boolean } {
   if (risk !== 'low') return { claude: true, codex: true };
@@ -19,19 +20,26 @@ export function reviewersFor(risk: Risk, author: string): { claude: boolean; cod
  * 닿기 전에 부르기 때문이다. 같은 실패는 위험도 계산에서도 나서 high와 두 검증자가 된다
  */
 export function planAuthor(root: string, branch: string): string {
+  return planFront(root, branch).author;
+}
+
+/** PR 트리의 계획 frontmatter `author`·`size`. 없거나 읽지 못하면 ''. 던지지 않는다(planAuthor와 같은 이유) */
+function planFront(root: string, branch: string): { author: string; size: string } {
+  const none = { author: '', size: '' };
   const b = parseBranch(branch);
-  if (!b) return '';
+  if (!b) return none;
   let text: string | null;
   try {
     const reader = planReader(root);
     const ref = reader.find(b.id);
     text = ref ? reader.read(ref.file) : null;
   } catch {
-    return '';
+    return none;
   }
-  if (text === null) return '';
-  const a = parseDoc(text).frontmatter?.author;
-  return typeof a === 'string' ? a : '';
+  if (text === null) return none;
+  const fm = parseDoc(text).frontmatter;
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  return { author: str(fm?.author), size: str(fm?.size) };
 }
 
 export interface ReviewPlan {
@@ -54,17 +62,23 @@ export function planReview(o: {
   /** revert-check 결과. 확인된 revert PR은 검증자를 돌리지 않는다(10.3절). 위험도 계산은 그대로 한다 */
   revert?: RevertCheck;
 }): ReviewPlan {
-  const author = planAuthor(o.root, o.branch);
+  const { author, size } = planFront(o.root, o.branch);
   let risk: Risk = 'high';
   let reasons: string[];
+  // 위험도를 정상 계산했는가: harness-guard와 assessRisk가 모두 던지지 않았다. 둘 다 잡아 high로 두므로(fail-closed)
+  // high만 보고는 가릴 수 없다. 오타 기준의 판정 생략은 정상 계산한 high에서만 한다(gates의 risk-gate는 따로 계산한다)
+  let riskOk = false;
   try {
     let signals: RiskSignal[];
+    let guardOk = true;
     try {
       signals = harnessGuard({ root: o.root, base: o.base, cfg: o.cfg, prBody: null }).signals;
     } catch {
+      guardOk = false;
       signals = [{ risk: 'high', reason: 'harness-guard가 판정하지 못했다' }];
     }
     ({ risk, reasons } = assessRisk({ ...o, signals }));
+    riskOk = guardOk;
   } catch (e) {
     const msg = (e instanceof Error ? e.message : String(e)).split('\n')[0].slice(0, 200);
     reasons = [`위험도를 계산하지 못했다: ${msg}`];
@@ -77,5 +91,21 @@ export function planReview(o: {
       claude: false,
       codex: false,
     };
+  // 오타 기준(ADR-0009): 소규모 계획만 본다. 위험도 high(제작자 승인이 걸린다)일 때만 LLM 판정을 생략한다
+  if (size === 'small') {
+    const t = tinyChange({ root: o.root, base: o.base, branch: o.branch });
+    if (!t.ok) reasons = [...reasons, `오타 기준 불충족: ${t.reason}`];
+    else if (!riskOk)
+      reasons = [...reasons, '오타 기준 충족이나 위험도를 정상 계산하지 못해 판정한다'];
+    else if (risk === 'high')
+      return {
+        risk,
+        reasons: [...reasons, `오타 기준 충족: ${t.reason}`],
+        author,
+        claude: false,
+        codex: false,
+      };
+    else reasons = [...reasons, `오타 기준 충족이나 위험도 ${risk}라 판정한다(제작자 승인 없음)`];
+  }
   return { risk, reasons, author, ...reviewersFor(risk, author) };
 }

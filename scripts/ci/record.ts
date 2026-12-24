@@ -105,7 +105,7 @@ export function reviewLogLines(v: Verdict): string[] {
 
 export interface RecordReviewOptions {
   context: string;
-  /** 위험도·작성 도구 기준으로 이 검증자가 필요한가 */
+  /** 위험도·작성 도구·오타 기준으로 이 검증자가 필요한가 */
   needed: boolean;
   /** 판정 job이 넘긴 verdict.json 내용. 없으면 null */
   raw: string | null;
@@ -168,7 +168,7 @@ export async function recordReview(o: RecordReviewOptions): Promise<StatusPayloa
     return p;
   };
   if (!o.needed)
-    return done('success', '해당 없음(위험도·작성 도구 기준으로 이 검증자는 실행하지 않는다)');
+    return done('success', '해당 없음(위험도·작성 도구·오타 기준으로 이 검증자는 실행하지 않는다)');
   if (o.carriedFrom) {
     if (!SHA_RE.test(o.carriedFrom)) return done('error', '이어받을 원래 SHA 형식 오류');
     const d = withPatch(`이어받음 ${o.carriedFrom.slice(0, 12)}`, o.patch ?? '');

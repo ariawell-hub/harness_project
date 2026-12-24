@@ -132,6 +132,8 @@ async function setup(
       size?: 'small' | 'medium' | 'large';
       author?: string;
     };
+    /** 계획 커밋 뒤의 변경. 기본은 src/x.ts 추가 */
+    code?: (worktree: string) => void;
   } = {},
 ) {
   const fx = makeFixture({ ci: { recorderBot: BOT }, ...o.configOver });
@@ -145,7 +147,8 @@ async function setup(
     ...o.task,
   });
   commitAll(t.worktree, 'plan');
-  write(t.worktree, 'src/x.ts', 'export const x = 1;\n');
+  if (o.code) o.code(t.worktree);
+  else write(t.worktree, 'src/x.ts', 'export const x = 1;\n');
   commitAll(t.worktree, 'code');
   const bin = fakeBin(path.join(fx.dir, 'bin'));
   fakeBin(bin, FAKE_CLAUDE, 'claude');
@@ -1633,14 +1636,40 @@ test('pre-review: CI가 그 위험도에서 고르지 않는 검증자는 그 CL
       s.env.CODEX_HOME = path.join(s.fx.dir, 'no-such-codex-home');
       const r = await s.run({}, { reviewer });
       assert.equal(r.code, 0, r.lines.join('\n'));
+      // 해당 없음 줄 바로 뒤에 위험도의 이유를 낸다(CI 검증 입력의 reasons)
       assert.match(
         r.lines.join('\n'),
-        /해당 없음 — 위험도 low에서 (Claude|Codex) 검증자는 돌지 않는다/,
+        /해당 없음 — 위험도 low에서 (Claude|Codex) 검증자는 돌지 않는다\npre-review: 이유: 계획 risk: low$/m,
       );
       assert.equal(s.claudeCalls().length + s.calls().length, 0);
     } finally {
       s.fx.cleanup();
     }
+  }
+});
+
+test('pre-review: 오타 기준을 채운 위험도 high 소규모 계획은 --reviewer를 주든 안 주든 검증자를 부르지 않고 해당 없음(0)이며 이유 줄에 오타 기준 충족을 낸다', async () => {
+  const s = await setup({
+    task: { risk: 'high', size: 'small' },
+    code: (wt) => {
+      const f = path.join(wt, 'AGENTS.md');
+      writeFileSync(f, readFileSync(f, 'utf8').replace('테스트 리포', '테스트 리보'));
+    },
+  });
+  try {
+    for (const reviewer of [undefined, 'claude', 'codex'] as const) {
+      const r = await s.run({}, { reviewer });
+      const out = r.lines.join('\n');
+      assert.equal(r.code, 0, out);
+      assert.match(
+        out,
+        /^pre-review: 해당 없음 — .*\npre-review: 이유: .*오타 기준 충족: 파일 1개, 줄 1개$/m,
+        String(reviewer),
+      );
+    }
+    assert.equal(s.claudeCalls().length + s.calls().length, 0);
+  } finally {
+    s.fx.cleanup();
   }
 });
 
