@@ -236,12 +236,14 @@ const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
  */
 function container(l: string): { rest: string; code: boolean } {
   let rest = l;
+  let col = 0; // rest가 시작하는 열(표시 뒤의 탭은 이 열에서 센다)
   let marked = false;
   for (let m; (m = /^([ \t]*)(>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]|$))/.exec(rest)); marked = true) {
-    if (marked && indentOf(m[1]) >= 5) break;
+    if (marked && indentOf(m[1], col) >= 5) break;
+    col += indentOf(m[0], col);
     rest = rest.slice(m[0].length);
   }
-  return { rest, code: rest.trim() !== '' && indentOf(/^[ \t]*/.exec(rest)![0]) >= 5 };
+  return { rest, code: rest.trim() !== '' && indentOf(/^[ \t]*/.exec(rest)![0], col) >= 5 };
 }
 /** 문단을 열거나 잇는 줄인가: 인용문·목록 표시를 뗀 내용이 비지 않았고 제목·수평선이 아니다(들여쓴 코드는 classify가 먼저 분류한다) */
 const opensParagraph = (l: string) => {
@@ -250,11 +252,11 @@ const opensParagraph = (l: string) => {
 };
 /** 줄 앞부분의 인용문 표시(`>`) 수 */
 const quoteDepth = (prefix: string) => prefix.split('>').length - 1;
-/** 줄 앞부분의 열 수. 탭은 다음 탭 정지점(4열 단위)까지 간다(공백과 탭을 섞어도 Markdown처럼 센다) */
-const indentOf = (prefix: string) => {
-  let col = 0;
+/** start열에서 시작한 prefix의 열 수. 탭은 다음 탭 정지점(4열 단위)까지 간다(공백과 탭을 섞어도 Markdown처럼 센다) */
+const indentOf = (prefix: string, start = 0) => {
+  let col = start;
   for (const ch of prefix) col = ch === '\t' ? col + 4 - (col % 4) : col + 1;
-  return col;
+  return col - start;
 };
 
 /** 줄마다 판정에서 빼는 꼴. 애매하면 뺀다(불충족 쪽) */
