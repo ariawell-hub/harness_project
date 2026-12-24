@@ -1,0 +1,288 @@
+// 오타 기준(계획 20261223-tiny-pr step0, ADR-0009): 소규모 계획의 문서 PR이 있던 줄의 몇 글자만 고쳤는가.
+// planReview가 부른다. 위험도 high(제작자 승인이 걸린다)이고 이 기준을 채우면 LLM 판정을 생략한다(설계서 10.1절).
+// 계산하지 못하거나 애매한 꼴은 불충족이다(fail-closed). 작업 트리는 보지 않고 git의 커밋만 본다(계획만 작업 트리에서 읽는다).
+import { CHANGES_DIR, fragmentPathFor } from '../lib/changes.ts';
+import { git, LITERAL_PATHSPECS } from '../lib/git.ts';
+import { parseBranch, parseDoc, PLANS_DIR } from '../lib/plan.ts';
+import { planReader } from '../lib/plan-read.ts';
+
+/** 상한. 설정으로 열지 않는다(판정 생략 범위를 넓히는 설정은 검사 완화다) */
+const MAX_FILES = 3;
+const MAX_LINES = 5;
+const MAX_EDIT = 10;
+const REASON_MAX = 200;
+
+/** 경로 조건에서 빼는 docs/ 아래 폴더 */
+const EXCLUDED = [
+  'docs/decisions/',
+  `${PLANS_DIR}/`,
+  'docs/references/',
+  'docs/generated/',
+  `${CHANGES_DIR}/`,
+];
+
+/** 사용자 git 설정의 영향을 받지 않게 부르는 공통 앞부분 */
+const GIT = ['-c', 'core.quotePath=false', LITERAL_PATHSPECS];
+const DIFF = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames'];
+
+export interface TinyChange {
+  ok: boolean;
+  /** 충족이면 `파일 N개, 줄 M개`, 아니면 첫 불충족 이유(경로·줄 번호 포함, 200자 이내) */
+  reason: string;
+  files: number;
+  lines: number;
+}
+
+class Miss extends Error {}
+const miss = (why: string): never => {
+  throw new Miss(why);
+};
+
+export function tinyChange(o: { root: string; base: string; branch: string }): TinyChange {
+  try {
+    return compute(o);
+  } catch (e) {
+    const msg = (e instanceof Error ? e.message : String(e)).split('\n')[0];
+    const reason = e instanceof Miss ? msg : `오타 기준을 계산하지 못했다: ${msg}`;
+    return { ok: false, reason: reason.slice(0, REASON_MAX), files: 0, lines: 0 };
+  }
+}
+
+interface Raw {
+  path: string;
+  status: string;
+  from: string;
+  to: string;
+}
+
+function compute(o: { root: string; base: string; branch: string }): TinyChange {
+  const b = parseBranch(o.branch);
+  if (!b) miss(`계획 브랜치가 아니다: ${o.branch.slice(0, 80)}`);
+  const id = b!.id;
+  const reader = planReader(o.root);
+  const ref = reader.find(id);
+  const text = ref ? reader.read(ref.file) : null;
+  if (text === null) miss(`계획이 없다: ${id}`);
+  const size = parseDoc(text!).frontmatter?.size;
+  if (size !== 'small') miss(`소규모 계획이 아니다(size: ${String(size).slice(0, 20)})`);
+
+  const mb = git(['merge-base', o.base, 'HEAD'], o.root).trim();
+  const exempt = new Set(
+    [
+      `${PLANS_DIR}/active/${id}.md`,
+      `${PLANS_DIR}/completed/${id}.md`,
+      fragmentPathFor(o.branch) ?? '',
+    ].filter(Boolean),
+  );
+  const targets: Raw[] = [];
+  for (const f of rawDiff(o.root, mb)) {
+    // 면제: 그 계획 자신의 파일과 그 PR의 변경 조각을 새로 더한 경우(일반 파일)만
+    if (exempt.has(f.path) && f.status === 'A' && f.to === '100644') continue;
+    if (f.status === 'A') miss(`추가된 파일: ${f.path}`);
+    if (f.status === 'D') miss(`삭제된 파일: ${f.path}`);
+    if (f.status !== 'M' || f.from !== '100644' || f.to !== '100644')
+      miss(
+        `모드가 일반 파일(100644)이 아니거나 바뀌었다(${f.from}→${f.to}, ${f.status}): ${f.path}`,
+      );
+    if (!docPath(f.path)) miss(`대상 경로가 아니다: ${f.path}`);
+    targets.push(f);
+  }
+  if (targets.length === 0) miss('고친 문서가 없다');
+  if (targets.length > MAX_FILES) miss(`바뀐 파일 ${targets.length}개(상한 ${MAX_FILES})`);
+
+  let lines = 0;
+  for (const f of targets) {
+    const before = classify(git([...GIT, 'cat-file', 'blob', `${mb}:${f.path}`], o.root));
+    const after = classify(git([...GIT, 'cat-file', 'blob', `HEAD:${f.path}`], o.root));
+    for (const p of pairs(o.root, mb, f.path)) {
+      const at = `${f.path}:${p.oldNo}`;
+      // 형식은 base와 head 모두에서 본다
+      const was = before.kinds[p.oldNo - 1];
+      const now = after.kinds[p.newNo - 1];
+      if (was) miss(`${KIND_TEXT[was]}: ${at}`);
+      if (now) miss(`${KIND_TEXT[now]}: ${f.path}:${p.newNo}`);
+      const a = structure(p.old);
+      const c = structure(p.new);
+      if (a.code !== c.code) miss(`인라인 코드가 바뀌었다: ${at}`);
+      if (a.links !== c.links) miss(`링크 대상이 바뀌었다: ${at}`);
+      if (a.urls !== c.urls) miss(`URL이 바뀌었다: ${at}`);
+      const d = editDistance(p.old, p.new);
+      if (d > MAX_EDIT) miss(`편집 거리 ${d}(상한 ${MAX_EDIT}): ${at}`);
+      lines++;
+    }
+  }
+  if (lines > MAX_LINES) miss(`바뀐 줄 ${lines}개(상한 ${MAX_LINES})`);
+  return {
+    ok: true,
+    reason: `파일 ${targets.length}개, 줄 ${lines}개`,
+    files: targets.length,
+    lines,
+  };
+}
+
+/** 루트의 *.md이거나 docs/ 아래 *.md(결정 기록·계획·외부 원문·생성 파일·변경 조각 제외) */
+function docPath(p: string): boolean {
+  if (/^[^/]+\.md$/.test(p)) return true;
+  return /^docs\/.+\.md$/.test(p) && !EXCLUDED.some((d) => p.startsWith(d));
+}
+
+/** base(merge-base)와 HEAD의 바뀐 파일. `git diff --raw -z`의 기록: `:<옛 모드> <새 모드> <옛> <새> <상태>\0<경로>\0` */
+function rawDiff(root: string, mb: string): Raw[] {
+  const out = git([...GIT, 'diff', '--raw', '-z', '--no-abbrev', ...DIFF, mb, 'HEAD'], root);
+  const parts = out.split('\0');
+  const files: Raw[] = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const m = /^:(\d{6}) (\d{6}) [0-9a-f]+ [0-9a-f]+ ([A-Z])\d*$/.exec(parts[i]);
+    if (!m) miss('바뀐 파일 목록을 읽지 못했다');
+    files.push({ from: m![1], to: m![2], status: m![3], path: parts[i + 1] });
+  }
+  return files;
+}
+
+interface Pair {
+  oldNo: number;
+  newNo: number;
+  old: string;
+  new: string;
+}
+
+/** 한 파일의 바뀐 줄을 덩어리마다 짝짓는다. 지운 줄과 더한 줄의 수가 다르거나 끝 줄바꿈이 바뀌면 불충족이다 */
+function pairs(root: string, mb: string, file: string): Pair[] {
+  const out = git(
+    [...GIT, 'diff', '--unified=0', '--diff-algorithm=myers', ...DIFF, mb, 'HEAD', '--', file],
+    root,
+  );
+  const lines = out.split('\n');
+  const all: Pair[] = [];
+  let i = lines.findIndex((l) => l.startsWith('@@'));
+  if (i < 0) miss(`바뀐 줄을 읽지 못했다: ${file}`);
+  while (i < lines.length && i >= 0) {
+    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(lines[i]);
+    if (!h) miss(`diff 덩어리를 읽지 못했다: ${file}`);
+    const dels: string[] = [];
+    const adds: string[] = [];
+    let eofOld = false;
+    let eofNew = false;
+    let last: '-' | '+' | null = null;
+    for (i++; i < lines.length && !lines[i].startsWith('@@'); i++) {
+      const l = lines[i];
+      if (l.startsWith('-')) {
+        dels.push(l.slice(1));
+        last = '-';
+      } else if (l.startsWith('+')) {
+        adds.push(l.slice(1));
+        last = '+';
+      } else if (l.startsWith('\\')) {
+        if (last === '-') eofOld = true;
+        else if (last === '+') eofNew = true;
+      }
+    }
+    const at = `${file}:${h![1]}`;
+    if (eofOld !== eofNew) miss(`끝 줄바꿈이 바뀌었다: ${at}`);
+    if (adds.length > dels.length) miss(`줄 추가: ${at}`);
+    if (dels.length > adds.length) miss(`줄 삭제: ${at}`);
+    const oldStart = Number(h![1]);
+    const newStart = Number(h![2]);
+    dels.forEach((d, k) =>
+      all.push({ oldNo: oldStart + k, newNo: newStart + k, old: d, new: adds[k] }),
+    );
+  }
+  return all;
+}
+
+type Kind = 'frontmatter' | 'code' | 'indented' | 'heading' | 'html';
+const KIND_TEXT: Record<Kind, string> = {
+  frontmatter: 'frontmatter 안의 줄',
+  code: '코드 블록 안의 줄',
+  indented: '들여쓴 코드 줄',
+  heading: '제목 줄',
+  html: 'HTML이 든 줄',
+};
+
+/** 줄마다 판정에서 빼는 꼴. 애매하면 뺀다(불충족 쪽) */
+function classify(text: string): { kinds: (Kind | null)[] } {
+  // CRLF로 저장된 blob도 같은 꼴로 본다(줄 끝 CR이 남으면 `---` 구분 줄을 알아보지 못한다)
+  const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
+  const kinds: (Kind | null)[] = lines.map(() => null);
+  let i = 0;
+  if (lines[0] === '---') {
+    let j = 1;
+    while (j < lines.length && lines[j] !== '---') j++;
+    for (let k = 0; k <= Math.min(j, lines.length - 1); k++) kinds[k] = 'frontmatter';
+    i = j + 1;
+  }
+  let fence: string | null = null;
+  for (; i < lines.length; i++) {
+    const l = lines[i];
+    if (fence !== null) {
+      kinds[i] = 'code';
+      const c = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(l);
+      if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
+      continue;
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(l);
+    if (open) {
+      fence = open[1];
+      kinds[i] = 'code';
+      continue;
+    }
+    if (/^(?: {4,}|\t)/.test(l) && l.trim() !== '' && !/^\s*(?:[-*+]|\d+\.)(?:\s|$)/.test(l))
+      kinds[i] = 'indented';
+    else if (/^ {0,3}#/.test(l)) kinds[i] = 'heading';
+    else if (
+      /^ {0,3}(?:=+|-+)\s*$/.test(l) &&
+      i > 0 &&
+      lines[i - 1].trim() !== '' &&
+      !kinds[i - 1]
+    ) {
+      kinds[i] = 'heading';
+      kinds[i - 1] = 'heading';
+    }
+    if (kinds[i] === null && /<[A-Za-z/!]/.test(l)) kinds[i] = 'html';
+  }
+  return { kinds };
+}
+
+/** 줄의 인라인 코드, 링크·이미지·참조 정의의 대상, 맨 URL(차례를 지킨 문자열) */
+function structure(l: string): { code: string; links: string; urls: string } {
+  // 코드 스팬: 백틱 n개로 열고 다음의 정확히 n개짜리 백틱 묶음에서 닫는다(안의 다른 길이 백틱은 코드의 글자)
+  const code: string[] = [];
+  const runs = [...l.matchAll(/`+/g)];
+  for (let i = 0; i < runs.length; i++) {
+    const j = runs.findIndex((r, k) => k > i && r[0].length === runs[i][0].length);
+    if (j < 0) continue;
+    code.push(l.slice(runs[i].index, runs[j].index + runs[j][0].length));
+    i = j;
+  }
+  // 링크·이미지 대상: `](` 뒤에서 괄호 짝을 맞춰 닫는 괄호까지(닫히지 않으면 줄 끝까지)
+  const links: string[] = [];
+  for (let at = l.indexOf(']('); at >= 0; at = l.indexOf('](', at + 2)) {
+    let depth = 1;
+    let k = at + 2;
+    for (; k < l.length && depth > 0; k++) depth += l[k] === '(' ? 1 : l[k] === ')' ? -1 : 0;
+    links.push(l.slice(at + 2, depth > 0 ? k : k - 1));
+  }
+  const ref = /^ {0,3}\[[^\]]+\]:\s*(\S+)/.exec(l);
+  if (ref) links.push(`ref:${ref[1]}`);
+  const urls = [...l.matchAll(/https?:\/\/\S+/g)].map((m) => m[0]);
+  return {
+    code: JSON.stringify(code),
+    links: JSON.stringify(links),
+    urls: JSON.stringify(urls),
+  };
+}
+
+/** 유니코드 코드 포인트 단위 Levenshtein 거리. 상한을 넘는 것이 길이 차로 보이면 상한 + 1 */
+function editDistance(a: string, b: string): number {
+  const x = Array.from(a);
+  const y = Array.from(b);
+  if (Math.abs(x.length - y.length) > MAX_EDIT) return MAX_EDIT + 1;
+  let prev = Array.from({ length: y.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= x.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= y.length; j++)
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[y.length];
+}

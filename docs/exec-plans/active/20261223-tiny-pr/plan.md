@@ -108,6 +108,10 @@ claimed_at: 2026-12-23T11:26:05+09:00 # new-task가 채운다
   - F3: `pre-review`는 검증자가 없으면 위험도나 리뷰어 고르기 이유만 내고 끝나 `reasons`가 보이지 않는다 → 검증자 없이 끝날 때 `reasons`를 한 줄 더 내게 `pre-review.ts`를 범위에 넣었다(의사결정 로그). 작업 4의 "절차서(아래 5)"는 문서 항목 번호인 6으로 고쳤다.
   - 사전 리뷰 2회(`831c639`, Claude, main 진입점 `--reviewer claude`): 승인, P2 1개·P3 1개. 둘 다 받아들였다. P2: 이유 줄 테스트가 `--reviewer` 없는 리뷰어 고르기 경로(오타 기준 PR이 실제로 지나는 곳)를 덮지 않는다 → step0 작업 5에 그 사례를 더했다. P3: `README.md` 허용 목록 후보에 `check-skip.test.ts` 자신이 빠졌다 → step1 작업 1에 더했다.
   - 사전 리뷰 3회(`1dd8f9c`, Codex 참고 판정. main의 Codex 경로는 이 PC의 `CODEX_HOME` 전역 지침 파일로 판정하지 않아, 같은 판정 폴더·프롬프트·설정으로 직접 불렀다): 승인, 새 지적 없음, F1~F3 해소 확인. 사전 리뷰 3회: 차단 지적 0개 고침(비차단 2개 고침). G1 1라운드의 F1~F3은 위에서 고쳤다.
+- 2026-12-23 계획 검증 2라운드(head `1b130a8`): `review/claude`·`review/codex` 승인(원장 `계획 검증(G1): 해시 2ea6e70eda7b · 승인: claude, codex`).
+- 2026-12-24 step0 구현: `tinyChange`(`scripts/ci/tiny-change.ts`), `planReview`의 오타 기준 분기(정상 계산 여부를 따로 둔다), 기록 job의 "해당 없음" 설명, `pre-review`의 이유 줄, 문서(설계서 4.3·10.1절, 아키텍처 문서, 절차서 1·5절, ADR-0009, 색인, 변경 조각).
+  - 테스트를 먼저 썼다. `tiny-change.test.ts`는 모듈이 없어 실패하고, `pre-review.test.ts`의 두 사례는 이유 줄이 없어 실패하는 것을 확인한 뒤 구현했다. 불충족 사례가 모두 의도한 이유로 실패하는지 이유를 찍어 확인했다.
+  - 작업 4(원장): `needed=false`면 `recordReview`는 "해당 없음"(success)으로 끝나지만, 기록 job은 PR 번호가 있으면 `recordLedger`를 판정 없이 부른다. 원장의 열린 P0·P1은 그대로라 `review-ledger`가 실패한다(판정 생략이 열린 지적을 덮지 않는다). 푸는 길은 제작자 승인 댓글(다음 판정 실행의 기록 job이 반영)이나 기준을 넘는 변경의 재판정이다. 절차서 1절과 ADR-0009에 적었다. 동작은 바꾸지 않았다.
 
 ## 의사결정 로그
 
@@ -134,5 +138,5 @@ claimed_at: 2026-12-23T11:26:05+09:00 # new-task가 채운다
 
 ## 다음 할 일
 
-- 고친 계획을 커밋 → 사전 리뷰 → push → 계획 검증(G1) 2라운드.
-- G1 승인 뒤 step0 구현.
+- step0: 사전 리뷰 → `check` → `complete-step` → push → CI.
+- step0 병합 뒤 step1(`new-task --plan 20261223-tiny-pr --step 1`).

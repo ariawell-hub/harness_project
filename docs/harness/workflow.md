@@ -36,6 +36,8 @@ node scripts/harness.ts new-task --issue 42 --slug login-rate-limit --size mediu
 | medium | 기능 하나, 버그 수정     | `active/<id>/plan.md` + `index.json` + `stepN.md` (보통 1~3개)       |
 | large  | 여러 모듈, 아키텍처 변경 | 위와 같고 step이 여러 개                                             |
 
+- 오타·문구 수정은 단일 파일 소규모 계획(`new-task --size small`)으로 한다. 바뀐 문서가 오타 기준(설계서 10.1절, [ADR-0009](../decisions/ADR-0009-tiny-change.md))을 채우고 위험도가 high(운영 단계의 보호 문서 등)면 LLM 판정 없이 제작자 승인만으로 병합된다. 기준을 넘거나 위험도가 high가 아니면 지금처럼 판정한다. 폴더형 계획(`<id>/plan.md`)은 계획 파일 면제가 없어 기준을 채우지 못한다.
+  - 첫 head부터 기준을 채워 올린다. 앞선 head의 판정에서 열린 P0·P1 지적은 나중 head가 판정을 생략해도 원장에 열린 채 남아 `review-ledger`가 막는다. 풀려면 제작자가 그 지적에 `/harness accept F<번호>` 댓글을 달거나(다음 판정 워크플로 실행의 기록 job이 반영한다), 기준을 넘는 변경으로 다시 판정받는다.
 - 위험도(`risk`)는 규모와 별개다: low(문서·소규모), normal(일반 코드·lockfile), high(보안·인증·마이그레이션·데이터 스크립트).
   - high는 이 기준에 해당하는 작업에만 붙인다. 계획의 `risk`가 high면 그 계획의 모든 PR에 제작자 승인이 필요하므로, 기준에 해당하는 일과 아닌 일은 계획(Issue)을 나눈다.
   - 검사 약화·권한 변경이 없는 후속 수정(오타, 설치 경로, 문서)은 normal로 올린다(제작자 결정, 2026-11-15). 약화·완화가 섞이면 `harness-guard`가 높음으로 올린다.
@@ -150,6 +152,7 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
 - **push 전 사전 리뷰**: 대화 세션은 판정 라운드가 되는 push 전에 CI와 같은 Claude·Codex 판정을 로컬에서 먼저 받는다(ADR-0008 A2). main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <worktree 경로>`를 부른다. worktree의 진입점은 PR 코드라 쓰지 않는다(명령도 거부한다). main 체크아웃이 `origin/main`과 다르면 거부하므로 먼저 `start`로 당긴다.
   - 언제: 계획만 담은 head(계획 검증, 4.1절), 구현 head, 지적 대응을 올리기 전이다. 기록만 바꾸는 push와 `origin/main` 병합 갱신에는 돌리지 않는다. runner는 아직 돌리지 않는다(Issue #317).
   - 리뷰어: 위험도 high나 규모 large(계획 frontmatter `size`. 모르면 large로 본다)면 CI가 판정하는 검증자 모두, 그 밖은 작성 도구와 다른 검증자 하나다(CI의 위험도 낮음 규칙). CI가 그 위험도에서 돌리지 않는 검증자는 고르지 않는다. 명령이 `리뷰어: <이름들> — <이유>`로 고른 리뷰어를 알려 준다. 둘이면 Claude, Codex 순서로 돌고, 앞 리뷰어의 결과와 관계없이 다음 리뷰어도 돈다. 리뷰어별 줄은 `pre-review: [<검증자>]`로 시작한다.
+  - 고를 리뷰어가 없으면 "해당 없음"(종료 코드 0)으로 끝나고 다음 줄 `이유: …`에 CI 검증 입력의 이유가 나온다. `오타 기준 충족`이 있으면 CI도 LLM 판정을 생략한다(1절).
   - Windows에서는 Codex의 `.exe` 경로를 머신별 환경 변수 `HARNESS_CODEX_CMD`로 준다(npm 설치본의 `codex.cmd`는 셸 없이 실행할 수 없다, [ADR-0005](../decisions/ADR-0005-windows-native.md)). 샌드박스는 `mxc`이고 사전 측정은 Windows PowerShell로 한다. Claude도 `.exe` 경로를 `HARNESS_CLAUDE_CMD`로 줄 수 있다(없으면 설정의 `agents.claude.cmd`, 그다음 `PATH`의 `claude`).
   - Claude 판정은 CI와 같은 `--restricted`와 읽기 도구(Read·Grep·Glob)로 판정 폴더에서 돈다. 판정 전 사전 측정으로 작은 모델을 한 번 부른다(`--probe-only`도 부른다).
   - 커밋한 HEAD만 본다. 먼저 커밋하고, 구현 head는 `complete-step` 전에 돌린다(완료 커밋 뒤에 코드를 고치면 step을 되돌려야 한다, 4절).
@@ -219,7 +222,7 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
       - main과 충돌하면(그 사이 옛 방식 PR이 CHANGELOG·설계서 변경 이력을 고쳤다) main 쪽을 먼저 두고 모은 항목의 버전을 다음 번호로 올린다. 그 사이 main에 더해진 조각은 다음 모으기가 옮긴다.
   - **자체 테스트**: 보호 경로를 바꾼 PR에서는 `gates` 워크플로의 `selftest` job이 main의 시나리오로 PR의 하네스를 시험하고, 결과가 `harness-guard`에 합쳐진다. 설명이 `자체 테스트 실패: <id 목록>`이면 `selftest` job 로그에서 그 시나리오의 `✗` 줄을 보고 하네스를 고친다. 로컬에서는 `node scripts/harness.ts self-test --only <id>`로 다시 본다. `자체 테스트 결과가 없다`(`error`)는 job이 보고서를 남기지 못한 것이다(시간 초과, 실행기 오류). job 로그를 본다.
   - 시나리오가 요구하는 동작을 바꾸려면 시나리오를 먼저 고친다. `selftest` job은 PR의 시나리오가 아니라 main의 시나리오를 쓰므로, 동작과 시나리오를 한 PR에서 함께 바꾸면 통과하지 못한다. 먼저 시나리오가 옛 동작과 새 동작을 모두 받도록 고치는 PR(위험도 높음)을 병합하고, 다음 PR에서 동작을 바꾼다.
-- **교차 검증**(`review/claude`, `review/codex`): `check`가 통과하면 판정 워크플로(`judge-claude`, `judge-codex`)가 main의 정의로 돈다. 위험도 낮음은 작성 도구와 다른 검증자 1명, 보통·높음은 둘 다 판정하고, 돌지 않은 쪽은 "해당 없음(통과)"으로 기록된다. 승인이고 P0·P1 지적이 없어야 success다.
+- **교차 검증**(`review/claude`, `review/codex`): `check`가 통과하면 판정 워크플로(`judge-claude`, `judge-codex`)가 main의 정의로 돈다. 위험도 낮음은 작성 도구와 다른 검증자 1명, 보통·높음은 둘 다 판정하고(오타 기준을 채운 높음은 둘 다 돌지 않는다, 1절), 돌지 않은 쪽은 "해당 없음(통과)"으로 기록된다. 승인이고 P0·P1 지적이 없어야 success다.
   - 지적 본문(근거·제안)은 판정 실행의 `record` job 로그(`record-review:` 줄)에서 본다. runner도 같은 줄을 읽어 지적 대응 세션에 데이터로 넘긴다. 실행은 PR head 커밋 상태의 링크로 찾는다(`workflow_run` 실행은 브랜치가 `main`으로 표시된다). P0·P1을 고쳐 push하면 `check` 통과 뒤 다시 판정한다.
   - `error`(판정 없음)는 검증자 장애다. 판정 job 로그의 오류 문구를 보고, 인증·한도 문제면 제작자에게 알린다. 다른 검증자로 대신하지 않는다.
   - **승인 이어받기**: PR을 `origin/main` 병합으로 갱신했을 때, 변경이 그대로면(patch-id 같음, PR 파일이 바이트 단위로 같음, main에서 바뀐 파일과 겹치지 않음) 판정 없이 `이어받음 <sha>`가 기록된다. 위험도 높음도 같다(ADR-0008 F4). 그 밖의 경우는 다시 판정한다.
