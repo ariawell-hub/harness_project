@@ -255,12 +255,14 @@ function classify(text: string): { kinds: (Kind | null)[]; defs: Set<string> } {
     if (fence) {
       kinds[k] = 'code';
       const c = FENCE_CLOSE.exec(l);
-      // 여는 울타리보다 4칸 이상 들여쓴 꼴과 인용문 깊이가 다른 꼴은 닫지 않는다(코드의 글자다)
+      // 닫는 줄의 들여쓰기는 max(3, 여는 줄의 들여쓰기)까지다. 진짜 울타리의 여는 줄은 컨테이너 내용 열 + 3 안에 있으므로
+      // 이 한도 안의 울타리 꼴은 Markdown에서도 닫는 울타리다(실제보다 덜 닫을 수는 있어도 더 닫지 않는다).
+      // 인용문 깊이가 다른 꼴도 닫지 않는다(코드의 글자다)
       if (
         c &&
         c[3][0] === fence.ch &&
         c[3].length >= fence.len &&
-        indentOf(c[1] + c[2]) <= fence.indent + 3 &&
+        indentOf(c[1] + c[2]) <= Math.max(3, fence.indent) &&
         quoteDepth(c[1]) === fence.quote
       )
         fence = null;
