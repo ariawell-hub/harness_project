@@ -157,7 +157,9 @@ test('tinyChange: 줄 추가·삭제, 줄 6개, 편집 거리 11, 파일 4개는
 
   r = repo({ 'docs/guide.md': GUIDE });
   let six = GUIDE;
-  for (const n of [3, 4, 5, 6, 7, 8]) six = line(six, n, `${six.split('\n')[n - 1]}!`);
+  // 줄마다 끝의 마침표를 느낌표로 바꾼다(한글 옆 문장 부호라 글자 조건은 지난다)
+  for (const n of [3, 4, 5, 6, 7, 8])
+    six = line(six, n, six.split('\n')[n - 1].replace(/\.$/, '!'));
   head(r, { 'docs/guide.md': six });
   fails(r, '줄 6개');
 
@@ -347,6 +349,52 @@ test('tinyChange: 여러 줄 구조(인용문·목록 안의 울타리, 여러 �
     const t = run(r);
     assert.equal(t.ok, true, t.reason);
   }
+});
+
+test('tinyChange: 바뀐 글자는 한글과 한글 옆의 띄어쓰기·문장 부호뿐이어야 한다', () => {
+  const doc = [
+    '# 문서',
+    '',
+    '이 문서는 harness를 쓴다',
+    '',
+    '설계서 10.1절을 본다',
+    '',
+    '명령 rm -rf /tmp 를 적는다',
+    '',
+    '값은 1.5다',
+    '',
+    '방법을설명한다',
+    '',
+    '문장이 끝난다',
+    '',
+  ].join('\n');
+  const fail: [string, string][] = [
+    ['harness를', 'harnes를'],
+    ['10.1절', '10.2절'],
+    ['rm -rf /tmp', 'rm -rf / tmp'],
+    ['1.5다', '1,5다'],
+  ];
+  for (const [from, to] of fail) {
+    const n = doc.split('\n').findIndex((l) => l.includes(from)) + 1;
+    const r = repo({ 'docs/doc.md': doc });
+    head(r, { 'docs/doc.md': doc.replace(from, to) });
+    fails(r, `한글 밖의 글자가 바뀌었다: docs/doc.md:${n}`);
+  }
+  // 한글 사이 띄어쓰기와 한글 옆 문장 부호는 충족이다
+  for (const [from, to] of [
+    ['방법을설명한다', '방법을 설명한다'],
+    ['문장이 끝난다', '문장이 끝난다.'],
+  ]) {
+    const r = repo({ 'docs/doc.md': doc });
+    head(r, { 'docs/doc.md': doc.replace(from, to) });
+    const t = run(r);
+    assert.equal(t.ok, true, t.reason);
+  }
+  // 코드 블록 경계를 잘못 읽어도 영문 명령의 변경은 바뀐 글자로 막힌다(사전 리뷰의 목록 안 울타리 사례)
+  const fence = '- ```\n  echo zero\n    ```\n\n```\necho one\n```\n';
+  const r = repo({ 'docs/doc.md': fence });
+  head(r, { 'docs/doc.md': fence.replace('echo one', 'echo two') });
+  fails(r, /한글 밖의 글자|코드/);
 });
 
 test('tinyChange: CRLF 줄바꿈으로 저장된 문서의 frontmatter 줄도 frontmatter로 보아 불충족이다', () => {

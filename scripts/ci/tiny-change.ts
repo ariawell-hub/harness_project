@@ -109,6 +109,7 @@ function compute(o: { root: string; base: string; branch: string }): TinyChange 
       if (a.urls !== c.urls) miss(`URL이 바뀌었다: ${at}`);
       const d = editDistance(p.old, p.new);
       if (d > MAX_EDIT) miss(`편집 거리 ${d}(상한 ${MAX_EDIT}): ${at}`);
+      if (!koreanEdit(p.old, p.new)) miss(`한글 밖의 글자가 바뀌었다: ${at}`);
       lines++;
     }
   }
@@ -412,6 +413,40 @@ function structure(l: string, defs: Set<string>): { code: string; links: string;
     links: JSON.stringify(links),
     urls: JSON.stringify(urls),
   };
+}
+
+const HANGUL = /[\u1100-\u11FF\u3130-\u318F\uAC00-\uD7A3]/u;
+const PUNCT = new Set(['.', ',', '?', '!']);
+
+/**
+ * 바뀐 글자가 한글뿐인가(ADR-0009). 두 줄의 공통 앞·뒤를 잘라 낸 가운데(코드 포인트 단위)의 글자를 본다.
+ * 한글은 늘, 띄어쓰기는 양옆이 한글일 때, 문장 부호(. , ? !)는 한쪽 옆이 한글일 때만 허용한다. 옆은 그 글자가 있는 줄에서 본다.
+ * 코드·명령·링크·숫자의 변경은 이 조건에서 막히므로, 형식 판정이 코드 블록 등을 잘못 읽어도 생기는 위험은 한글 글 수정에 그친다
+ */
+function koreanEdit(a: string, b: string): boolean {
+  const x = Array.from(a);
+  const y = Array.from(b);
+  let pre = 0;
+  while (pre < x.length && pre < y.length && x[pre] === y[pre]) pre++;
+  let suf = 0;
+  while (
+    suf < x.length - pre &&
+    suf < y.length - pre &&
+    x[x.length - 1 - suf] === y[y.length - 1 - suf]
+  )
+    suf++;
+  const ok = (cs: string[], from: number, to: number) => {
+    const hangul = (i: number) => i >= 0 && i < cs.length && HANGUL.test(cs[i]);
+    for (let i = from; i < to; i++) {
+      const c = cs[i];
+      if (HANGUL.test(c)) continue;
+      if (c === ' ' && hangul(i - 1) && hangul(i + 1)) continue;
+      if (PUNCT.has(c) && (hangul(i - 1) || hangul(i + 1))) continue;
+      return false;
+    }
+    return true;
+  };
+  return ok(x, pre, x.length - suf) && ok(y, pre, y.length - suf);
 }
 
 /** 유니코드 코드 포인트 단위 Levenshtein 거리. 상한을 넘는 것이 길이 차로 보이면 상한 + 1 */

@@ -36,7 +36,7 @@ node scripts/harness.ts new-task --issue 42 --slug login-rate-limit --size mediu
 | medium | 기능 하나, 버그 수정     | `active/<id>/plan.md` + `index.json` + `stepN.md` (보통 1~3개)       |
 | large  | 여러 모듈, 아키텍처 변경 | 위와 같고 step이 여러 개                                             |
 
-- 오타·문구 수정은 단일 파일 소규모 계획(`new-task --size small`)으로 한다. 바뀐 문서가 오타 기준(설계서 10.1절, [ADR-0009](../decisions/ADR-0009-tiny-change.md))을 채우고 위험도가 high(운영 단계의 보호 문서 등)면 LLM 판정 없이 제작자 승인만으로 병합된다. 기준을 넘거나 위험도가 high가 아니면 지금처럼 판정한다. 폴더형 계획(`<id>/plan.md`)은 계획 파일 면제가 없어 기준을 채우지 못한다.
+- 오타·문구 수정은 단일 파일 소규모 계획(`new-task --size small`)으로 한다. 바뀐 문서가 오타 기준(설계서 10.1절, [ADR-0009](../decisions/ADR-0009-tiny-change.md))을 채우고 위험도가 high(운영 단계의 보호 문서 등)면 LLM 판정 없이 제작자 승인만으로 병합된다. 바뀐 글자가 한글(과 한글 옆의 띄어쓰기·문장 부호)뿐이어야 하므로 영문·숫자 오타는 기준에 들지 않는다. 기준을 넘거나 위험도가 high가 아니면 지금처럼 판정한다. 폴더형 계획(`<id>/plan.md`)은 계획 파일 면제가 없어 기준을 채우지 못한다.
   - 첫 head부터 기준을 채워 올린다. 앞선 head의 판정에서 열린 P0·P1 지적은 나중 head가 판정을 생략해도 원장에 열린 채 남아 `review-ledger`가 막는다. 풀려면 제작자가 그 지적에 `/harness accept F<번호>` 댓글을 달거나(다음 판정 워크플로 실행의 기록 job이 반영한다), 기준을 넘는 변경으로 다시 판정받는다.
 - 위험도(`risk`)는 규모와 별개다: low(문서·소규모), normal(일반 코드·lockfile), high(보안·인증·마이그레이션·데이터 스크립트).
   - high는 이 기준에 해당하는 작업에만 붙인다. 계획의 `risk`가 high면 그 계획의 모든 PR에 제작자 승인이 필요하므로, 기준에 해당하는 일과 아닌 일은 계획(Issue)을 나눈다.
