@@ -293,6 +293,13 @@ test('tinyChange: 인라인 코드·링크 대상·참조 정의 대상·URL이 
     '주소 https://example.com/a 를 본다',
     '겹 백틱 `` a`b `` 코드',
     '[괄호](docs/a(1).md)를 본다',
+    '[안내][a] 참조식 링크',
+    '[a] 짧은 참조식 링크',
+    '주소 www.example.com/a 를 본다',
+    '주소 HTTP://example.com/a 를 본다',
+    '',
+    '[a]: docs/a.md',
+    '[b]: docs/b.md',
     '',
   ].join('\n');
   const cases: [number, string, string][] = [
@@ -304,6 +311,12 @@ test('tinyChange: 인라인 코드·링크 대상·참조 정의 대상·URL이 
     [7, '겹 백틱 `` a`c `` 코드', '인라인 코드가'],
     // 링크 대상 안의 괄호는 짝을 맞춰 닫는 괄호까지 본다
     [8, '[괄호](docs/a(1).mx)를 본다', '링크 대상이'],
+    // 참조식 링크의 레이블은 링크 대상을 고른다(문서에 정의된 레이블이면 짧은 꼴도 같다)
+    [9, '[안내][b] 참조식 링크', '링크 대상이'],
+    [10, '[b] 짧은 참조식 링크', '링크 대상이'],
+    // www. 자동 링크와 대문자 스킴도 URL이다
+    [11, '주소 www.example.com/b 를 본다', 'URL이'],
+    [12, '주소 HTTP://example.com/b 를 본다', 'URL이'],
   ];
   for (const [n, to, want] of cases) {
     const r = repo({ 'docs/doc.md': doc });
@@ -343,7 +356,7 @@ test('tinyChange: 중규모 계획, 폴더형 소규모 계획, 계획 없는 �
   assert.match(t.reason, /계산하지 못했다/);
 });
 
-test('tinyChange: 사용자 git 설정(diff.external, core.quotePath)에 흔들리지 않는다', () => {
+test('tinyChange: 사용자 git 설정(diff.external, core.quotePath, diff.interHunkContext)에 흔들리지 않는다', () => {
   const one = line(GUIDE, 3, '이 문서는 하네스를 쓰는 방볍을 설명한다.');
   const r = repo({ 'docs/한글.md': GUIDE });
   head(r, { 'docs/한글.md': one });
@@ -353,6 +366,15 @@ test('tinyChange: 사용자 git 설정(diff.external, core.quotePath)에 흔들�
   const t = run(r);
   assert.equal(t.ok, true, t.reason);
   assert.deepEqual([t.files, t.lines], [1, 1]);
+  // 덩어리 사이 문맥 설정이 떨어진 추가와 삭제를 한 덩어리로 합쳐도 줄 옮기기를 줄 수정으로 짝짓지 않는다
+  const lines = GUIDE.split('\n');
+  const moved = [...lines.slice(0, 3), lines[7], ...lines.slice(3, 7), ...lines.slice(8)].join(
+    '\n',
+  );
+  const m = repo({ 'docs/guide.md': GUIDE });
+  head(m, { 'docs/guide.md': moved });
+  sh('git', ['config', 'diff.interHunkContext', '10'], m.root);
+  fails(m, '줄 추가: docs/guide.md:3');
 });
 
 // ---------- 판정 생략(planReview) ----------

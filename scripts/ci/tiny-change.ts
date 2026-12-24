@@ -94,6 +94,7 @@ function compute(o: { root: string; base: string; branch: string }): TinyChange 
   for (const f of targets) {
     const before = classify(git([...GIT, 'cat-file', 'blob', `${mb}:${f.path}`], o.root));
     const after = classify(git([...GIT, 'cat-file', 'blob', `HEAD:${f.path}`], o.root));
+    const defs = new Set([...before.defs, ...after.defs]);
     for (const p of pairs(o.root, mb, f.path)) {
       const at = `${f.path}:${p.oldNo}`;
       // 형식은 base와 head 모두에서 본다
@@ -101,8 +102,8 @@ function compute(o: { root: string; base: string; branch: string }): TinyChange 
       const now = after.kinds[p.newNo - 1];
       if (was) miss(`${KIND_TEXT[was]}: ${at}`);
       if (now) miss(`${KIND_TEXT[now]}: ${f.path}:${p.newNo}`);
-      const a = structure(p.old);
-      const c = structure(p.new);
+      const a = structure(p.old, defs);
+      const c = structure(p.new, defs);
       if (a.code !== c.code) miss(`인라인 코드가 바뀌었다: ${at}`);
       if (a.links !== c.links) miss(`링크 대상이 바뀌었다: ${at}`);
       if (a.urls !== c.urls) miss(`URL이 바뀌었다: ${at}`);
@@ -149,7 +150,19 @@ interface Pair {
 /** 한 파일의 바뀐 줄을 덩어리마다 짝짓는다. 지운 줄과 더한 줄의 수가 다르거나 끝 줄바꿈이 바뀌면 불충족이다 */
 function pairs(root: string, mb: string, file: string): Pair[] {
   const out = git(
-    [...GIT, 'diff', '--unified=0', '--diff-algorithm=myers', ...DIFF, mb, 'HEAD', '--', file],
+    // --inter-hunk-context=0: 사용자 설정(diff.interHunkContext)이 떨어진 덩어리를 문맥 줄을 끼고 합치지 않게 한다
+    [
+      ...GIT,
+      'diff',
+      '--unified=0',
+      '--inter-hunk-context=0',
+      '--diff-algorithm=myers',
+      ...DIFF,
+      mb,
+      'HEAD',
+      '--',
+      file,
+    ],
     root,
   );
   const lines = out.split('\n');
@@ -175,7 +188,7 @@ function pairs(root: string, mb: string, file: string): Pair[] {
       } else if (l.startsWith('\\')) {
         if (last === '-') eofOld = true;
         else if (last === '+') eofNew = true;
-      }
+      } else if (l !== '') miss(`diff 덩어리에 문맥 줄이 있다: ${file}`);
     }
     const at = `${file}:${h![1]}`;
     if (eofOld !== eofNew) miss(`끝 줄바꿈이 바뀌었다: ${at}`);
@@ -200,7 +213,7 @@ const KIND_TEXT: Record<Kind, string> = {
 };
 
 /** 줄마다 판정에서 빼는 꼴. 애매하면 뺀다(불충족 쪽) */
-function classify(text: string): { kinds: (Kind | null)[] } {
+function classify(text: string): { kinds: (Kind | null)[]; defs: Set<string> } {
   // CRLF로 저장된 blob도 같은 꼴로 본다(줄 끝 CR이 남으면 `---` 구분 줄을 알아보지 못한다)
   const lines = text.split('\n').map((l) => l.replace(/\r$/, ''));
   const kinds: (Kind | null)[] = lines.map(() => null);
@@ -210,6 +223,12 @@ function classify(text: string): { kinds: (Kind | null)[] } {
     while (j < lines.length && lines[j] !== '---') j++;
     for (let k = 0; k <= Math.min(j, lines.length - 1); k++) kinds[k] = 'frontmatter';
     i = j + 1;
+  }
+  // 참조 정의(`[x]: …`)의 레이블. 줄 안의 `[x]`가 이 레이블이면 링크다(대소문자·공백 무시)
+  const defs = new Set<string>();
+  for (const l of lines) {
+    const d = /^ {0,3}\[([^\]]+)\]:/.exec(l);
+    if (d) defs.add(label(d[1]));
   }
   let fence: string | null = null;
   for (; i < lines.length; i++) {
@@ -240,11 +259,16 @@ function classify(text: string): { kinds: (Kind | null)[] } {
     }
     if (kinds[i] === null && /<[A-Za-z/!]/.test(l)) kinds[i] = 'html';
   }
-  return { kinds };
+  return { kinds, defs };
 }
 
-/** 줄의 인라인 코드, 링크·이미지·참조 정의의 대상, 맨 URL(차례를 지킨 문자열) */
-function structure(l: string): { code: string; links: string; urls: string } {
+const label = (x: string) => x.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/**
+ * 줄의 인라인 코드, 링크·이미지·참조 정의의 대상과 참조식 링크의 레이블, 맨 URL(차례를 지킨 문자열).
+ * defs는 base와 head 문서에 정의된 참조 레이블이다
+ */
+function structure(l: string, defs: Set<string>): { code: string; links: string; urls: string } {
   // 코드 스팬: 백틱 n개로 열고 다음의 정확히 n개짜리 백틱 묶음에서 닫는다(안의 다른 길이 백틱은 코드의 글자)
   const code: string[] = [];
   const runs = [...l.matchAll(/`+/g)];
@@ -264,7 +288,12 @@ function structure(l: string): { code: string; links: string; urls: string } {
   }
   const ref = /^ {0,3}\[[^\]]+\]:\s*(\S+)/.exec(l);
   if (ref) links.push(`ref:${ref[1]}`);
-  const urls = [...l.matchAll(/https?:\/\/\S+/g)].map((m) => m[0]);
+  // 참조식 링크: `[글][레이블]`의 레이블은 늘, `[레이블]`·`[레이블][]`은 문서에 정의된 레이블일 때 링크다
+  for (const m of l.matchAll(/\]\[([^\]]*)\]/g)) links.push(`label:${m[1]}`);
+  for (const m of l.matchAll(/\[([^[\]]+)\]/g))
+    if (defs.has(label(m[1]))) links.push(`label:${label(m[1])}`);
+  // 맨 URL: 스킴은 대소문자를 가리지 않고, GFM의 www. 자동 링크도 센다
+  const urls = [...l.matchAll(/(?:https?:\/\/|www\.)\S+/gi)].map((m) => m[0]);
   return {
     code: JSON.stringify(code),
     links: JSON.stringify(links),
