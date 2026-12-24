@@ -11,6 +11,7 @@ export const MANIFEST: readonly { glob: string; kind: Kind }[] = [
   // 템플릿 리포 자신의 기록·도구 설정과, 템플릿 리포에서만 쓰는 스킬(그 파일을 요구하는 테스트도)
   ...group('skip', [
     '.claude/skills/harness/**',
+    '.agents/skills/harness/**',
     'scripts/test/adopt-skill.test.ts',
     'docs/exec-plans/active/**',
     'docs/exec-plans/completed/**',

@@ -195,6 +195,9 @@ test('분류표: 템플릿 HEAD의 모든 파일이 분류돼 있고, 복사·�
     'docs/exec-plans/TEMPLATE-step.md': 'copy',
     'docs/SECURITY.md': 'copy',
     '.claude/skills/harness/SKILL.md': 'skip',
+    // 템플릿 전용 스킬은 Codex용 사본도 복사하지 않는다. 다른 스킬의 사본은 복사한다(Issue #324)
+    '.agents/skills/harness/SKILL.md': 'skip',
+    '.agents/skills/web-verify/SKILL.md': 'copy',
     'scripts/test/adopt-skill.test.ts': 'skip',
     'scripts/test/adopt-detect.test.ts': 'copy',
     'docs/exec-plans/active/x/plan.md': 'skip',

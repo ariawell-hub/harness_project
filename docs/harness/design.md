@@ -1124,7 +1124,7 @@ pnpm test src/auth/login-guard.spec.ts
 
 **보호 경로 정책 (단계별)**
 - **보호 경로**
-  - 하네스 로직: `scripts/`, `.github/`, `.claude/`, `.codex/`, 린트·테스트 설정, `CODEOWNERS`, `.gitignore`, `.gitattributes`, `docs/harness/`
+  - 하네스 로직: `scripts/`, `.github/`, `.claude/`, `.codex/`, `.agents/`(Codex 스킬), 린트·테스트 설정, `CODEOWNERS`, `.gitignore`, `.gitattributes`, `docs/harness/`
   - 로컬에서 실행되는 파일(제작자·외주 개발자 머신에서도 실행됨): `.mcp.json`, git hook 폴더, `.devcontainer/`, `.vscode/`, `Makefile`·`justfile` 등 표준 명령 정의, `package.json`의 `scripts` 항목, 패키지 매니저 설정
   - 규범 문서(문서가 곧 프롬프트, 14.6절): `AGENTS.md`, `CLAUDE.md`, `ARCHITECTURE.md`, `docs/core-beliefs.md`, `docs/SECURITY.md`, 계획 템플릿, 검증 체크리스트·프롬프트
 - **샌드박스·권한 완화 탐지**: `harness-guard`가 LLM 판단 없이 규칙으로 탐지한다. 대상은 Codex `sandbox_mode = "danger-full-access"`·`approval_policy` 완화, Claude Code `defaultMode: "bypassPermissions"`·`--dangerously-skip-permissions`·`enableAllProjectMcpServers`, 무인 권한 프로필(4.5절)보다 넓히는 `permissions.allow` 추가, 훅 삭제·비활성화, `.gitignore`의 `.env` 항목 삭제다. 탐지되면 PR에 표시한다. 표시된 PR은 `risk-gate`가 위험도를 "높음"으로 올려 제작자의 head 승인이 있어야 병합된다(제작자 결정 2026-11-14, Issue #53). 검사 약화 흔적(워크플로·job 삭제, `harness.config.json`의 표준 명령·보호 경로·위험도 표·`stage` 등 판정 관련 키 변경, 워크플로의 새 `write` 권한)과 정해 둔 environment 밖 참조도 같은 방식으로 처리한다. `CHANGELOG`·PR 본문 체크리스트 누락과 워크플로 캐시 사용은 작성자가 고칠 수 있으므로 `harness-guard` 실패다.

@@ -4,6 +4,7 @@
 /.github/ @ariawell-hub
 /.claude/ @ariawell-hub
 /.codex/ @ariawell-hub
+/.agents/ @ariawell-hub
 /CODEOWNERS @ariawell-hub
 /.gitignore @ariawell-hub
 /.gitattributes @ariawell-hub
