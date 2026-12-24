@@ -203,14 +203,24 @@ function pairs(root: string, mb: string, file: string): Pair[] {
   return all;
 }
 
-type Kind = 'frontmatter' | 'code' | 'indented' | 'heading' | 'html';
+type Kind = 'frontmatter' | 'code' | 'indented' | 'heading' | 'html' | 'quote';
 const KIND_TEXT: Record<Kind, string> = {
   frontmatter: 'frontmatter 안의 줄',
   code: '코드 블록 안의 줄',
   indented: '들여쓴 코드 줄',
   heading: '제목 줄',
-  html: 'HTML이 든 줄',
+  html: 'HTML 블록이나 HTML이 든 문단의 줄',
+  quote: '인용문 줄',
 };
+
+/** 여는 울타리: 공백과 인용문·목록 표시 뒤의 ```·~~~. 넉넉하게 연다(코드로 더 보는 것은 불충족 쪽이다) */
+const FENCE_OPEN = /^((?:[ \t]*(?:>|[-*+]|\d{1,9}[.)]))*)([ \t]*)(`{3,}|~{3,})/;
+/** 닫는 울타리: 인용문 표시와 공백 뒤에 울타리 글자만 있는 줄. 들여쓰기는 classify가 엄격하게 본다 */
+const FENCE_CLOSE = /^((?:[ \t]*>)*)([ \t]*)(`{3,}|~{3,})[ \t]*$/;
+/** 빈 줄로 끝나지 않는 원문 HTML 블록 */
+const RAW_HTML = /<(script|pre|style|textarea)(?=[\s>]|$)/i;
+/** 인용문 표시를 뺀 들여쓰기 칸 수(탭은 4칸) */
+const indentOf = (prefix: string) => prefix.replace(/>/g, '').replace(/\t/g, '    ').length;
 
 /** 줄마다 판정에서 빼는 꼴. 애매하면 뺀다(불충족 쪽) */
 function classify(text: string): { kinds: (Kind | null)[]; defs: Set<string> } {
@@ -230,34 +240,69 @@ function classify(text: string): { kinds: (Kind | null)[]; defs: Set<string> } {
     const d = /^ {0,3}\[([^\]]+)\]:/.exec(l);
     if (d) defs.add(label(d[1]));
   }
-  let fence: string | null = null;
-  for (; i < lines.length; i++) {
-    const l = lines[i];
-    if (fence !== null) {
-      kinds[i] = 'code';
-      const c = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(l);
-      if (c && c[1][0] === fence[0] && c[1].length >= fence.length) fence = null;
+  // 1) 여러 줄 영역: 울타리 코드, HTML 주석, 원문 HTML 블록. 닫는 줄이 없으면 문서 끝까지다(불충족 쪽)
+  let fence: { ch: string; len: number; indent: number } | null = null;
+  let htmlEnd: RegExp | null = null;
+  for (let k = i; k < lines.length; k++) {
+    const l = lines[k];
+    if (fence) {
+      kinds[k] = 'code';
+      const c = FENCE_CLOSE.exec(l);
+      // 여는 울타리보다 4칸 이상 들여쓴 울타리 꼴은 닫지 않는다(코드의 글자다)
+      if (
+        c &&
+        c[3][0] === fence.ch &&
+        c[3].length >= fence.len &&
+        indentOf(c[1] + c[2]) <= fence.indent + 3
+      )
+        fence = null;
       continue;
     }
-    const open = /^ {0,3}(`{3,}|~{3,})/.exec(l);
+    if (htmlEnd) {
+      kinds[k] = 'html';
+      if (htmlEnd.test(l)) htmlEnd = null;
+      continue;
+    }
+    const open = FENCE_OPEN.exec(l);
     if (open) {
-      fence = open[1];
-      kinds[i] = 'code';
+      fence = { ch: open[3][0], len: open[3].length, indent: indentOf(open[1] + open[2]) };
+      kinds[k] = 'code';
       continue;
     }
+    // 인라인 코드 안의 `<!--`·`<pre>`는 글자다
+    const t = withoutCode(l);
+    const comment = t.lastIndexOf('<!--');
+    const raw = RAW_HTML.exec(t);
+    if (comment >= 0 && !t.includes('-->', comment + 4)) htmlEnd = /-->/;
+    else if (raw && !new RegExp(`</${raw[1]}>`, 'i').test(t))
+      htmlEnd = new RegExp(`</${raw[1]}>`, 'i');
+    if (htmlEnd) kinds[k] = 'html';
+  }
+  // 2) 줄 단위: 들여쓴 코드(목록 항목 제외), # 제목
+  for (let k = i; k < lines.length; k++) {
+    const l = lines[k];
+    if (kinds[k]) continue;
     if (/^(?: {4,}|\t)/.test(l) && l.trim() !== '' && !/^\s*(?:[-*+]|\d+\.)(?:\s|$)/.test(l))
-      kinds[i] = 'indented';
-    else if (/^ {0,3}#/.test(l)) kinds[i] = 'heading';
-    else if (
-      /^ {0,3}(?:=+|-+)\s*$/.test(l) &&
-      i > 0 &&
-      lines[i - 1].trim() !== '' &&
-      !kinds[i - 1]
-    ) {
-      kinds[i] = 'heading';
-      kinds[i - 1] = 'heading';
+      kinds[k] = 'indented';
+    else if (/^ {0,3}#/.test(l)) kinds[k] = 'heading';
+  }
+  // 3) 문단(빈 줄이나 위의 꼴로 나뉜 줄 묶음) 단위: Setext 밑줄·인용문·HTML이 든 문단은 문단 전체를 뺀다.
+  // 여러 줄 Setext 제목, 인용문의 이어진 줄, 빈 줄로 끝나는 HTML 블록 안의 줄이 그렇다
+  for (let k = i; k < lines.length;) {
+    if (kinds[k] || lines[k].trim() === '') {
+      k++;
+      continue;
     }
-    if (kinds[i] === null && /<[A-Za-z/!]/.test(l)) kinds[i] = 'html';
+    let e = k;
+    while (e < lines.length && !kinds[e] && lines[e].trim() !== '') e++;
+    let kind: Kind | null = null;
+    for (let m = k; m < e && !kind; m++) {
+      if (m > k && /^ {0,3}(?:=+|-+)[ \t]*$/.test(lines[m])) kind = 'heading';
+      else if (/^ {0,3}>/.test(lines[m])) kind = 'quote';
+      else if (/<[A-Za-z/!?]/.test(withoutCode(lines[m]))) kind = 'html';
+    }
+    if (kind) for (let m = k; m < e; m++) kinds[m] = kind;
+    k = e;
   }
   return { kinds, defs };
 }
@@ -265,25 +310,54 @@ function classify(text: string): { kinds: (Kind | null)[]; defs: Set<string> } {
 const label = (x: string) => x.trim().replace(/\s+/g, ' ').toLowerCase();
 
 /**
- * 줄의 인라인 코드, 링크·이미지·참조 정의의 대상과 참조식 링크의 레이블, 맨 URL(차례를 지킨 문자열).
- * defs는 base와 head 문서에 정의된 참조 레이블이다
+ * 코드 스팬의 [시작, 끝) 위치. 백틱 n개로 열고 다음의 정확히 n개짜리 묶음에서 닫는다(안의 다른 길이 백틱은 코드의 글자).
+ * 이스케이프한 백틱(\\`)이 있으면 스팬을 확실히 가릴 수 없어 null이다(부르는 쪽이 불충족 쪽으로 다룬다)
  */
-function structure(l: string, defs: Set<string>): { code: string; links: string; urls: string } {
-  // 코드 스팬: 백틱 n개로 열고 다음의 정확히 n개짜리 백틱 묶음에서 닫는다(안의 다른 길이 백틱은 코드의 글자)
-  const code: string[] = [];
+function codeSpans(l: string): [number, number][] | null {
+  if (l.includes('\\`')) return null;
+  const spans: [number, number][] = [];
   const runs = [...l.matchAll(/`+/g)];
   for (let i = 0; i < runs.length; i++) {
     const j = runs.findIndex((r, k) => k > i && r[0].length === runs[i][0].length);
     if (j < 0) continue;
-    code.push(l.slice(runs[i].index, runs[j].index + runs[j][0].length));
+    spans.push([runs[i].index, runs[j].index + runs[j][0].length]);
     i = j;
   }
-  // 링크·이미지 대상: `](` 뒤에서 괄호 짝을 맞춰 닫는 괄호까지(닫히지 않으면 줄 끝까지)
+  return spans;
+}
+
+/** 코드 스팬을 공백 하나로 바꾼 줄. 스팬을 가릴 수 없으면 그대로(HTML을 더 찾는 쪽) */
+function withoutCode(l: string): string {
+  let out = '';
+  let at = 0;
+  for (const [a, b] of codeSpans(l) ?? []) {
+    out += l.slice(at, a) + ' ';
+    at = b;
+  }
+  return out + l.slice(at);
+}
+
+/**
+ * 줄의 인라인 코드, 링크·이미지·참조 정의의 대상과 참조식 링크의 레이블, 맨 URL(차례를 지킨 문자열).
+ * defs는 base와 head 문서에 정의된 참조 레이블이다
+ */
+function structure(l: string, defs: Set<string>): { code: string; links: string; urls: string } {
+  // 코드 스팬을 가릴 수 없으면 줄 전체를 코드로 본다(줄이 바뀌면 불충족)
+  const spans = codeSpans(l);
+  const code = spans ? spans.map(([a, b]) => l.slice(a, b)) : [l];
+  // 링크·이미지 대상: `](` 뒤에서 괄호 짝을 맞춰 닫는 괄호까지(이스케이프 제외, 닫히지 않으면 줄 끝까지)
   const links: string[] = [];
   for (let at = l.indexOf(']('); at >= 0; at = l.indexOf('](', at + 2)) {
     let depth = 1;
     let k = at + 2;
-    for (; k < l.length && depth > 0; k++) depth += l[k] === '(' ? 1 : l[k] === ')' ? -1 : 0;
+    for (; k < l.length && depth > 0; k++) {
+      // 백슬래시로 이스케이프한 글자는 괄호로 세지 않는다
+      if (l[k] === '\\') {
+        k++;
+        continue;
+      }
+      depth += l[k] === '(' ? 1 : l[k] === ')' ? -1 : 0;
+    }
     links.push(l.slice(at + 2, depth > 0 ? k : k - 1));
   }
   const ref = /^ {0,3}\[[^\]]+\]:\s*(\S+)/.exec(l);

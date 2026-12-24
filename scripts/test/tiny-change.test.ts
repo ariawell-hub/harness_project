@@ -268,6 +268,66 @@ test('tinyChange: 제목·Setext 제목·frontmatter·코드 블록·들여쓴 �
   }
 });
 
+test('tinyChange: 여러 줄 구조(인용문·목록 안의 울타리, 여러 줄 Setext 제목, 여러 줄 HTML, 인용문)의 줄은 불충족이다', () => {
+  const cases: [string, string, string][] = [
+    ['> ~~~\n> echo 하나다\n> ~~~\n', '> ~~~\n> echo 하나댜\n> ~~~\n', '코드'],
+    ['- ```\n  echo 하나다\n  ```\n', '- ```\n  echo 하나댜\n  ```\n', '코드'],
+    // 여는 울타리보다 4칸 이상 들여쓴 울타리 꼴은 닫지 않는다(코드의 글자다)
+    ['```\n    ```\nrm 하나다\n```\n', '```\n    ```\nrm 하나댜\n```\n', '코드'],
+    ['첫 줄이다\n둘째 줄이다\n===\n', '첫 쥴이다\n둘째 줄이다\n===\n', '제목'],
+    ['<!--\n숨긴 글이다\n-->\n', '<!--\n숨긴 긁이다\n-->\n', 'HTML'],
+    [
+      '<pre>\n첫 글이다\n\n둘째 글이다\n</pre>\n',
+      '<pre>\n첫 글이다\n\n둘째 긁이다\n</pre>\n',
+      'HTML',
+    ],
+    ['<div>\n안의 글이다\n</div>\n', '<div>\n안의 긁이다\n</div>\n', 'HTML'],
+    ['> 인용한 글이다\n', '> 인용한 긁이다\n', '인용문'],
+    ['> 인용 첫 줄이다\n이어진 글이다\n', '> 인용 첫 줄이다\n이어진 긁이다\n', '인용문'],
+    // 이스케이프한 백틱은 코드 스팬을 열지 않는다: 뒤의 태그는 HTML이다
+    [
+      '- 글 \\`<b>굵게</b>` 쓴다\n- 둘째 글이다\n',
+      '- 글 \\`<b>굵게</b>` 쓴다\n- 둘째 긁이다\n',
+      'HTML',
+    ],
+  ];
+  for (const [before, after, want] of cases) {
+    const r = repo({ 'docs/doc.md': before });
+    head(r, { 'docs/doc.md': after });
+    fails(r, want);
+  }
+  // 제목 바로 아래 줄, 닫힌 울타리 뒤의 평범한 줄, 인라인 코드 안의 `<…>`·`<!--`가 든 문단의 줄은 충족이다
+  const doc = [
+    '# 제목',
+    '본문 첫 줄이다',
+    '',
+    '```',
+    'echo 하나',
+    '```',
+    '',
+    '뒤의 글이다',
+    '',
+    '- 명령 `new-task --issue <N>`을 부른다',
+    '- 둘째 항목이다',
+    '',
+    '주석은 `<!--`로 연다',
+    '',
+    '마지막 글이다',
+    '',
+  ].join('\n');
+  for (const [from, to] of [
+    ['본문 첫 줄이다', '본문 첫 쥴이다'],
+    ['뒤의 글이다', '뒤의 긁이다'],
+    ['둘째 항목이다', '둘째 항묵이다'],
+    ['마지막 글이다', '마지막 긁이다'],
+  ]) {
+    const r = repo({ 'docs/doc.md': doc });
+    head(r, { 'docs/doc.md': doc.replace(from, to) });
+    const t = run(r);
+    assert.equal(t.ok, true, t.reason);
+  }
+});
+
 test('tinyChange: CRLF 줄바꿈으로 저장된 문서의 frontmatter 줄도 frontmatter로 보아 불충족이다', () => {
   // 줄바꿈 변환을 끈 리포(-text)에서는 blob에 CR이 남는다
   const crlf = (x: string) => x.replace(/\n/g, '\r\n');
@@ -297,6 +357,7 @@ test('tinyChange: 인라인 코드·링크 대상·참조 정의 대상·URL이 
     '[a] 짧은 참조식 링크',
     '주소 www.example.com/a 를 본다',
     '주소 HTTP://example.com/a 를 본다',
+    '[이스케이프](docs/a\\)b.md)를 본다',
     '',
     '[a]: docs/a.md',
     '[b]: docs/b.md',
@@ -317,6 +378,8 @@ test('tinyChange: 인라인 코드·링크 대상·참조 정의 대상·URL이 
     // www. 자동 링크와 대문자 스킴도 URL이다
     [11, '주소 www.example.com/b 를 본다', 'URL이'],
     [12, '주소 HTTP://example.com/b 를 본다', 'URL이'],
+    // 이스케이프한 괄호는 링크 대상을 닫지 않는다
+    [13, '[이스케이프](docs/a\\)c.md)를 본다', '링크 대상이'],
   ];
   for (const [n, to, want] of cases) {
     const r = repo({ 'docs/doc.md': doc });
