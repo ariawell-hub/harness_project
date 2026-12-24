@@ -220,8 +220,14 @@ const FENCE_OPEN = /^((?:[ \t]*(?:>|[-*+]|\d{1,9}[.)]))*)([ \t]*)(`{3,}|~{3,})/;
 const FENCE_CLOSE = /^((?:[ \t]*>)*)([ \t]*)(`{3,}|~{3,})[ \t]*$/;
 /** 빈 줄로 끝나지 않는 원문 HTML 블록 */
 const RAW_HTML = /<(script|pre|style|textarea)(?=[\s>]|$)/i;
-/** 인용문 표시를 뺀 들여쓰기 칸 수(탭은 4칸) */
-const indentOf = (prefix: string) => prefix.replace(/>/g, '').replace(/\t/g, '    ').length;
+/** 줄 앞부분의 인용문 표시(`>`) 수 */
+const quoteDepth = (prefix: string) => prefix.split('>').length - 1;
+/** 줄 앞부분의 열 수. 탭은 다음 탭 정지점(4열 단위)까지 간다(공백과 탭을 섞어도 Markdown처럼 센다) */
+const indentOf = (prefix: string) => {
+  let col = 0;
+  for (const ch of prefix) col = ch === '\t' ? col + 4 - (col % 4) : col + 1;
+  return col;
+};
 
 /** 줄마다 판정에서 빼는 꼴. 애매하면 뺀다(불충족 쪽) */
 function classify(text: string): { kinds: (Kind | null)[]; defs: Set<string> } {
@@ -242,19 +248,20 @@ function classify(text: string): { kinds: (Kind | null)[]; defs: Set<string> } {
     if (d) defs.add(label(d[1]));
   }
   // 1) 여러 줄 영역: 울타리 코드, HTML 주석, 원문 HTML 블록. 닫는 줄이 없으면 문서 끝까지다(불충족 쪽)
-  let fence: { ch: string; len: number; indent: number } | null = null;
+  let fence: { ch: string; len: number; indent: number; quote: number } | null = null;
   let htmlEnd: RegExp | null = null;
   for (let k = i; k < lines.length; k++) {
     const l = lines[k];
     if (fence) {
       kinds[k] = 'code';
       const c = FENCE_CLOSE.exec(l);
-      // 여는 울타리보다 4칸 이상 들여쓴 울타리 꼴은 닫지 않는다(코드의 글자다)
+      // 여는 울타리보다 4칸 이상 들여쓴 꼴과 인용문 깊이가 다른 꼴은 닫지 않는다(코드의 글자다)
       if (
         c &&
         c[3][0] === fence.ch &&
         c[3].length >= fence.len &&
-        indentOf(c[1] + c[2]) <= fence.indent + 3
+        indentOf(c[1] + c[2]) <= fence.indent + 3 &&
+        quoteDepth(c[1]) === fence.quote
       )
         fence = null;
       continue;
@@ -266,7 +273,12 @@ function classify(text: string): { kinds: (Kind | null)[]; defs: Set<string> } {
     }
     const open = FENCE_OPEN.exec(l);
     if (open) {
-      fence = { ch: open[3][0], len: open[3].length, indent: indentOf(open[1] + open[2]) };
+      fence = {
+        ch: open[3][0],
+        len: open[3].length,
+        indent: indentOf(open[1] + open[2]),
+        quote: quoteDepth(open[1]),
+      };
       kinds[k] = 'code';
       continue;
     }
@@ -283,7 +295,8 @@ function classify(text: string): { kinds: (Kind | null)[]; defs: Set<string> } {
   for (let k = i; k < lines.length; k++) {
     const l = lines[k];
     if (kinds[k]) continue;
-    if (/^(?: {4,}|\t)/.test(l) && l.trim() !== '' && !/^\s*(?:[-*+]|\d+\.)(?:\s|$)/.test(l))
+    const ws = /^[ \t]*/.exec(l)![0];
+    if (indentOf(ws) >= 4 && l.trim() !== '' && !/^\s*(?:[-*+]|\d+\.)(?:\s|$)/.test(l))
       kinds[k] = 'indented';
     else if (/^ {0,3}#/.test(l)) kinds[k] = 'heading';
   }
