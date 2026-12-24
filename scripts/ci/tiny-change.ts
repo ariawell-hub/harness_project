@@ -204,10 +204,11 @@ function pairs(root: string, mb: string, file: string): Pair[] {
   return all;
 }
 
-type Kind = 'frontmatter' | 'code' | 'indented' | 'heading' | 'html' | 'quote' | 'span';
+type Kind = 'frontmatter' | 'code' | 'unsure' | 'indented' | 'heading' | 'html' | 'quote' | 'span';
 const KIND_TEXT: Record<Kind, string> = {
   frontmatter: 'frontmatter 안의 줄',
   code: '코드 블록 안의 줄',
+  unsure: '울타리 짝이 불확실한 곳 뒤라 코드로 보는 줄',
   indented: '들여쓴 코드 줄',
   heading: '제목 줄',
   html: 'HTML 블록이나 HTML이 든 문단의 줄',
@@ -219,8 +220,14 @@ const KIND_TEXT: Record<Kind, string> = {
 const FENCE_OPEN = /^((?:[ \t]*(?:>|[-*+]|\d{1,9}[.)]))*)([ \t]*)(`{3,}|~{3,})/;
 /** 닫는 울타리: 인용문 표시와 공백 뒤에 울타리 글자만 있는 줄. 들여쓰기는 classify가 엄격하게 본다 */
 const FENCE_CLOSE = /^((?:[ \t]*>)*)([ \t]*)(`{3,}|~{3,})[ \t]*$/;
-/** 빈 줄로 끝나지 않는 원문 HTML 블록 */
-const RAW_HTML = /<(script|pre|style|textarea)(?=[\s>]|$)/i;
+/** 빈 줄로 끝나지 않는 HTML 영역: 여는 꼴과 닫는 꼴. 원문 HTML 블록은 연 태그로 닫는다 */
+const HTML_SPANS: [RegExp, (m: RegExpExecArray) => RegExp][] = [
+  [/<!--/g, () => /-->/],
+  [/<\?/g, () => /\?>/],
+  [/<!\[CDATA\[/g, () => /\]\]>/],
+  [/<![A-Za-z]/g, () => />/],
+  [/<(script|pre|style|textarea)(?=[\s>]|$)/gi, (m) => new RegExp(`</${m[1]}>`, 'i')],
+];
 /** 줄 앞부분의 인용문 표시(`>`) 수 */
 const quoteDepth = (prefix: string) => prefix.split('>').length - 1;
 /** 줄 앞부분의 열 수. 탭은 다음 탭 정지점(4열 단위)까지 간다(공백과 탭을 섞어도 Markdown처럼 센다) */
@@ -248,34 +255,56 @@ function classify(text: string): { kinds: (Kind | null)[]; defs: Set<string> } {
     const d = /^ {0,3}\[([^\]]+)\]:/.exec(l);
     if (d) defs.add(label(d[1]));
   }
-  // 1) 여러 줄 영역: 울타리 코드, HTML 주석, 원문 HTML 블록. 닫는 줄이 없으면 문서 끝까지다(불충족 쪽)
+  // 1) 여러 줄 영역: 울타리 코드, HTML 주석, 원문 HTML 블록. 닫는 줄이 없으면 문서 끝까지다(불충족 쪽).
+  // 컨테이너(목록·인용문)를 따라가지 않으므로, 울타리 짝이 Markdown과 다를 수 있는 꼴을 만나면 그 줄부터 문서 끝까지를
+  // 코드로 본다(stuck). 짝 하나를 놓치면 뒤의 블록이 모두 뒤집히기 때문이다
   let fence: { ch: string; len: number; indent: number; quote: number } | null = null;
   let htmlEnd: RegExp | null = null;
-  for (let k = i; k < lines.length; k++) {
+  // 빈 줄 뒤로 HTML 꼴이 든 줄이 있었나. HTML 블록은 빈 줄까지라 그 안의 울타리 꼴은 Markdown이 울타리로 읽지 않는다
+  let paraHtml = false;
+  // Markdown은 frontmatter를 모른다: 그 안의 울타리 꼴은 울타리를 연다
+  let stuck = lines.slice(0, i).some((l) => FENCE_OPEN.test(l)) ? 0 : -1;
+  for (let k = i; k < lines.length && stuck < 0; k++) {
     const l = lines[k];
+    const blank = l.trim() === '';
     if (fence) {
       kinds[k] = 'code';
+      if (blank) continue;
+      // 여는 줄보다 덜 들여쓴 줄은 목록·인용문을 끝내 울타리도 끝낼 수 있다
+      const lead = /^((?:[ \t]*>)*)([ \t]*)/.exec(l)!;
+      if (indentOf(lead[1] + lead[2]) < fence.indent) stuck = k;
       const c = FENCE_CLOSE.exec(l);
-      // 닫는 줄의 들여쓰기는 max(3, 여는 줄의 들여쓰기)까지다. 진짜 울타리의 여는 줄은 컨테이너 내용 열 + 3 안에 있으므로
-      // 이 한도 안의 울타리 꼴은 Markdown에서도 닫는 울타리다(실제보다 덜 닫을 수는 있어도 더 닫지 않는다).
-      // 인용문 깊이가 다른 꼴도 닫지 않는다(코드의 글자다)
+      // 닫는 줄은 들여쓰기·인용문 깊이가 여는 줄과 같은 꼴만 인정한다(그 꼴은 Markdown에서도 닫는 울타리다).
+      // 들여쓰기만 다른 꼴은 컨테이너에 따라 닫기도 하고 코드의 글자이기도 하다. 인용문 깊이가 다른 꼴은 코드의 글자다
       if (
         c &&
         c[3][0] === fence.ch &&
         c[3].length >= fence.len &&
-        indentOf(c[1] + c[2]) <= Math.max(3, fence.indent) &&
         quoteDepth(c[1]) === fence.quote
-      )
-        fence = null;
-      continue;
-    }
-    if (htmlEnd) {
-      kinds[k] = 'html';
-      if (htmlEnd.test(l)) htmlEnd = null;
+      ) {
+        if (indentOf(c[1] + c[2]) === fence.indent) fence = null;
+        else stuck = k;
+      }
       continue;
     }
     const open = FENCE_OPEN.exec(l);
+    if (htmlEnd) {
+      kinds[k] = 'html';
+      // 영역의 끝이 Markdown과 다를 수 있다(줄 가운데서 연 주석, 다른 원문 태그로 끝나는 블록): 그 안의 울타리 꼴은 울타리일 수 있다
+      if (open) stuck = k;
+      else if (htmlEnd.test(l)) htmlEnd = null;
+      continue;
+    }
+    if (blank) {
+      paraHtml = false;
+      continue;
+    }
     if (open) {
+      // 백틱 울타리의 정보 문자열에 백틱이 있으면 울타리가 아니다(인라인 코드다)
+      if (paraHtml || (open[3][0] === '`' && l.slice(open[0].length).includes('`'))) {
+        stuck = k;
+        continue;
+      }
       fence = {
         ch: open[3][0],
         len: open[3].length,
@@ -287,13 +316,16 @@ function classify(text: string): { kinds: (Kind | null)[]; defs: Set<string> } {
     }
     // 인라인 코드 안의 `<!--`·`<pre>`는 글자다
     const t = withoutCode(l);
-    const comment = t.lastIndexOf('<!--');
-    const raw = RAW_HTML.exec(t);
-    if (comment >= 0 && !t.includes('-->', comment + 4)) htmlEnd = /-->/;
-    else if (raw && !new RegExp(`</${raw[1]}>`, 'i').test(t))
-      htmlEnd = new RegExp(`</${raw[1]}>`, 'i');
+    if (/<[A-Za-z/!?]/.test(t)) paraHtml = true;
+    for (const [re, end] of HTML_SPANS) {
+      const m = [...t.matchAll(re)].pop();
+      if (!m || htmlEnd) continue;
+      const close = end(m);
+      if (!close.test(t.slice(m.index + m[0].length))) htmlEnd = close;
+    }
     if (htmlEnd) kinds[k] = 'html';
   }
+  if (stuck >= 0) for (let k = stuck; k < lines.length; k++) kinds[k] = 'unsure';
   // 2) 줄 단위: 들여쓴 코드(목록 항목 제외), # 제목
   for (let k = i; k < lines.length; k++) {
     const l = lines[k];
