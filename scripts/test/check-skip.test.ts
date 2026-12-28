@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { classify } from '../adopt/manifest.ts';
 import { cacheKey, runCheck, testInert, testSkip } from '../commands/check.ts';
 import { ConfigError, loadConfig } from '../lib/config.ts';
 import { harnessStateDir, repoInfo } from '../lib/git.ts';
@@ -424,7 +425,7 @@ test('loadConfig: testInertPaths는 없으면 []이고, 리포 안 상대 경로
   }
 });
 
-test('이 리포의 설정: 테스트가 읽는 파일은 건너뛰기 대상이 아니고, 계획 폴더와 lab은 대상이다', () => {
+test('이 리포의 설정: 테스트가 읽는 파일은 건너뛰기 대상이 아니고, 계획 폴더·lab·테스트가 읽지 않는 문서는 대상이다', () => {
   const cfg = loadConfig(HARNESS_ROOT);
   // 테스트 픽스처와 자체 테스트가 실제 리포에서 복사하거나 읽는 파일(helpers.ts, selftest.test.ts, selftest/run.ts)
   const read = [
@@ -462,6 +463,10 @@ test('이 리포의 설정: 테스트가 읽는 파일은 건너뛰기 대상이
     'lab/ops-transition/results/target-repo.json',
     'lab/q10-db/README.md',
     'lab/q10-db/results/linux-x64.json',
+    // 테스트가 읽지 않는 문서(Issue #322): 아래 훑기 테스트가 지킨다
+    'README.md',
+    'docs/references/README.md',
+    'docs/generated/README.md',
   ])
     assert.equal(testInert(f, cfg), true, f);
 });
@@ -476,19 +481,20 @@ function tsFiles(root: string, dir: string): string[] {
 }
 
 /**
- * root의 `scripts/test/` 아래 .ts 파일(skip은 뺀다)이 따옴표 안에 적은 `lab/` 경로 가운데 root에 있는 파일.
- * glob 글자가 든 글이나 root에 없는 경로는 테스트가 읽는 파일이 아니다
+ * root의 `scripts/test/` 아래 .ts 파일(skip은 뺀다)이 따옴표 안에 적은 `lab/`·`docs/` 경로 가운데 root에 있는 파일.
+ * glob 글자가 든 글이나 root에 없는 경로는 테스트가 읽는 파일이 아니다.
+ * 이름이 `.gitkeep`인 파일은 뺀다: 픽스처가 만드는 빈 자리 표시 파일이다(helpers.ts)
  */
-function quotedLabFiles(root: string, skip: string): Set<string> {
+function quotedRepoFiles(root: string, skip: string): Set<string> {
   const found = new Set<string>();
   for (const f of tsFiles(root, 'scripts/test')) {
     if (f === skip) continue;
     // 여는 따옴표와 같은 따옴표에서 닫는다. 경로 안의 공백과 다른 따옴표는 받고, 줄바꿈·역슬래시는 받지 않는다
     for (const m of readFileSync(path.join(root, f), 'utf8').matchAll(
-      /(['"`])(lab\/(?:(?!\1)[^\n\\])+)\1/g,
+      /(['"`])((?:lab|docs)\/(?:(?!\1)[^\n\\])+)\1/g,
     )) {
       const rel = m[2];
-      if (/[*?[\]{}]/.test(rel)) continue;
+      if (/[*?[\]{}]/.test(rel) || path.posix.basename(rel) === '.gitkeep') continue;
       const abs = path.join(root, rel);
       if (existsSync(abs) && statSync(abs).isFile()) found.add(rel);
     }
@@ -496,15 +502,18 @@ function quotedLabFiles(root: string, skip: string): Set<string> {
   return found;
 }
 
-test('lab/ 경로 훑기: 공백·다른 따옴표가 든 경로도 찾고, 한 줄의 두 경로를 따로 찾는다 (PR #226 F1)', () => {
+test('lab/·docs/ 경로 훑기: 공백·다른 따옴표가 든 경로도 찾고, 한 줄의 두 경로를 따로 찾고, .gitkeep은 뺀다 (PR #226 F1)', () => {
   const root = tmp();
   const files = [
     'lab/q10-db/results/trial notes.json',
     "lab/q10-db/results/it's.json",
     'lab/a.json',
     'lab/b.json',
+    'docs/guide.md',
+    'docs/sub/c d.md',
   ];
   for (const f of files) write(root, f, '{}\n');
+  write(root, 'docs/exec-plans/active/.gitkeep', '');
   write(
     root,
     'scripts/test/x.test.ts',
@@ -514,18 +523,49 @@ test('lab/ 경로 훑기: 공백·다른 따옴표가 든 경로도 찾고, 한 
       "for (const f of ['lab/a.json', 'lab/b.json']) read(f);",
       "read('lab/없는 파일.json');",
       "read('lab/*.json');",
+      "read('docs/guide.md'); read(`docs/sub/c d.md`);",
+      "write(root, 'docs/exec-plans/active/.gitkeep', '');",
       '',
     ].join('\n'),
   );
-  assert.deepEqual([...quotedLabFiles(root, '')].sort(), [...files].sort());
+  assert.deepEqual([...quotedRepoFiles(root, '')].sort(), [...files].sort());
 });
 
-test('이 리포의 설정: scripts/test/의 테스트가 따옴표 안에 적은 lab/ 경로는 건너뛰기 대상이 아니다 (Issue #225)', () => {
+test('이 리포의 설정: scripts/test/의 테스트가 따옴표 안에 적은 lab/·docs/ 경로는 건너뛰기 대상이 아니다 (Issue #225, #322)', () => {
   const cfg = loadConfig(HARNESS_ROOT);
-  // 이 파일은 뺀다: 픽스처와 건너뛰기 대상의 예로 lab/ 경로를 적는다
-  const found = quotedLabFiles(HARNESS_ROOT, 'scripts/test/check-skip.test.ts');
-  // 훑기가 헛돌지 않는다: profile-web-db.test.ts가 읽는 결과 파일을 찾는다
-  assert.ok(found.has('lab/q10-db/results/darwin-arm64.json'), [...found].join(', '));
+  // 이 파일은 뺀다: 픽스처와 건너뛰기 대상의 예로 lab/·docs/ 경로를 적는다
+  const found = quotedRepoFiles(HARNESS_ROOT, 'scripts/test/check-skip.test.ts');
+  // 훑기가 헛돌지 않는다: profile-web-db.test.ts가 읽는 결과 파일과 metrics-local.test.ts가 읽는 문서를 찾는다
+  for (const f of ['lab/q10-db/results/darwin-arm64.json', 'docs/QUALITY_SCORE.md'])
+    assert.ok(found.has(f), [...found].join(', '));
   for (const f of found)
     assert.equal(testInert(f, cfg), false, `테스트가 읽는 ${f}가 건너뛰기 대상이다`);
+});
+
+test('이 리포의 설정: lab/ 밖의 건너뛰기 대상은 adopt가 대상 리포로 옮기지 않는 파일이다 (Issue #322)', () => {
+  const cfg = loadConfig(HARNESS_ROOT);
+  // 복사·병합·생성하는 템플릿 파일은 adopt 테스트가 읽는다. lab/**는 위 훑기가 지킨다
+  const inert = sh('git', ['-c', 'core.quotePath=false', 'ls-files', '-z'], HARNESS_ROOT)
+    .split('\0')
+    .filter((f) => f !== '' && !f.startsWith('lab/') && testInert(f, cfg));
+  assert.ok(inert.length > 0, '건너뛰기 대상인 리포 파일이 없다');
+  for (const f of inert)
+    assert.equal(classify(f), 'skip', `건너뛰기 대상 ${f}의 adopt 분류가 skip이 아니다`);
+});
+
+test('이 리포의 설정: 테스트는 이 리포의 루트 README.md를 읽지 않는다 (Issue #322)', () => {
+  // 따옴표 안의 README.md(앞에 폴더가 없다)와 HARNESS_ROOT를 함께 쓰는 테스트 파일.
+  // 파일마다 직접 읽어 README.md가 이 리포의 파일이 아니라 픽스처·분류표의 이름일 뿐임을 확인했다
+  const allowed = [
+    'scripts/test/adopt-docs.test.ts', // 적용 대상 픽스처 리포의 README.md
+    'scripts/test/adopt.test.ts', // 분류표 기대값의 경로와 작은 템플릿 픽스처의 파일
+    'scripts/test/check-skip.test.ts', // 이 리포 설정에서 건너뛰기 대상인지 묻는 경로 문자열
+    'scripts/test/guard.test.ts', // 훅을 시험하는 임시 리포에 쓰는 파일
+    'scripts/test/pr-size.test.ts', // 줄 수를 세는 픽스처 리포의 파일
+  ];
+  const uses = tsFiles(HARNESS_ROOT, 'scripts/test').filter((f) => {
+    const text = readFileSync(path.join(HARNESS_ROOT, f), 'utf8');
+    return /(['"`])README\.md\1/.test(text) && text.includes('HARNESS_ROOT');
+  });
+  assert.deepEqual(uses.sort(), allowed.sort());
 });

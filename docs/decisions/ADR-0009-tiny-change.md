@@ -50,11 +50,12 @@ review_cycle: on-change
 
 - 위험도 높음에서 오타 기준을 채운 변경의 LLM 판정. 다른 모델의 시각과, 검증자 의견으로 위험도를 올리는 길(B11)이 그 PR에는 없다.
 - 그 경우 한두 글자로 뜻이 뒤집히는 수정(예: "한다"→"안 한다")과 면제 파일(계획 파일·변경 조각)은 제작자만 본다.
+- 테스트가 읽지 않는 문서만 바꾼 PR은 PR에서 `test`를 돌리지 않는다. 설정 `testInertPaths`에 루트 `README.md`, `docs/references/**`, `docs/generated/**`를 더했다(step1, 설계서 6절). 이 리포는 테스트가 많은 문서를 읽어(`docs/index.md`, `docs/QUALITY_SCORE.md`, 절차서·설계서, `adopt`가 대상 리포로 옮기는 `docs/decisions/**`·`docs/product/**` 등) 대상이 좁다. 테스트가 읽는 문서가 목록에 들면 `scripts/test/check-skip.test.ts`의 훑기 테스트가 실패한다. 보호 경로 문서는 지금처럼 늘 `test`를 돌린다.
 
 ## 남기는 보장
 
 - 병합되는 모든 글을 사람(제작자 승인)이나 LLM 가운데 하나는 본다.
-- `check`의 하위 검사(fmt, lint, build, doc-lint, bypass-scan, secret-scan). `test`는 지금처럼 설정 `testInertPaths`에 든 경로만 바꾼 PR에서만 건너뛴다(설계서 6절).
+- `check`의 하위 검사(fmt, lint, build, doc-lint, bypass-scan, secret-scan). `test`는 설정 `testInertPaths`에 든 경로만 바꾼 PR에서만 건너뛴다(설계서 6절). 건너뛰는 조건(보호 경로 제외 포함)은 바꾸지 않고 목록만 넓혔다.
 - `gates`(revert-check, plan-gate, harness-guard, risk-gate, deps-guard)와 보호 경로의 자체 테스트(`selftest`), main의 전체 `test`.
 - 위험도 계산(`assessRisk`, `risk-gate`)과 지적 원장 동작은 바꾸지 않았다.
 
