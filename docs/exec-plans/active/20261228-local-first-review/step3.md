@@ -35,6 +35,8 @@
 
 - `scripts/test/pr-ready.test.ts`: 증거가 없음, 열린 P1, `check` 실패, 댓글 쓰기 실패, 통과의 차례(댓글이 먼저, 초안 해제가 나중)
 - `scripts/test/guard.test.ts`: 막는 명령과 막지 않는 명령(일반 댓글, 원장 읽기), `ci`에서 지금과 같은 것
+- `scripts/test/pr-state.test.ts`: `local` 초안의 표시, 준비된 PR과 `ci`는 지금과 같은 것
+- `scripts/test/runner.test.ts`: `local`이면 `run`이 시작하지 않는 것
 - `scripts/selftest/scenarios/`에 증거를 손으로 쓰는 명령이 막히는 시나리오 하나
 
 ## Acceptance Criteria
@@ -42,7 +44,7 @@
 ```bash
 node --test scripts/test/pr-ready.test.ts
 node --test scripts/test/guard.test.ts
-node --test scripts/test/runner-pr.test.ts
+node --test scripts/test/pr-state.test.ts scripts/test/runner.test.ts scripts/test/runner-pr.test.ts
 node scripts/harness.ts self-test
 ```
 

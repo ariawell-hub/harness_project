@@ -1,4 +1,4 @@
-# Step 5: pilot
+# Step 5: rollout
 
 ## 읽어야 할 파일
 
@@ -6,6 +6,7 @@
 - `docs/exec-plans/active/20261228-local-first-review/plan.md`
 - 앞 step에서 만든·바꾼 파일 전부
 - `docs/harness/workflow.md`, `docs/harness/design.md`, `docs/harness/actions-cost.md`, `docs/harness/architecture.md`, `docs/SECURITY.md`, `AGENTS.md`
+- `lab/actions-cost/`
 
 ## 작업
 
@@ -16,27 +17,34 @@
 - SECURITY.md: 제작자 작업(변수 `REVIEW_MODE`, 리뷰 전용 Codex 폴더, 지출 한도)과 되돌리는 법
 - AGENTS.md: 작업 루프의 바뀐 한두 줄
 
-### 2. 이 리포의 시험
+### 2. 시험을 재는 스크립트 (`lab/local-first/pilot.ts`)
 
-- 설정을 `local`로 바꾸는 PR을 `ci` 방식으로 병합한다. 제작자가 변수 `REVIEW_MODE=local`을 넣는다.
-- 그 뒤 실제 작업 PR 3개를 `local`로 병합한다. 시험만을 위한 PR을 만들지 않는다. 적어도 하나는 코드 변경, 하나는 중·대 규모 계획(G1 포함)이다.
-- 거부를 확인한다: 증거 없이 초안을 해제한 PR, 열린 P1이 있는 증거. 병합되지 않은 것을 확인하고 닫는다.
-- `actions-cost`로 PR당 금액, PR당 `check` 횟수, 초안에서 돈 job 수를 재서 `docs/harness/actions-cost.md`의 기록 표에 남긴다. 이 리포는 공개라 금액은 비공개였다면 청구됐을 값이다.
+- `measure --merged <PR 3개> --rejected <PR 2개> --out <파일>`: GitHub API를 읽어(쓰지 않는다) PR마다 병합 여부, 초안 head에서 돈 과금 job 수, 준비된 head 수, head마다 `check`·`gates` 횟수, 청구됐을 금액, 실행 번호를 적는다. 손으로 적는 값은 받지 않는다. 단가와 분 올림은 `actions-cost`와 같은 함수를 쓴다.
+- `verify <파일>`: 네트워크 없이 아래를 보고, 하나라도 어긋나거나 빠지면 종료 코드 1이다.
+  - 병합된 PR이 서로 다른 3개 이상이고, 코드를 바꾼 것과 G1을 거친 것이 하나 이상씩 있다.
+  - 초안 head에서 돈 과금 job이 0개다. 준비된 head마다 `check`가 한 번, 승인 재판정을 뺀 `gates`가 한 번이다.
+  - PR당 금액의 평균이 $0.07 이하다.
+  - 거부 시험 둘(증거 없음, 열린 P1)의 PR이 병합되지 않았고 이유가 적혀 있다.
+- `scripts/test/local-first-pilot.test.ts`: `verify`가 빈 파일, PR 2개, 초안에서 돈 job, 금액 초과, 거부 시험 누락을 거부하는 것
 
-### 3. 판단
+### 3. 설정 전환
 
-- 수용 기준 1·2·3·6을 확인한 결과를 계획에 적는다. 하나라도 어긋나면 설정을 `ci`로 되돌리고 원인을 적는다.
-- 이 리포를 `local`로 둘지는 제작자에게 묻는다. 추천안은 `ci`다. 이 리포는 요금이 없고 다른 리포의 하네스가 여기서 나오므로 더 강한 보장을 둔다.
+- 이 리포의 `harness.config.json`에서 `ci.reviewMode`를 `local`로 바꾼다. 이 PR은 main의 설정(`ci`)으로 판정받는다. step4의 패치가 main에 있어야 한다.
+- 병합 뒤 제작자가 변수 `REVIEW_MODE=local`을 넣는다. 그 사이의 상태는 step2 4절의 표 셋째 줄이라 안전하다.
 
 ## Acceptance Criteria
 
 ```bash
-grep -n 'reviewMode' docs/harness/workflow.md docs/harness/design.md docs/SECURITY.md
-grep -n 'ADR-0010' docs/harness/design.md docs/harness/actions-cost.md
+grep -n 'reviewMode' docs/harness/workflow.md
+grep -n 'reviewMode' docs/harness/design.md
+grep -n 'REVIEW_MODE' docs/SECURITY.md
+grep -n 'ADR-0010' docs/harness/design.md
+grep -n '"reviewMode": "local"' harness.config.json
+node --test scripts/test/local-first-pilot.test.ts
 node scripts/harness.ts check
 ```
 
 ## 금지사항
 
-- 시험이 끝나기 전에 다른 리포로 옮기지 마라. 이유: 검사 없이 병합되는 틈이 있으면 그 리포의 main에 들어간다.
 - 잃는 보장을 문서에서 줄여 적지 마라. 이유: 어느 방식을 쓸지 고르는 근거다.
+- 새 리포의 기본값을 `local`로 바꾸지 마라. 이유: 외부 개발자가 있는 리포에서 위조를 막는 보장이 조용히 사라진다. 이 리포의 설정만 바꾸고 코드의 기본값과 도입 스킬의 설정은 `ci`로 둔다.

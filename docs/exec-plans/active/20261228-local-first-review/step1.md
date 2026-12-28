@@ -11,7 +11,7 @@
 
 ### 1. 등급표 (`scripts/lib/review-level.ts`, 설정 `review.levels`)
 
-- 설정 `review.levels`는 높은 등급부터 적은 배열이다. 원소는 `{ name, authors: { model, minEffort?, maxEffort? }[], claude: { model, effort }, codex: { model, effort } }`다. 기본값은 ADR-0010의 표다. 이름이 `top`인 등급이 꼭 있어야 하고, 없거나 형식이 틀리면 설정 오류다.
+- 설정 `review.levels`는 높은 등급부터 적은 배열이다. 원소는 `{ name, authors: { model, minEffort?, maxEffort? }[], claude: { model, effort }, codex: { model, effort } }`다. 기본값은 ADR-0010의 표다(step0에 같은 표가 있다). 모델은 정확한 이름으로 적고, 두 CLI의 모델 목록에서 이름을 확인한다. 이름이 `top`인 등급이 꼭 있어야 하고, 없거나 형식이 틀리면 설정 오류다. 어느 줄이든 그 줄의 리뷰 모델과 강도를 작성자로 넣었을 때 더 낮은 등급이 나오면 설정 오류다.
 - 순수 함수 `reviewLevel(o: { authors: { model: string; effort: string }[]; risk: Risk; levels })`는 `{ level, claude, codex, unknown: string[] }`를 돌려준다.
   - 작성자가 여럿이면 가장 높은 등급이다. 작성자가 없거나, 표에 없거나, 강도를 모르면 `top`이고 `unknown`에 넣는다. 위험도 high면 `top`보다 낮추지 않는다.
   - 추론 강도의 차례는 low < medium < high < xhigh < max < ultra다. 그 밖의 값은 모르는 강도다.
@@ -19,7 +19,7 @@
 
 ### 2. 작성 모델 기록 (`scripts/lib/author-model.ts`, git 훅)
 
-- 커밋 메시지 훅이 트레일러 `Harness-Author: <모델>/<추론 강도>`를 넣는다. 이미 있으면 그대로 둔다. 병합 커밋에는 넣지 않는다.
+- 커밋 메시지 훅이 트레일러 `Harness-Author: <모델>/<추론 강도>`를 넣는다. 이미 있으면(amend) 둘 중 높은 등급의 값을 남긴다. 병합 커밋에는 넣지 않는다.
 - Claude Code는 세션 id(`CLAUDE_CODE_SESSION_ID`)의 기록에서 이 브랜치의 직전 커밋 뒤에 쓰인 모델과 강도를 모두 모아 가장 높은 것을 쓴다. Codex는 그 세션 기록에서 읽는다. 읽지 못하면 `unknown`이다. 훅은 기록을 읽지 못해도 커밋을 막지 않는다.
 - 세션 기록에서는 모델 이름과 강도만 읽는다. 대화 내용을 출력하거나 저장하지 않는다.
 - PR의 작성자는 merge-base부터 head까지 병합 커밋을 뺀 커밋의 트레일러다. 트레일러가 없는 커밋은 `unknown`이다. 값은 형식 검사(`[a-z0-9.-]{1,60}`)를 통과한 것만 쓴다.
@@ -38,7 +38,7 @@
 
 ### 5. 테스트
 
-- `scripts/test/review-level.test.ts`: 표의 각 줄, 여러 작성자, 모르는 모델과 강도, 위험도 high의 하한, 설정 오류
+- `scripts/test/review-level.test.ts`: 표의 각 줄, 리뷰 모델이 작성 등급보다 낮은 표의 거부, 여러 작성자, 모르는 모델과 강도, 위험도 high의 하한, 설정 오류
 - `scripts/test/author-model.test.ts`: 가짜 세션 기록, 모델을 바꾼 세션, 읽지 못한 기록, 트레일러가 없는 커밋, 병합 커밋, 형식이 틀린 값
 - `scripts/test/pre-review.test.ts`, `scripts/test/pre-review-claude.test.ts`: 넘긴 인자, 요청과 다른 모델이면 종료 코드 2
 
