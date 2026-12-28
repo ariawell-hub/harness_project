@@ -2,7 +2,7 @@
 id: 20261223-tiny-pr
 issue: 322 # GitHub Issue 번호
 type: feat # 브랜치 접두어: feat | fix | chore | docs | refactor | test
-status: active # draft | active | blocked | completed | abandoned
+status: completed # draft | active | blocked | completed | abandoned
 size: medium # small | medium | large (4.3절)
 risk: high # low | normal | high (10.1절)
 author: claude-code # claude-code | codex | <사람>
@@ -135,6 +135,14 @@ claimed_at: 2026-12-23T11:26:05+09:00 # new-task가 채운다
   - CI 3라운드(`40d4e20`): `review/claude` 승인(지적 없음), `review/codex` 수정 요청 P1 1개(F7), F1~F6 해소 확인. gates·check 통과, `risk-gate` 제작자 승인 대기.
   - F7: 목록 표시를 한꺼번에 떼어 `-     - echo`(표시 뒤 5칸 들여쓴 코드가 `-`로 시작)를 표시 두 개 뒤의 본문으로 본다 → 표시를 하나씩 떼다가 표시 뒤가 5열 이상이면 멈춘다. 사례를 먼저 써 충족으로 새는 것을 확인했고, 멈춤 조건을 끈 변이를 테스트가 잡는다(잡지 못한 `code`의 표시 유무 조건은 바깥 규칙과 겹쳐 지웠다). 이 리포 문서의 줄 분류는 직전과 같다. 같은 탐욕 매칭이 있는 `FENCE_OPEN`은 표시 뒤 5칸 코드를 울타리로 여는 쪽이라(Markdown의 들여쓴 코드 영역이 우리 울타리 영역을 감싼다) 짝이 뒤집히지 않는다.
   - 사전 리뷰 1회(`113c104`, Codex 참고 판정): 수정 요청, F7이 열린 채(공백과 탭을 섞은 꼴). 받아들였다. 표시 뒤 공백을 0열부터 다시 세어 `-   \t`(실제 7열)를 4열로 센다 → 표시까지의 실제 열에서 이어 센다(`indentOf`에 시작 열). 멈춤·끝 검사 두 경로의 사례를 먼저 써 충족으로 새는 것을 확인했고, 열 계산 세 곳을 하나씩 되돌린 변이를 테스트가 잡는다. 이 리포 문서의 줄 분류는 직전과 같다.
+  - CI 4라운드(`8bab8bd`): `review/claude`·`review/codex` 승인(지적 없음), `review-ledger` 통과(차단 지적 없음, 전체 7). 제작자 head 승인 뒤 병합(PR #325, `3296788`).
+- 2026-12-28 step1 시작(`new-task --plan 20261223-tiny-pr --step 1`).
+  - 테스트를 먼저 썼다. `check-skip.test.ts`의 훑기(`quotedLabFiles` → `quotedRepoFiles`)가 `docs/` 경로도 찾고 `.gitkeep`을 뺀다. 이 리포 설정 테스트에 셋(따옴표 안의 `lab/`·`docs/` 파일은 대상이 아니다, `lab/` 밖의 대상은 `adopt` 분류 `skip`, `README.md`와 `HARNESS_ROOT`를 함께 쓰는 파일은 허용 목록과 같다)과 `README.md`가 대상이라는 단언을 더했다. 지금 설정에서 세 단언은 통과하고 `README.md` 단언만 실패하는 것을 확인한 뒤 설정을 바꿨다.
+  - 허용 목록의 다섯 파일(`adopt.test.ts`, `adopt-docs.test.ts`, `guard.test.ts`, `pr-size.test.ts`, `check-skip.test.ts`)을 직접 읽었다. `README.md`는 분류표 기대값, 픽스처 리포의 파일, 설정을 묻는 경로 문자열일 뿐이다. `adopt.test.ts`의 템플릿 자신에 대한 적용은 시작 전에 거절되어 파일을 읽지 않는다.
+  - `docs/references/**`·`docs/generated/**`(각각 `README.md` 하나)도 세 훑기를 통과해 더했다. 테스트가 따옴표로 적은 두 폴더의 경로는 `tiny-change.test.ts`의 없는 픽스처 경로뿐이다.
+  - 변이 확인: `.gitkeep` 제외를 끄면(`helpers.ts`가 적는 계획 폴더의 `.gitkeep`이 리포에 있어 대상이 된다), 훑기를 `lab/`만으로 되돌리면, 설정에 `docs/product/**`(adopt 분류 copy)나 `docs/QUALITY_SCORE.md`(테스트가 읽는다)를 더하면, 허용 목록에서 한 파일을 빼면 모두 단언 실패로 잡힌다.
+  - 사전 리뷰 1회(`8f7b125`, Claude, main 진입점 `--reviewer claude`): 승인, 차단 지적 없음, P2 2개. 둘 다 받아들였다. 절차서 5절의 건너뛰기 안내가 "계획 폴더와 `lab/`만"이라 새 목록과 어긋난다 → 문서 경로를 더했다(계획의 관련 파일 안). ADR이 훑기 테스트가 잡는 범위를 넓게 적었다(경로를 조각으로 이어 붙여 읽는 테스트는 잡지 못한다) → 한계를 적었다.
+  - 사전 리뷰 2회(`3028044`, Codex 참고 판정. main의 Codex 경로는 이 PC의 `CODEX_HOME` 전역 지침 파일로 판정하지 않아 같은 판정 폴더·프롬프트·설정으로 직접 불렀다): 승인, 차단 지적 없음, P2 1개. 받아들였다. 훑기가 파일 존재를 확인하기 전에 glob 글자가 든 경로를 빼서, 이름에 대괄호가 든 실제 문서를 테스트가 읽어도 놓친다 → glob 글자 조건을 지우고 존재 확인만 남겼다(glob 글은 있는 파일이 아니라 그대로 빠진다). `docs/guide[1].md` 픽스처 사례를 먼저 써 실패를 확인했다.
 
 ## 의사결정 로그
 

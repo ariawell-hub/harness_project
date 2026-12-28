@@ -10,7 +10,8 @@
     {
       "step": 1,
       "name": "docs-inert",
-      "status": "pending"
+      "status": "completed",
+      "completed_at": "2026-12-28T10:51:31+09:00"
     }
   ]
 }
