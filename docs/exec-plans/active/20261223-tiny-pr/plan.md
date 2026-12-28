@@ -141,6 +141,7 @@ claimed_at: 2026-12-23T11:26:05+09:00 # new-task가 채운다
   - 허용 목록의 다섯 파일(`adopt.test.ts`, `adopt-docs.test.ts`, `guard.test.ts`, `pr-size.test.ts`, `check-skip.test.ts`)을 직접 읽었다. `README.md`는 분류표 기대값, 픽스처 리포의 파일, 설정을 묻는 경로 문자열일 뿐이다. `adopt.test.ts`의 템플릿 자신에 대한 적용은 시작 전에 거절되어 파일을 읽지 않는다.
   - `docs/references/**`·`docs/generated/**`(각각 `README.md` 하나)도 세 훑기를 통과해 더했다. 테스트가 따옴표로 적은 두 폴더의 경로는 `tiny-change.test.ts`의 없는 픽스처 경로뿐이다.
   - 변이 확인: `.gitkeep` 제외를 끄면(`helpers.ts`가 적는 계획 폴더의 `.gitkeep`이 리포에 있어 대상이 된다), 훑기를 `lab/`만으로 되돌리면, 설정에 `docs/product/**`(adopt 분류 copy)나 `docs/QUALITY_SCORE.md`(테스트가 읽는다)를 더하면, 허용 목록에서 한 파일을 빼면 모두 단언 실패로 잡힌다.
+  - 사전 리뷰 1회(`8f7b125`, Claude, main 진입점 `--reviewer claude`): 승인, 차단 지적 없음, P2 2개. 둘 다 받아들였다. 절차서 5절의 건너뛰기 안내가 "계획 폴더와 `lab/`만"이라 새 목록과 어긋난다 → 문서 경로를 더했다(계획의 관련 파일 안). ADR이 훑기 테스트가 잡는 범위를 넓게 적었다(경로를 조각으로 이어 붙여 읽는 테스트는 잡지 못한다) → 한계를 적었다.
 
 ## 의사결정 로그
 

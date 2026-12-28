@@ -50,7 +50,7 @@ review_cycle: on-change
 
 - 위험도 높음에서 오타 기준을 채운 변경의 LLM 판정. 다른 모델의 시각과, 검증자 의견으로 위험도를 올리는 길(B11)이 그 PR에는 없다.
 - 그 경우 한두 글자로 뜻이 뒤집히는 수정(예: "한다"→"안 한다")과 면제 파일(계획 파일·변경 조각)은 제작자만 본다.
-- 테스트가 읽지 않는 문서만 바꾼 PR은 PR에서 `test`를 돌리지 않는다. 설정 `testInertPaths`에 루트 `README.md`, `docs/references/**`, `docs/generated/**`를 더했다(step1, 설계서 6절). 이 리포는 테스트가 많은 문서를 읽어(`docs/index.md`, `docs/QUALITY_SCORE.md`, 절차서·설계서, `adopt`가 대상 리포로 옮기는 `docs/decisions/**`·`docs/product/**` 등) 대상이 좁다. 테스트가 읽는 문서가 목록에 들면 `scripts/test/check-skip.test.ts`의 훑기 테스트가 실패한다. 보호 경로 문서는 지금처럼 늘 `test`를 돌린다.
+- 테스트가 읽지 않는 문서만 바꾼 PR은 PR에서 `test`를 돌리지 않는다. 설정 `testInertPaths`에 루트 `README.md`, `docs/references/**`, `docs/generated/**`를 더했다(step1, 설계서 6절). 이 리포는 테스트가 많은 문서를 읽어(`docs/index.md`, `docs/QUALITY_SCORE.md`, 절차서·설계서, `adopt`가 대상 리포로 옮기는 `docs/decisions/**`·`docs/product/**` 등) 대상이 좁다. 테스트가 따옴표 안에 전체 경로로 적은 문서나 `adopt`가 대상 리포로 옮기는 문서가 목록에 들면 `scripts/test/check-skip.test.ts`의 훑기 테스트가 실패한다. 경로를 조각으로 이어 붙여 읽는 테스트는 훑기가 잡지 못한다(분류가 틀리면 병합 뒤 main의 전체 `test`가 잡는다). 보호 경로 문서는 지금처럼 늘 `test`를 돌린다.
 
 ## 남기는 보장
 
