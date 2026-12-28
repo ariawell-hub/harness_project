@@ -19,10 +19,10 @@
 
 ### 2. 작성 모델 기록 (`scripts/lib/author-model.ts`, git 훅)
 
-- 커밋 메시지 훅이 트레일러 `Harness-Author: <모델>/<추론 강도>`를 넣는다. 이미 있으면(amend) 둘 중 높은 등급의 값을 남긴다. 병합 커밋에는 넣지 않는다.
+- 커밋 메시지 훅이 트레일러 `Harness-Author: <모델>/<추론 강도>`를 넣는다. 이미 있으면(amend) 둘 중 높은 등급의 값을 남긴다. 충돌 없이 자동으로 병합된 커밋에는 넣지 않는다.
 - Claude Code는 세션 id(`CLAUDE_CODE_SESSION_ID`)의 기록에서 이 브랜치의 직전 커밋 뒤에 쓰인 모델과 강도를 모두 모아 가장 높은 것을 쓴다. Codex는 그 세션 기록에서 읽는다. 읽지 못하면 `unknown`이다. 훅은 기록을 읽지 못해도 커밋을 막지 않는다.
 - 세션 기록에서는 모델 이름과 강도만 읽는다. 대화 내용을 출력하거나 저장하지 않는다.
-- PR의 작성자는 merge-base부터 head까지 병합 커밋을 뺀 커밋의 트레일러다. 트레일러가 없는 커밋은 `unknown`이다. 값은 형식 검사(`[a-z0-9.-]{1,60}`)를 통과한 것만 쓴다.
+- PR의 작성자는 merge-base부터 head까지의 커밋 트레일러다. 병합 커밋은 결과 트리가 자동 병합 결과(`git merge-tree --write-tree`)와 같을 때만 뺀다. 충돌을 풀며 고친 병합 커밋은 센다. 트레일러가 없는 커밋은 `unknown`이다. 값은 형식 검사(`[a-z0-9.-]{1,60}`)를 통과한 것만 쓴다.
 
 ### 3. 모델 고정
 
@@ -39,7 +39,7 @@
 ### 5. 테스트
 
 - `scripts/test/review-level.test.ts`: 표의 각 줄, 리뷰 모델이 작성 등급보다 낮은 표의 거부, 여러 작성자, 모르는 모델과 강도, 위험도 high의 하한, 설정 오류
-- `scripts/test/author-model.test.ts`: 가짜 세션 기록, 모델을 바꾼 세션, 읽지 못한 기록, 트레일러가 없는 커밋, 병합 커밋, 형식이 틀린 값
+- `scripts/test/author-model.test.ts`: 가짜 세션 기록, 모델을 바꾼 세션, 읽지 못한 기록, 트레일러가 없는 커밋, 자동 병합된 커밋과 충돌을 푼 병합 커밋, 형식이 틀린 값
 - `scripts/test/pre-review.test.ts`, `scripts/test/pre-review-claude.test.ts`: 넘긴 인자, 요청과 다른 모델이면 종료 코드 2
 
 ## Acceptance Criteria

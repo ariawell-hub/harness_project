@@ -49,13 +49,13 @@
   | `local`     | `local`            | `gates`        | 이 계획의 목표 상태다                                                              |
 
 - 설정을 `local`로 바꾸기 전에 받은 CI 승인은 이어지지 않는다. `gates`가 증거를 요구해 다시 쓴다.
-- `plan-gate`의 G1은 `local`에서 원장 대신 증거의 계획 승인을 본다. 해시와 필요한 검증자의 규칙은 같다.
+- `plan-gate`의 G1은 `local`에서 원장 대신 `checkEvidence`가 돌려준 계획 승인을 본다. `plan-gate`는 지금처럼 두 검증자를 모두 요구하므로, `reviewersFor`가 필요 없다고 한 검증자는 승인한 것으로 돌려준다(CI에서 "해당 없음(통과)"이 하는 일과 같다). 위험도는 `gates`가 다시 계산한 값이다.
 - 결과 파일의 크기 상한(`RESULTS_MAX_BYTES`)을 지킨다.
 
 ### 5. 테스트
 
 - `scripts/test/local-review.test.ts`: 위 조건마다 통과와 거부. 남의 댓글, 둘 이상의 증거, 다른 head, 한 검증자의 승인만 옛 head의 것, `plan` 승인만 있는 코드 head, 제작자 댓글이 없는 `accepted`, 지문이 다른 승인, 번호가 다른 지적으로 바뀐 승인, `origin/main`의 조상이 아닌 1라운드 base, 공백만 바꾼 커밋, 낮은 등급의 모델, 열린 P1, 깨진 형식
-- `scripts/test/gates.test.ts`, `scripts/test/plan-gate.test.ts`: 두 방식의 결과, PR이 설정을 `local`로 바꿔도 main의 값을 쓰는 것
+- `scripts/test/gates.test.ts`, `scripts/test/plan-gate.test.ts`: 두 방식의 결과, 위험도 low인 중규모 계획이 검증자 하나의 승인으로 G1을 통과하는 것, PR이 설정을 `local`로 바꿔도 main의 값을 쓰는 것
 - `scripts/test/review-mode.test.ts`: main의 설정이 `local`이면 `review-plan`이 두 검증자를 모두 끄고 `record-review`·`ledger-ci-failure`가 쓰지 않는 것, `ci`이면 지금과 같은 것
 - `scripts/test/pre-review.test.ts`: 로컬 원장의 라운드와 동결, `local`에서 위험도 normal·규모 medium이면 두 검증자를 모두 부르는 것, `ci`에서 원장을 쓰지 않는 것
 
