@@ -598,6 +598,7 @@ async function run(
   if (o.reviewer) {
     if (!(o.reviewer === 'claude' ? r.claude : r.codex)) {
       say(`해당 없음 — 위험도 ${r.risk}에서 ${NAME[o.reviewer]} 검증자는 돌지 않는다`);
+      say(`이유: ${r.reasons.join('; ')}`);
       return { code: 0, lines };
     }
     picked = [o.reviewer];
@@ -611,6 +612,8 @@ async function run(
     picked = REVIEWER_ORDER.filter((x) => pick[x]);
     if (picked.length === 0) {
       say(`해당 없음 — ${pick.reason}`);
+      // 위험도 high인데 0명이면 CI가 판정을 생략한 경우다(오타 기준 등). 그 이유를 함께 낸다
+      say(`이유: ${r.reasons.join('; ')}`);
       return { code: 0, lines };
     }
     say(`리뷰어: ${picked.join(', ')} — ${pick.reason}`);
