@@ -33,7 +33,21 @@
   - 리뷰 모델과 강도가 `gates`가 커밋 트레일러로 다시 계산한 등급의 값이거나 더 높은 등급의 값이다.
   - 프롬프트 해시가 main이나 1라운드 base의 프롬프트와 같다. 1라운드 base는 증거에 적힌 값이므로, `gates`가 git으로 그 커밋이 `origin/main`의 조상인지 확인한 뒤에만 쓴다.
   - 원장에 열린 P0·P1이 없다. `accepted`인 지적은 `gates`가 제작자의 승인 댓글을 기존 함수(`accept-load.ts`)로 읽고 지문을 맞춰 다시 확인한다. 승인이 없으면 열린 지적으로 본다.
-- 증거가 없거나, 읽지 못하거나, 형식이 틀리면 위험도와 관계없이 세 상태 모두 error다(fail-closed). 설명은 `로컬 승인 (<모델>/<강도>) patch:<id>` 꼴이다.
+- 증거가 없거나, 읽지 못하거나, 형식이 틀리면 위험도와 관계없이 세 상태 모두 error다(fail-closed). 성공의 설명은 `로컬 승인 (<모델>/<강도>) patch:<id>` 꼴이다.
+- 성공이 아니면 설명을 고정된 사유 코드로 시작한다. 코드는 상수 하나(`EVIDENCE_REASONS`)에 두고 step5의 시험도 이 값을 쓴다. 원인이 다르면 코드도 다르다.
+
+  | 코드                  | 뜻                                              | 상태    |
+  | --------------------- | ----------------------------------------------- | ------- |
+  | `evidence-missing`    | 댓글을 끝까지 읽었고 증거 댓글이 없다           | error   |
+  | `evidence-unreadable` | 댓글을 읽지 못했다                              | error   |
+  | `evidence-invalid`    | 형식이 틀리거나, 작성자가 다르거나, 둘 이상이다 | error   |
+  | `evidence-stale`      | 다른 head나 다른 변경의 판정이다                | failure |
+  | `review-missing`      | 필요한 검증자의 판정이 없다                     | failure |
+  | `review-changes`      | 그 검증자의 마지막 판정이 수정 요청이다         | failure |
+  | `level-low`           | 정한 등급보다 낮은 모델이나 강도다              | failure |
+  | `prompt-mismatch`     | 프롬프트 해시가 다르다                          | failure |
+  | `open-blocking`       | 원장에 열린 P0·P1이 있다(`review-ledger`)       | failure |
+
 - 증거의 글은 PR 작성자가 쓴 값이다. 설명과 요약에 넣을 때 `oneLine`·`cleanDescription`을 거친다.
 
 ### 4. `gates`와 기록
@@ -54,7 +68,7 @@
 
 ### 5. 테스트
 
-- `scripts/test/local-review.test.ts`: 위 조건마다 통과와 거부. 남의 댓글, 둘 이상의 증거, 다른 head, 한 검증자의 승인만 옛 head의 것, `plan` 승인만 있는 코드 head, 계획 승인 뒤 구현을 더한 head의 G1 통과, 계획 핵심 섹션을 바꾼 head의 G1 거부, 계획만 담은 head의 `review/*` 통과와 거부, `note`가 바뀌어도 같은 지문, 제작자 댓글이 없는 `accepted`, 지문이 다른 승인, 번호가 다른 지적으로 바뀐 승인, `origin/main`의 조상이 아닌 1라운드 base, 공백만 바꾼 커밋, 낮은 등급의 모델, 열린 P1, 깨진 형식
+- `scripts/test/local-review.test.ts`: 위 조건마다 통과와 거부, 거부는 상태와 사유 코드까지 단언한다. 남의 댓글, 둘 이상의 증거, 다른 head, 한 검증자의 승인만 옛 head의 것, `plan` 승인만 있는 코드 head, 계획 승인 뒤 구현을 더한 head의 G1 통과, 계획 핵심 섹션을 바꾼 head의 G1 거부, 계획만 담은 head의 `review/*` 통과와 거부, `note`가 바뀌어도 같은 지문, 제작자 댓글이 없는 `accepted`, 지문이 다른 승인, 번호가 다른 지적으로 바뀐 승인, `origin/main`의 조상이 아닌 1라운드 base, 공백만 바꾼 커밋, 낮은 등급의 모델, 열린 P1, 깨진 형식
 - `scripts/test/gates.test.ts`, `scripts/test/plan-gate.test.ts`: 두 방식의 결과, 위험도 low인 중규모 계획이 검증자 하나의 승인으로 G1을 통과하는 것, PR이 설정을 `local`로 바꿔도 main의 값을 쓰는 것
 - `scripts/test/review-mode.test.ts`: main의 설정이 `local`이면 `review-plan`이 두 검증자를 모두 끄고 `record-review`·`ledger-ci-failure`가 쓰지 않는 것, `ci`이면 지금과 같은 것
 - `scripts/test/pre-review.test.ts`: 로컬 원장의 라운드와 동결, `local`에서 위험도 normal·규모 medium이면 두 검증자를 모두 부르는 것, `ci`에서 원장을 쓰지 않는 것

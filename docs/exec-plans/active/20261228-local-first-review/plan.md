@@ -64,6 +64,7 @@ claimed_at: 2026-12-28T16:21:39+09:00 # new-task가 채운다
 - 2026-12-28 사전 리뷰 3회차(Claude): P1 1건, P2 3건을 모두 반영했다. 건너뛴 `check`가 진행 중인 판정을 취소하지 않게 concurrency 그룹을 나눴다. 세 번을 채워 다시 돌리지 않고 CI의 계획 검증을 받는다.
 - 2026-12-28 CI 계획 검증 1라운드(head `ee0c096`): Claude(`claude-sonnet-5-5`) 승인(P2 1건), Codex 수정 요청(P1 6건). 모두 맞는 지적이라 반영했다. G1용 계획 승인은 head가 아니라 해시로 묶고, 제작자 승인 뒤에는 재판정을 거치고, 거부 시험은 막힌 이유까지 재고, 시험이 실패했을 때의 되돌리기를 step6의 완료와 나눴다.
 - 2026-12-28 두 번째 push 전 사전 리뷰(Claude): 승인, P2 2건을 반영했다(계획만 담은 head의 `review/*`를 묶는 조건, 지문의 재료).
+- 2026-12-28 CI 계획 검증 2라운드(head `0ec37c0`): Claude 승인(지적 없음), Codex 수정 요청(P1 2건: F6, F8). 증거 판정의 실패에 사유 코드를 두고, 시험을 거부 단계와 병합 단계로 나눠 따로 재고 확인하게 했다.
 - 2026-12-28 확인: Claude Code 세션 기록에 응답마다 모델과 추론 강도가 남는다. `claude-opus-5-6`/xhigh와 `claude-fable-5-2`/high를 CI 판정과 같은 격리 인자로 부를 수 있다. Codex 모델 목록에 `gpt-6.3-astra`와 `gpt-6.2-sol`이 있고 둘 다 xhigh를 지원한다.
 
 ## 의사결정 로그
@@ -87,7 +88,7 @@ claimed_at: 2026-12-28T16:21:39+09:00 # new-task가 채운다
 ## 검증 방법과 결과
 
 - step마다 AC 명령과 `node scripts/harness.ts check`
-- 수용 기준 1·2·6과, 3 가운데 "증거 없음"과 "열린 P0·P1"은 step6에서 실제 PR로 확인한다. 3의 나머지 둘("다른 변경의 증거", "낮은 등급의 모델")은 step2의 `local-review.test.ts`로 확인한다. 잰 값은 `lab/local-first/pilot.json`에 두고 실행 번호와 요약을 여기에 적는다.
+- 수용 기준 1·2·6과, 3 가운데 "증거 없음"과 "열린 P0·P1"은 step6에서 실제 PR로 확인한다. 3의 나머지 둘("다른 변경의 증거", "낮은 등급의 모델")은 step2의 `local-review.test.ts`로 확인한다. 잰 값은 `lab/local-first/pilot-reject.json`과 `lab/local-first/pilot-merged.json`에 두고 실행 번호와 요약을 여기에 적는다.
 
 ## 다음 할 일
 
