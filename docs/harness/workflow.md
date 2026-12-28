@@ -150,7 +150,7 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
   - 올리기 전에 위험도를 확인한다. `harness.config.json`의 판정 관련 키(`commands` 포함)를 바꾸면 구축 단계에서도 위험도 높음이라 초안으로 올려야 한다. 잘못 올리면 되돌리고 다시 판정받는 라운드가 생긴다.
   - Actions나 검증자가 멈춘 것을 알면(사용량 소진, 사용 한도) 풀릴 때까지 올리지 않는다. 판정 없는 실행이 돌고 나중에 다시 실행해야 한다.
 - **push 전 사전 리뷰**: 대화 세션은 판정 라운드가 되는 push 전에 CI와 같은 Claude·Codex 판정을 로컬에서 먼저 받는다(ADR-0008 A2). main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <worktree 경로>`를 부른다. worktree의 진입점은 PR 코드라 쓰지 않는다(명령도 거부한다). main 체크아웃이 `origin/main`과 다르면 거부하므로 먼저 `start`로 당긴다.
-  - 언제: 계획만 담은 head(계획 검증, 4.1절), 구현 head, 지적 대응을 올리기 전이다. 기록만 바꾸는 push와 `origin/main` 병합 갱신에는 돌리지 않는다. runner는 아직 돌리지 않는다(Issue #317).
+  - 언제: 계획만 담은 head(계획 검증, 4.1절), 구현 head, 지적 대응을 올리기 전이다. 기록만 바꾸는 push와 `origin/main` 병합 갱신에는 돌리지 않는다. runner는 돌리지 않는다. runner가 맡은 PR이 없어 Issue #317을 닫았고, runner를 다시 쓰게 되면 새 Issue로 연다(ADR-0008).
   - 리뷰어: 위험도 high나 규모 large(계획 frontmatter `size`. 모르면 large로 본다)면 CI가 판정하는 검증자 모두, 그 밖은 작성 도구와 다른 검증자 하나다(CI의 위험도 낮음 규칙). CI가 그 위험도에서 돌리지 않는 검증자는 고르지 않는다. 명령이 `리뷰어: <이름들> — <이유>`로 고른 리뷰어를 알려 준다. 둘이면 Claude, Codex 순서로 돌고, 앞 리뷰어의 결과와 관계없이 다음 리뷰어도 돈다. 리뷰어별 줄은 `pre-review: [<검증자>]`로 시작한다.
   - 고를 리뷰어가 없으면 "해당 없음"(종료 코드 0)으로 끝나고 다음 줄 `이유: …`에 CI 검증 입력의 이유가 나온다. `오타 기준 충족: 파일 N개, 줄 M개`가 있으면 CI도 LLM 판정을 생략한다(1절). `오타 기준 충족이나 …`로 시작하는 이유는 CI가 판정한다는 뜻이다.
   - Windows에서는 Codex의 `.exe` 경로를 머신별 환경 변수 `HARNESS_CODEX_CMD`로 준다(npm 설치본의 `codex.cmd`는 셸 없이 실행할 수 없다, [ADR-0005](../decisions/ADR-0005-windows-native.md)). 샌드박스는 `mxc`이고 사전 측정은 Windows PowerShell로 한다. Claude도 `.exe` 경로를 `HARNESS_CLAUDE_CMD`로 줄 수 있다(없으면 설정의 `agents.claude.cmd`, 그다음 `PATH`의 `claude`).
