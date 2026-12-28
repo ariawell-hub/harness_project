@@ -13,9 +13,19 @@
 ### 1. 초안 생략 (워크플로 패치)
 
 - 리포 변수 `REVIEW_MODE`가 `local`이면 초안 PR에서 `check`와 `gates`의 job이 돌지 않고, 두 판정 워크플로의 job은 언제나 돌지 않는다. 변수가 없거나 다른 값이면 지금과 같다.
-- `check`는 `ready_for_review`에도 돈다.
-- **건너뛴 `check`가 병합을 열면 안 된다.** GitHub은 조건으로 건너뛴 job을 성공으로 보고한다. 초안의 head를 준비 완료로 바꾼 직후에 옛 성공이 남아 있으면 검사 없이 병합될 수 있다. 그래서 job의 `name`을 식으로 정한다: 초안이고 변수가 `local`이면 `check (초안 생략)`, 아니면 `check`다. 건너뛴 job의 이름에서 식이 풀리지 않더라도 `check`와 같은 이름은 되지 않는다. 시험 PR로 두 가지를 확인한다: 초안 head에 `check`라는 이름의 체크가 없고, 준비 완료로 바꾼 직후 `check`가 끝나기 전에는 병합이 막힌다.
-- 확인에 실패하면 수용 기준 1을 채우지 못한 것이다. 초안에서도 `check`를 돌리는 쪽으로 두고, 계획을 멈춰 제작자에게 묻는다(절차서 7절). 조용히 다음 step으로 가지 않는다.
+- `check` 워크플로의 이벤트에 `ready_for_review`를 더하고, job의 실행 여부를 아래 표로 정한다.
+
+  | 이벤트                               | 변수 없음(`ci`) | 변수 `local` |
+  | ------------------------------------ | --------------- | ------------ |
+  | 초안의 opened, synchronize, reopened | 실행            | 생략         |
+  | 준비된 PR의 opened, synchronize 등   | 실행            | 실행         |
+  | `ready_for_review`                   | 생략            | 실행         |
+  | main push                            | 실행(2절)       | 실행(2절)    |
+
+- **생략한 `check`가 병합을 열면 안 된다.** GitHub은 조건으로 건너뛴 job을 성공으로 보고한다. 그래서 job의 `name`도 같은 조건식으로 정한다: 실행이면 `check`, 생략이면 `check (생략)`. `if`와 `name`의 조건은 글자까지 같아야 하고 테스트가 이를 본다. 건너뛴 job의 이름에서 식이 풀리지 않더라도 `check`와 같은 이름은 되지 않는다.
+- 생략하는 실행은 다른 concurrency 그룹을 쓴다. `ci`에서 초안을 해제했을 때 진행 중인 `check`를 취소하지 않게 한다.
+- 모든 job을 건너뛴 실행의 결론은 `skipped`다. 판정 워크플로는 결론이 `success`나 `failure`일 때만 돌므로 `ci`에서 판정이 한 번 더 돌지 않는다. 두 워크플로의 조건을 테스트가 본다.
+- 실제 GitHub에서의 확인은 step6의 첫 시험 PR에서 한다. 변수가 없는 동안은 생략 조건이 `ready_for_review`에만 걸리고, 그때는 같은 head의 `check`가 이미 따로 있다. 이 step의 PR을 준비 완료로 바꿀 때 그 동작(진행 중인 `check`가 취소되지 않음, 판정이 다시 돌지 않음)을 보고 실행 번호를 진행 로그에 적는다.
 
 ### 2. main의 같은 트리 생략 (`scripts/ci/same-tree.ts`)
 
@@ -36,7 +46,7 @@
 ### 5. 패치와 테스트
 
 - 워크플로 변경은 `lab/local-first/workflows.patch` 하나에 모은다. 제작자가 SECURITY.md의 절차로 한 번에 올린다.
-- `scripts/test/ci.test.ts`가 새 구조를 단언한다: 초안 조건, `ready_for_review`, 판정 job의 조건, 작은 job의 권한, 변수는 조건과 러너에만 쓰는 것
+- `scripts/test/ci.test.ts`가 새 구조를 단언한다: 1절의 표 전체(변수 없음과 `ready_for_review`의 조합 포함), `if`와 `name`의 조건이 같은 것, 생략 실행의 concurrency 그룹, 판정 job의 조건, 작은 job의 권한, 변수는 조건과 러너에만 쓰는 것
 - `scripts/test/same-tree.test.ts`: 같은 트리, 다른 트리, 건너뛴 `check`, 흉내 체크, 조회 실패
 - `scripts/test/gates.test.ts`: 자체 테스트 범위의 표
 
