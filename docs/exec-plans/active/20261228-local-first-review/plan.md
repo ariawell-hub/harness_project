@@ -1,0 +1,88 @@
+---
+id: 20261228-local-first-review
+issue: 333 # GitHub Issue 번호
+type: feat # 브랜치 접두어: feat | fix | chore | docs | refactor | test
+status: active # draft | active | blocked | completed | abandoned
+size: large # small | medium | large (4.3절)
+risk: high # low | normal | high (10.1절)
+author: claude-code # claude-code | codex | <사람>
+owner: win-session # 선점한 runner 작업자 또는 사람
+claimed_at: 2026-12-28T16:21:39+09:00 # new-task가 채운다
+---
+
+# 반복 검증은 로컬에서 하고 GitHub 검증은 준비된 head에서 한 번만 한다 (Actions 추가 요금 없애기)
+
+## 목표와 수용 기준
+
+비공개 리포에서 하네스를 써도 GitHub Actions 요금이 Pro의 포함 사용량(월 $18)을 넘지 않게 한다. 반복 검증은 작업 PC에서 하고, GitHub에서는 준비된 head를 한 번만 검증한다. 리뷰 모델은 작성 모델과 같거나 높은 등급을 쓴다(Issue #333, 결정은 `docs/decisions/ADR-0010-local-first-review.md`).
+
+1. 설정 `ci.reviewMode`가 `local`이면 초안 PR의 push로 GitHub Actions의 과금되는 job이 하나도 돌지 않는다.
+2. `local`에서 `pr-ready` 뒤에 `check`와 `gates`가 한 번 돌고, 검증 App이 `review/claude`·`review/codex`·`review-ledger`를 로컬 증거로 기록해 PR이 병합된다. 필수 체크의 이름과 출처는 바뀌지 않는다.
+3. 증거가 없거나, 다른 변경의 것이거나, 열린 P0·P1이 있거나, 정한 등급보다 낮은 모델의 것이면 병합되지 않는다.
+4. 리뷰 모델과 추론 강도가 등급표대로 정해지고, 커밋에는 작성 모델이, 판정 결과에는 리뷰 모델이 남는다. 작성 모델을 모르면 `top` 등급이다.
+5. `ci.reviewMode`가 `ci`(기본값)인 리포는 CI 판정, 원장, 필수 체크가 지금과 같다. 달라지는 것은 리뷰 모델, 자체 테스트의 범위, main의 같은 트리 생략뿐이다.
+6. 이 리포에서 `local`로 PR 3개를 병합해, 비공개 리포였다면 청구됐을 PR당 금액이 $0.07 이하인지 잰 값이 있다.
+
+## 범위 / 비범위
+
+- 범위: 결정 기록, 작성 모델 기록과 리뷰 모델 등급, 로컬 원장과 증거, `gates`의 증거 검사, `pr-ready`와 L1 훅, 자체 테스트 범위, main의 같은 트리 생략, 워크플로 패치, 절차서·설계서, 이 리포의 시험
+- 비범위
+  - runner의 `local` 지원. `local`이면 `run`이 거부한다. 지금 runner가 맡은 PR이 없다.
+  - 자체 러너, 다른 CI로 옮기기, 판정 프롬프트와 지적 등급의 변경
+  - 다른 리포로 옮기는 동기화와 그 프로젝트의 `check` 시간 줄이기. 그 리포의 Issue로 한다.
+  - GitHub 지출 한도 같은 계정 설정. 제작자가 한다(R20).
+
+## 관련 파일·문서
+
+- `docs/decisions/ADR-0010-local-first-review.md`, `docs/decisions/index.md`, `docs/decisions/ADR-0008-actions-cost.md`
+- `harness.config.json`, `scripts/lib/config.ts`, `scripts/harness.ts`
+- `scripts/lib/review-level.ts`, `scripts/lib/author-model.ts`, `.githooks/**`, `scripts/hooks/**`
+- `scripts/commands/**`, `scripts/runner/**`
+- `scripts/ci/**`, `scripts/gates/**`, `scripts/lib/approval.ts`
+- `scripts/test/**`, `scripts/selftest/scenarios/**`
+- `.github/workflows/check.yml`, `.github/workflows/gates.yml`, `.github/workflows/judge-claude.yml`, `.github/workflows/judge-codex.yml`, `.github/workflows/review-trigger.yml`
+- `lab/local-first/**`, `lab/actions-cost/**`
+- `docs/harness/**`, `docs/SECURITY.md`, `AGENTS.md`
+- 읽기만: `scripts/cross-review/**`, `docs/core-beliefs.md`
+
+## step 목록
+
+- step0 adr: 결정 기록 ADR-0010
+- step1 review-level: 작성 모델 기록, 리뷰 모델 등급표, 모델 고정, 등급에 따른 지적 차이 측정
+- step2 local-evidence: 로컬 원장과 증거, `gates`의 증거 검사, 설정 `ci.reviewMode`
+- step3 ready-once: `pr-ready`가 증거와 `check`를 확인하고 올린다. 증거를 손으로 쓰는 길을 훅으로 막는다
+- step4 ci-once: 초안 생략, main의 같은 트리 생략, 자체 테스트 범위, 워크플로 패치
+- step5 pilot: 절차서·설계서 갱신, 이 리포에서 시험하고 금액을 잰다
+
+## 진행 로그
+
+- 2026-12-28 접수: 제작자가 대화에서 Pro 요금제 밖의 비용이 없는 방식을 요청했고, 리뷰를 모두 로컬에서 하는 방안으로 ADR과 계획을 쓰라고 했다. 봇이 Issue #333을 등록했다.
+- 2026-12-28 작성 중 제작자가 리뷰 모델의 기준을 더했다: 작성 모델과 같거나 높은 수준이어야 하고, 작성 모델에 따라 리뷰 모델을 고른다.
+- 2026-12-28 확인: Claude Code 세션 기록에 응답마다 모델과 추론 강도가 남는다. `claude-opus-5-6`/xhigh와 `claude-fable-5-2`/high를 CI 판정과 같은 격리 인자로 부를 수 있다. Codex 모델 목록에 `gpt-6.3-astra`와 `gpt-6.2-sol`이 있고 둘 다 xhigh를 지원한다.
+
+## 의사결정 로그
+
+- 결정: 마지막 Codex 판정도 CI에 두지 않는다 / 이유: CI에서 새 지적이 나오면 반복이 다시 유료가 된다. 대가는 ADR의 "잃는 보장"에 적었다 / 버린 대안: 마지막 판정만 CI(월 $20 안팎, 두 번이면 더)
+- 결정: 필수 체크의 이름과 출처를 그대로 쓴다 / 이유: 제작자가 보호 설정을 바꾸지 않아도 되고, `ci`로 되돌릴 때도 바꿀 것이 없다 / 버린 대안: 새 체크 `local-review` 등록
+- 결정: 증거는 PR 댓글 하나에 둔다 / 이유: 커밋에 넣으면 head가 바뀌고, 커밋 상태 설명은 140자라 해시와 모델을 담지 못한다. `gates`는 이미 읽기 권한으로 PR 댓글을 읽는다
+- 결정: 방식은 main의 설정이 정하고, 리포 변수는 과금되는 job을 끄는 데만 쓴다 / 이유: 둘이 어긋나면 `review/*`가 기록되지 않아 병합이 막힌다(fail-closed)
+- 결정: 작성 모델을 모르면 `top`으로 본다 / 이유: 낮게 잡으면 제작자의 기준을 어긴다
+- 결정: 이 계획의 PR은 `ci` 방식으로 검증받는다 / 이유: 만드는 중인 방식으로 자기 자신을 통과시키지 않는다. 이 리포는 공개라 Actions 요금이 없다
+
+## 발견 사항
+
+- 사전 리뷰의 Claude 모델(`claude-opus-5-6`)과 CI의 Claude 모델(`claude-sonnet-5-5`)이 다르다. "CI와 같은 판정"이라는 절차서의 설명과 어긋난다. → 처리: #333(step1에서 모델을 고정한다)
+
+## 열린 질문
+
+- 등급표의 `max`와 `base` 줄. 추천안: ADR의 표대로 한다. 제작자가 다르게 정하면 step1에서 고친다.
+
+## 검증 방법과 결과
+
+- step마다 AC 명령과 `node scripts/harness.ts check`
+- 수용 기준 1·2·6은 step5에서 실제 PR로 확인하고 실행 번호와 잰 값을 여기에 적는다.
+
+## 다음 할 일
+
+- 계획 검증(G1)을 받은 뒤 step0의 ADR을 올린다.
+- 제작자 작업(step2의 사전 리뷰 전까지): 이 PC에 리뷰 전용 Codex 폴더를 만들고 로그인한다.

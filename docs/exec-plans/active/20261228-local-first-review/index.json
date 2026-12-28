@@ -1,0 +1,35 @@
+{
+  "plan": "20261228-local-first-review",
+  "steps": [
+    {
+      "step": 0,
+      "name": "adr",
+      "status": "pending"
+    },
+    {
+      "step": 1,
+      "name": "review-level",
+      "status": "pending"
+    },
+    {
+      "step": 2,
+      "name": "local-evidence",
+      "status": "pending"
+    },
+    {
+      "step": 3,
+      "name": "ready-once",
+      "status": "pending"
+    },
+    {
+      "step": 4,
+      "name": "ci-once",
+      "status": "pending"
+    },
+    {
+      "step": 5,
+      "name": "pilot",
+      "status": "pending"
+    }
+  ]
+}
