@@ -19,3 +19,4 @@ review_cycle: on-change
 | [ADR-0007](ADR-0007-db-postgres-drizzle.md)   | 파일럿 웹 프로젝트의 DB는 PostgreSQL + Drizzle, 일회용 DB는 내장 PostgreSQL(PGlite) (Q10)    | 채택      |
 | [ADR-0008](ADR-0008-actions-cost.md)          | 비공개 리포의 Actions 비용: 예산에 견준 절감 수단의 후보표와 묶음 (Issue #170)               | 채택      |
 | [ADR-0009](ADR-0009-tiny-change.md)           | 오타 기준을 채운 위험도 높음 문서 PR은 LLM 판정을 생략하고 제작자 승인만 받는다 (Issue #322) | 채택      |
+| [ADR-0010](ADR-0010-local-first-review.md)    | 반복 검증은 로컬, GitHub 검증은 준비된 head에서 한 번. 리뷰 모델은 작성 모델 이상 (#333)     | 채택      |
