@@ -16,8 +16,8 @@ claimed_at: 2026-12-28T16:21:39+09:00 # new-task가 채운다
 
 비공개 리포에서 하네스를 써도 GitHub Actions 요금이 Pro의 포함 사용량(월 $18)을 넘지 않게 한다. 반복 검증은 작업 PC에서 하고, GitHub에서는 준비된 head를 한 번만 검증한다. 리뷰 모델은 작성 모델과 같거나 높은 등급을 쓴다(Issue #333, 결정은 `docs/decisions/ADR-0010-local-first-review.md`).
 
-1. 설정 `ci.reviewMode`가 `local`이면 초안 PR의 push로 GitHub Actions의 과금되는 job이 하나도 돌지 않는다.
-2. `local`에서 준비된 head마다 `check`가 한 번, `gates`가 한 번 돌고(제작자 승인 뒤의 `gates` 재판정은 빼고 센다. `origin/main` 병합 갱신은 새 head로 센다), 검증 App이 `review/claude`·`review/codex`·`review-ledger`를 로컬 증거로 기록해 PR이 병합된다. 필수 체크의 이름과 출처는 바뀌지 않는다.
+1. 설정 `ci.reviewMode`가 `local`이고 리포 변수 `REVIEW_MODE`도 `local`이면(목표 상태) 초안 PR의 push로 GitHub Actions의 과금되는 job이 하나도 돌지 않는다. 둘 중 하나만 `local`인 상태는 요금이 아니라 병합의 안전만 보장한다(step2 4절의 표).
+2. `local`에서 준비된 head마다 `check`가 한 번, `gates`가 한 번 돌고(`origin/main` 병합 갱신은 새 head로 센다. 같은 head의 재검증인 제작자 승인 뒤의 `gates`, 다시 열기, 본문 수정, `--undo` 뒤 재해제는 따로 세고 금액에는 넣는다), 검증 App이 `review/claude`·`review/codex`·`review-ledger`를 로컬 증거로 기록해 PR이 병합된다. 필수 체크의 이름과 출처는 바뀌지 않는다.
 3. 필요한 검증자마다 따로 보아, 증거가 없거나, 다른 변경의 것이거나, 열린 P0·P1이 있거나, 정한 등급보다 낮은 모델의 것이면 병합되지 않는다.
 4. 리뷰 모델과 추론 강도가 등급표대로 정해지고, 커밋에는 작성 모델이, 판정 결과에는 리뷰 모델이 남는다. 작성 모델을 모르면 `top` 등급이다.
 5. `ci.reviewMode`가 `ci`(기본값)인 리포는 CI 판정, 원장, 필수 체크가 지금과 같다. 달라지는 것은 리뷰 모델, 자체 테스트의 범위, main의 같은 트리 생략뿐이다.
@@ -62,6 +62,7 @@ claimed_at: 2026-12-28T16:21:39+09:00 # new-task가 채운다
 - 2026-12-28 사전 리뷰 1회차(Claude, `claude-opus-5-6`): P1 4건, P2 5건을 모두 반영했다. 검증자마다 판정한 head를 증거에 두고, 설정과 변수의 네 조합을 정하고, 등급표를 step0에 옮기고, 시험 기록을 step6으로 나눴다. Codex는 이 PC에서 판정하지 못했다(리뷰 전용 폴더 로그인이 필요하다).
 - 2026-12-28 사전 리뷰 2회차(Claude): P1 2건, P2 5건을 모두 반영했다. `check`의 실행 조건을 이벤트와 변수의 표로 정하고, `local`의 제작자 승인을 지문으로 묶고, 초안 생략의 실측을 step6의 첫 시험 PR로 옮겼다.
 - 2026-12-28 사전 리뷰 3회차(Claude): P1 1건, P2 3건을 모두 반영했다. 건너뛴 `check`가 진행 중인 판정을 취소하지 않게 concurrency 그룹을 나눴다. 세 번을 채워 다시 돌리지 않고 CI의 계획 검증을 받는다.
+- 2026-12-28 CI 계획 검증 1라운드(head `ee0c096`): Claude(`claude-sonnet-5-5`) 승인(P2 1건), Codex 수정 요청(P1 6건). 모두 맞는 지적이라 반영했다. G1용 계획 승인은 head가 아니라 해시로 묶고, 제작자 승인 뒤에는 재판정을 거치고, 거부 시험은 막힌 이유까지 재고, 시험이 실패했을 때의 되돌리기를 step6의 완료와 나눴다.
 - 2026-12-28 확인: Claude Code 세션 기록에 응답마다 모델과 추론 강도가 남는다. `claude-opus-5-6`/xhigh와 `claude-fable-5-2`/high를 CI 판정과 같은 격리 인자로 부를 수 있다. Codex 모델 목록에 `gpt-6.3-astra`와 `gpt-6.2-sol`이 있고 둘 다 xhigh를 지원한다.
 
 ## 의사결정 로그

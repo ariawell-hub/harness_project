@@ -23,6 +23,7 @@
   | main push                            | 실행(2절)       | 실행(2절)    |
 
 - **생략한 `check`가 병합을 열면 안 된다.** GitHub은 조건으로 건너뛴 job을 성공으로 보고한다. 그래서 job의 `name`도 같은 조건식으로 정한다: 실행이면 `check`, 생략이면 `check (생략)`. `if`와 `name`의 조건은 글자까지 같아야 하고 테스트가 이를 본다. 건너뛴 job의 이름에서 식이 풀리지 않더라도 `check`와 같은 이름은 되지 않는다.
+- 같은 head에서 다시 도는 경우를 정한다. 준비된 PR을 닫았다 열거나 `--undo` 뒤 다시 준비 완료로 바꾸면 `check`와 `gates`가 다시 돌고, 본문을 고치면 `gates`가 다시 돈다. 막지 않는다: 이미 끝난 결과를 확인하려면 그 job의 요금이 들고, 잘못 생략하면 검사 없이 병합된다. 대신 `pr-ready`를 돌리기 전에 본문을 끝내는 것을 절차로 둔다(step5). 수용 기준 2와 `pilot.ts`는 이것을 재검증으로 따로 센다.
 - 생략하는 실행은 다른 concurrency 그룹을 쓴다. `ci`에서 초안을 해제했을 때 진행 중인 `check`를 취소하지 않게 한다.
 - 모든 job을 건너뛴 실행의 결론은 `skipped`다. 판정 워크플로는 결론이 `success`나 `failure`일 때만 돌므로 `ci`에서 판정이 한 번 더 돌지 않는다. 두 워크플로의 조건을 테스트가 본다.
 - 건너뛴 `check`의 완료도 판정 워크플로의 실행을 만들고, 워크플로 수준의 concurrency는 job의 `if`보다 먼저 적용된다. `judge-claude`는 `cancel-in-progress: true`라 진행 중인 판정이 취소된다. 그래서 `workflow_run.conclusion`이 `success`나 `failure`가 아니면 두 판정 워크플로의 그룹 이름에 `github.run_id`를 붙여 따로 둔다. `judge-codex`도 같게 해서 할 일 없는 실행이 `codex-auth` 줄에 서지 않게 한다.
@@ -47,7 +48,7 @@
 ### 5. 패치와 테스트
 
 - 워크플로 변경은 `lab/local-first/workflows.patch` 하나에 모은다. 제작자가 SECURITY.md의 절차로 한 번에 올린다.
-- `scripts/test/ci.test.ts`가 새 구조를 단언한다: 1절의 표 전체(변수 없음과 `ready_for_review`의 조합 포함), `if`와 `name`의 조건이 같은 것, 생략 실행의 concurrency 그룹(`check`와 두 판정 워크플로), 판정 job의 조건, 작은 job의 권한, 변수는 조건과 러너에만 쓰는 것
+- `scripts/test/ci.test.ts`가 새 구조를 단언한다: 1절의 표 전체(준비된 PR의 `reopened`와 `--undo` 뒤 `ready_for_review`, 변수 없음과 `ready_for_review`의 조합 포함), `if`와 `name`의 조건이 같은 것, 생략 실행의 concurrency 그룹(`check`와 두 판정 워크플로), 판정 job의 조건, 작은 job의 권한, 변수는 조건과 러너에만 쓰는 것
 - `scripts/test/same-tree.test.ts`: 같은 트리, 다른 트리, 건너뛴 `check`, 흉내 체크, 조회 실패
 - `scripts/test/gates.test.ts`: 자체 테스트 범위의 표
 

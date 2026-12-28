@@ -12,21 +12,21 @@
 
 ### 1. 문서
 
-- 절차서 5절: `local`의 순서(초안 → 로컬 반복 → `pr-ready` → CI 한 번 → 승인·병합), 라운드 상한, 리뷰 모델 등급을 적는다. `ci`의 순서도 남긴다.
+- 절차서 5절: `local`의 순서(초안 → 로컬 반복 → `pr-ready` → CI 한 번 → 승인·병합), 라운드 상한, 리뷰 모델 등급, 본문을 `pr-ready` 전에 끝내는 것, 제작자 승인 뒤의 재판정을 적는다. `ci`의 순서도 남긴다.
 - 설계서: E3, R12의 보장 수준, 10.1절의 "병합 판단에는 CI 검증 결과만 쓴다", 10.3절의 필수 체크 표, 10.4절의 경계 표를 두 방식으로 나눠 적는다. ADR-0010을 가리킨다.
 - SECURITY.md: 제작자 작업(변수 `REVIEW_MODE`, 리뷰 전용 Codex 폴더, 지출 한도)과 되돌리는 법. `local` 경로가 고장 나 되돌리는 PR도 병합되지 않을 때의 비상 절차도 적는다: 제작자가 변수를 지우고, 필수 체크 규칙을 잠시 끄고, 설정을 `ci`로 되돌리는 PR을 직접 병합한 뒤 규칙을 다시 켠다. 봇은 하지 않는다(R20).
 - AGENTS.md: 작업 루프의 바뀐 한두 줄
 
 ### 2. 시험을 재는 스크립트 (`lab/local-first/pilot.ts`)
 
-- `measure --merged <PR 3개> --rejected <PR 2개> --out <파일>`: GitHub API를 읽어(쓰지 않는다) PR마다 병합 여부, 초안 head에서 돈 과금 job 수, 준비된 head 수, head마다 `check`·`gates` 횟수, 청구됐을 금액, 실행 번호를 적는다. 손으로 적는 값은 받지 않는다. 단가와 분 올림은 `actions-cost`와 같은 함수를 쓴다.
+- `measure --merged <PR 3개> --rejected <PR 2개> --out <파일>`: GitHub API를 읽어(쓰지 않는다) PR마다 병합 여부, 초안 head에서 돈 과금 job 수, 준비된 head 수, head마다 `check`·`gates`의 첫 검증과 재검증 횟수(이벤트로 나눈다), 청구됐을 금액(재검증 포함), 실행 번호를 적는다. 거부 시험 PR은 그 head의 필수 체크마다 상태, 출처(App), 설명, 실행 번호를 적는다. 손으로 적는 값은 받지 않는다. 단가와 분 올림은 `actions-cost`와 같은 함수를 쓴다.
 - `verify <파일>`: 네트워크 없이 아래를 보고, 하나라도 어긋나거나 빠지면 종료 코드 1이다.
   - 병합된 PR이 서로 다른 3개 이상이고, 코드를 바꾼 것과 G1을 거친 것이 하나 이상씩 있다.
-  - 초안 head에서 돈 과금 job이 0개다. 준비된 head마다 `check`가 한 번, 승인 재판정을 뺀 `gates`가 한 번이다.
+  - 초안 head에서 돈 과금 job이 0개다. 준비된 head마다 `check`가 한 번, `gates`가 한 번이다(재검증은 따로 적힌 수와 맞아야 한다).
   - PR당 금액의 평균이 $0.07 이하다.
   - 초안 생략의 실측: 첫 시험 PR의 초안 head에 `check`라는 이름의 체크가 없고, 준비 완료로 바꾼 뒤 그 head의 `check`가 끝나기 전에는 성공한 `check`가 없었다. 두 값은 체크 실행의 시작·완료 시각으로 계산한다.
-  - 거부 시험 둘(증거 없음, 열린 P1)의 PR이 병합되지 않았고 이유가 적혀 있다.
-- `scripts/test/local-first-pilot.test.ts`: `verify`가 빈 파일, PR 2개, 초안에서 돈 job, 금액 초과, 거부 시험 누락을 거부하는 것
+  - 거부 시험 둘이 증거 때문에 막혔다. 증거 없음은 검증 App이 쓴 `review/claude`·`review/codex`·`review-ledger`가 모두 error이고, 열린 P1은 검증 App이 쓴 `review-ledger`가 failure다. 두 PR 모두 `review/*`와 `review-ledger` 밖의 필수 체크는 성공이어야 한다. 병합되지 않은 것만으로는 통과하지 않는다.
+- `scripts/test/local-first-pilot.test.ts`: `verify`가 빈 파일, PR 2개, 초안에서 돈 job, 금액 초과, 거부 시험 누락, 모든 필수 체크가 성공한 채 닫힌 거부 PR, 다른 체크만 실패한 거부 PR, 다른 App이 쓴 상태를 거부하는 것
 
 ### 3. 설정 전환
 

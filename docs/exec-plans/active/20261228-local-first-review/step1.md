@@ -34,6 +34,7 @@
 ### 4. 등급에 따른 지적 차이 (`lab/local-first/`)
 
 - 이 리포의 지난 PR에서 Codex가 P0·P1로 막은 head 5개를 고른다. 같은 입력으로 Claude 판정을 `claude-sonnet-5-5` 기본 강도와 `claude-opus-5-6`/xhigh로 한 번씩 돌린다.
+- 결과는 `lab/local-first/level-compare.json`에 `{ rows: { pr, head, sonnet, opus, codex, overlapSonnet, overlapOpus }[] }`로 두고(수는 차단 지적의 수) README에 표로 옮긴다.
 - head마다 차단 지적의 수와 Codex의 지적과 겹치는지를 표로 남긴다. 표본이 작다는 것을 함께 적는다. 결과로 등급표를 자동으로 바꾸지 않는다.
 
 ### 5. 테스트
@@ -47,7 +48,8 @@
 ```bash
 node --test scripts/test/review-level.test.ts scripts/test/author-model.test.ts
 node --test scripts/test/pre-review.test.ts scripts/test/pre-review-claude.test.ts
-test -s lab/local-first/README.md
+node -e "const r=JSON.parse(require('fs').readFileSync('lab/local-first/level-compare.json','utf8')).rows; if(r.length<5||r.some(x=>[x.sonnet,x.opus,x.codex].some(n=>!Number.isInteger(n))))process.exit(1)"
+grep -n 'level-compare.json' lab/local-first/README.md
 ```
 
 ## 금지사항
