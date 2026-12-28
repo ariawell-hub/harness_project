@@ -482,7 +482,7 @@ function tsFiles(root: string, dir: string): string[] {
 
 /**
  * root의 `scripts/test/` 아래 .ts 파일(skip은 뺀다)이 따옴표 안에 적은 `lab/`·`docs/` 경로 가운데 root에 있는 파일.
- * glob 글자가 든 글이나 root에 없는 경로는 테스트가 읽는 파일이 아니다.
+ * root에 없는 경로(glob 글 포함)는 테스트가 읽는 파일이 아니다. glob 글자가 든 이름이어도 있는 파일이면 찾는다.
  * 이름이 `.gitkeep`인 파일은 뺀다: 픽스처가 만드는 빈 자리 표시 파일이다(helpers.ts)
  */
 function quotedRepoFiles(root: string, skip: string): Set<string> {
@@ -494,7 +494,7 @@ function quotedRepoFiles(root: string, skip: string): Set<string> {
       /(['"`])((?:lab|docs)\/(?:(?!\1)[^\n\\])+)\1/g,
     )) {
       const rel = m[2];
-      if (/[*?[\]{}]/.test(rel) || path.posix.basename(rel) === '.gitkeep') continue;
+      if (path.posix.basename(rel) === '.gitkeep') continue;
       const abs = path.join(root, rel);
       if (existsSync(abs) && statSync(abs).isFile()) found.add(rel);
     }
@@ -511,6 +511,7 @@ test('lab/·docs/ 경로 훑기: 공백·다른 따옴표가 든 경로도 찾�
     'lab/b.json',
     'docs/guide.md',
     'docs/sub/c d.md',
+    'docs/guide[1].md', // glob 글자가 든 이름이어도 있는 파일이면 찾는다
   ];
   for (const f of files) write(root, f, '{}\n');
   write(root, 'docs/exec-plans/active/.gitkeep', '');
@@ -523,7 +524,7 @@ test('lab/·docs/ 경로 훑기: 공백·다른 따옴표가 든 경로도 찾�
       "for (const f of ['lab/a.json', 'lab/b.json']) read(f);",
       "read('lab/없는 파일.json');",
       "read('lab/*.json');",
-      "read('docs/guide.md'); read(`docs/sub/c d.md`);",
+      "read('docs/guide.md'); read(`docs/sub/c d.md`); read('docs/guide[1].md');",
       "write(root, 'docs/exec-plans/active/.gitkeep', '');",
       '',
     ].join('\n'),
