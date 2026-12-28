@@ -19,7 +19,7 @@
 - `local`이면 `pre-review`가 판정을 원장(`applyVerdict`, `applyPlanReview`)에 적용해 `$(git rev-parse --git-dir)/harness/review-ledger.json`에 둔다. 동결, 재판정 횟수, P0·P1을 닫는 규칙은 CI 원장과 같은 함수를 쓴다.
 - `local`이면 `pre-review`가 고르는 검증자는 `reviewersFor`의 결과 그대로다. 규모로 줄이지 않는다(`localReviewers`의 규칙은 `ci`에만 쓴다). 증거가 요구하는 수와 같아야 한다.
 - 반박은 PR 댓글에서 읽되 로컬 원장의 지적 번호로 맞춘다. 지금 함수는 검증 App의 원장 댓글이 없으면 빈 배열을 돌려주므로 그대로 쓸 수 없다. 재현 job은 없으므로 재현 결과는 빈 값이다.
-- 제작자 승인은 `local`에서 `/harness accept F<번호> <지문>`이다. 지문은 지적의 등급, 파일, 제목, 본문을 해시한 앞 12자다. `gates`와 로컬이 원장의 지적에서 다시 계산해 같을 때만 인정한다. 댓글 작성자가 제작자이고 고쳐진 적이 없어야 하는 규칙은 지금과 같다. 게시 시각 규칙은 `local`에 쓰지 않는다. 지문이 없는 승인은 `local`에서 인정하지 않고 이유를 알린다.
+- 제작자 승인은 `local`에서 `/harness accept F<번호> <지문>`이다. 지문은 지적의 등급, 파일, 제목, 근거 해시를 해시한 앞 12자다. 원장 항목에는 근거가 없으므로 로컬 원장에만 등록할 때의 근거 해시를 선택 필드로 더한다(`ci` 원장에는 쓰지 않는다). `note`는 판정마다 바뀌므로 지문에 넣지 않는다. `gates`와 로컬이 원장의 지적에서 다시 계산해 같을 때만 인정한다. 댓글 작성자가 제작자이고 고쳐진 적이 없어야 하는 규칙은 지금과 같다. 게시 시각 규칙은 `local`에 쓰지 않는다. 지문이 없는 승인은 `local`에서 인정하지 않고 이유를 알린다.
 - 증거 댓글은 열린 지적마다 번호, 등급, 파일, 제목, 지문과 그대로 붙여 쓸 승인 줄을 사람이 읽게 보인다.
 - `ci`에서는 지금처럼 원장에 쓰지 않는다.
 
@@ -29,7 +29,7 @@
 - 순수 함수 `checkEvidence(o)`가 `review/claude`, `review/codex`, `review-ledger`의 상태와 계획 승인을 돌려준다. 아래를 모두 만족해야 success다.
   - 증거 댓글의 작성자가 설정 `github.bot`이나 `github.owner`다. 증거 댓글이 둘 이상이면 error다.
   - `code` 판정은 필요한 검증자마다 따로 head에 묶는다: 그 판정의 head가 지금 head이거나, 지금 head가 그 head에 main 병합만 더한 갱신이다. 한 검증자의 승인이 다른 검증자의 옛 승인을 살리지 않는다. 뒤의 경우는 `binding.ts`의 이어받기 조건을 그대로 쓴다. patch-id와 파일 비교는 `gates`가 git으로 다시 계산하고 증거에 적힌 값만 믿지 않는다.
-  - 위험도에 필요한 검증자(`reviewersFor`)의 마지막 판정이 모두 승인이다. 계획만 담은 head가 아니면 `mode: code`의 승인만 센다. `plan` 판정은 G1에만 쓰고 지금 head에 묶지 않는다. 판정한 head가 계획만 담았고(`gates`가 git으로 다시 본다) 계획 핵심 섹션의 해시가 지금 PR의 해시와 같으면 승인이다. 그 뒤에 구현 커밋이 더해져도 유지되고, 핵심 섹션이 바뀌면 무효다. 지금 `plan-gate`의 규칙과 같다. 필요하지 않은 검증자는 "해당 없음(통과)"이다. 오타 기준(ADR-0009)과 확인된 revert PR의 처리는 지금과 같다.
+  - 위험도에 필요한 검증자(`reviewersFor`)의 마지막 판정이 모두 승인이다. 계획만 담은 head가 아니면 `mode: code`의 승인만 센다. `plan` 판정은 G1과, 계획만 담은 head의 `review/*`에만 쓴다. 둘 다 head가 아니라 아래 조건으로 묶는다. 판정한 head가 계획만 담았고(`gates`가 git으로 다시 본다) 그 head에서 다시 계산한 계획 핵심 섹션의 해시가 지금 PR의 해시와 같으면 승인이다. 증거에 적힌 `planHash`를 그대로 믿지 않는다. 그 뒤에 구현 커밋이 더해져도 유지되고, 핵심 섹션이 바뀌면 무효다. 지금 `plan-gate`의 규칙과 같다. 필요하지 않은 검증자는 "해당 없음(통과)"이다. 오타 기준(ADR-0009)과 확인된 revert PR의 처리는 지금과 같다.
   - 리뷰 모델과 강도가 `gates`가 커밋 트레일러로 다시 계산한 등급의 값이거나 더 높은 등급의 값이다.
   - 프롬프트 해시가 main이나 1라운드 base의 프롬프트와 같다. 1라운드 base는 증거에 적힌 값이므로, `gates`가 git으로 그 커밋이 `origin/main`의 조상인지 확인한 뒤에만 쓴다.
   - 원장에 열린 P0·P1이 없다. `accepted`인 지적은 `gates`가 제작자의 승인 댓글을 기존 함수(`accept-load.ts`)로 읽고 지문을 맞춰 다시 확인한다. 승인이 없으면 열린 지적으로 본다.
@@ -54,7 +54,7 @@
 
 ### 5. 테스트
 
-- `scripts/test/local-review.test.ts`: 위 조건마다 통과와 거부. 남의 댓글, 둘 이상의 증거, 다른 head, 한 검증자의 승인만 옛 head의 것, `plan` 승인만 있는 코드 head, 계획 승인 뒤 구현을 더한 head의 G1 통과, 계획 핵심 섹션을 바꾼 head의 G1 거부, 제작자 댓글이 없는 `accepted`, 지문이 다른 승인, 번호가 다른 지적으로 바뀐 승인, `origin/main`의 조상이 아닌 1라운드 base, 공백만 바꾼 커밋, 낮은 등급의 모델, 열린 P1, 깨진 형식
+- `scripts/test/local-review.test.ts`: 위 조건마다 통과와 거부. 남의 댓글, 둘 이상의 증거, 다른 head, 한 검증자의 승인만 옛 head의 것, `plan` 승인만 있는 코드 head, 계획 승인 뒤 구현을 더한 head의 G1 통과, 계획 핵심 섹션을 바꾼 head의 G1 거부, 계획만 담은 head의 `review/*` 통과와 거부, `note`가 바뀌어도 같은 지문, 제작자 댓글이 없는 `accepted`, 지문이 다른 승인, 번호가 다른 지적으로 바뀐 승인, `origin/main`의 조상이 아닌 1라운드 base, 공백만 바꾼 커밋, 낮은 등급의 모델, 열린 P1, 깨진 형식
 - `scripts/test/gates.test.ts`, `scripts/test/plan-gate.test.ts`: 두 방식의 결과, 위험도 low인 중규모 계획이 검증자 하나의 승인으로 G1을 통과하는 것, PR이 설정을 `local`로 바꿔도 main의 값을 쓰는 것
 - `scripts/test/review-mode.test.ts`: main의 설정이 `local`이면 `review-plan`이 두 검증자를 모두 끄고 `record-review`·`ledger-ci-failure`가 쓰지 않는 것, `ci`이면 지금과 같은 것
 - `scripts/test/pre-review.test.ts`: 로컬 원장의 라운드와 동결, `local`에서 위험도 normal·규모 medium이면 두 검증자를 모두 부르는 것, `ci`에서 원장을 쓰지 않는 것
