@@ -114,6 +114,12 @@ function validReview(r: unknown): r is LocalReview {
   );
 }
 
+/** 원장이 만들 수 있는 P0의 상태인가: 미루지 않고(동결·범위 밖은 P1뿐이다), 두 검증자가 모두 동의해야 기각된다 */
+const possible = (e: Entry) =>
+  e.severity !== 'P0' ||
+  (e.status !== 'deferred' &&
+    (e.status !== 'rejected' || REVIEWERS.every((r) => e.rejectedBy.includes(r))));
+
 /** JSON으로 읽은 값이 증거 형식이면 증거로, 아니면 null */
 export function toEvidence(raw: unknown): Evidence | null {
   if (!isObj(raw) || !keysAre(raw, ['version', 'reviews', 'ledger']) || raw.version !== 1)
@@ -122,7 +128,28 @@ export function toEvidence(raw: unknown): Evidence | null {
   if (!Array.isArray(reviews) || !reviews.every(validReview)) return null;
   if (new Set(reviews.map((r) => `${r.reviewer}/${r.mode}`)).size !== reviews.length) return null;
   const ledger = toLedger(raw.ledger);
-  return ledger && { version: 1, reviews, ledger };
+  return ledger?.findings.every(possible) ? { version: 1, reviews, ledger } : null;
+}
+
+/**
+ * to가 from에서 이어진 원장인가(같아도 참). 라운드는 뒤에만 붙고 지적의 번호와 내용은 바뀌지 않는다. 라운드가 같은데
+ * 내용이 다르면 두 곳에서 따로 판정한 것이다
+ */
+export function continues(from: Ledger, to: Ledger): boolean {
+  if (from.rounds.length === to.rounds.length) return JSON.stringify(from) === JSON.stringify(to);
+  const same = (a: Entry, b: Entry) =>
+    a.id === b.id &&
+    a.reviewer === b.reviewer &&
+    a.file === b.file &&
+    a.line === b.line &&
+    a.title === b.title;
+  return (
+    from.promptBase === to.promptBase &&
+    from.rounds.every(
+      (r, i) => r.reviewer === to.rounds[i]?.reviewer && r.head === to.rounds[i].head,
+    ) &&
+    from.findings.every((e) => to.findings.some((x) => same(e, x)))
+  );
 }
 
 export const EVIDENCE_MARKER = '<!-- harness-local-review:v1 -->';
@@ -131,7 +158,9 @@ const DATA_RE = /<!-- harness-local-review-data:([A-Za-z0-9+/=]*) -->/g;
 const COMMENT_MAX = 65_536;
 
 const isBlocking = (e: Entry) => e.severity === 'P0' || e.severity === 'P1';
-const openEntries = (l: Ledger) => l.findings.filter((e) => e.status === 'open' && isBlocking(e));
+/** 병합을 막는 지적 */
+export const openEntries = (l: Ledger) =>
+  l.findings.filter((e) => e.status === 'open' && isBlocking(e));
 const where = (e: Entry) => (e.line > 0 ? `${e.file}:${e.line}` : e.file) || '(위치 없음)';
 /** 제작자가 그대로 붙여 쓰는 승인 줄 */
 const acceptLine = (e: Entry) => `/harness accept ${e.id} ${fingerprint(e)}`;

@@ -243,7 +243,7 @@ test('review-plan: main의 설정이 local이면 두 검증자를 끄고 GitHub�
   assert.ok(requests().some((x) => x.endsWith('/issues/7/comments')));
 });
 
-test('record-review·ledger-ci-failure: main의 설정이 local이면 토큰이 있어도 아무것도 쓰지 않고 0이다. ci거나 설정을 읽지 못하면 지금과 같다', async () => {
+test('record-review·ledger-ci-failure: main의 설정이 local이면 토큰이 있어도 아무것도 쓰지 않고 0이다. 설정을 읽지 못하면 쓰지 않고 실패한다. ci면 지금과 같다', async () => {
   const sha = '1'.repeat(40);
   const file = path.join(tmp(), 'verdict.json');
   writeFileSync(
@@ -269,12 +269,22 @@ test('record-review·ledger-ci-failure: main의 설정이 local이면 토큰이 
       assert.match(r.out, /로컬 판정 방식이다/);
       assert.deepEqual(state.requests, [], args[0]);
     }
+    // 방식을 모르면 gates가 막은 상태를 덮어쓸 수 있다. 필요 없는 검증자(성공으로 쓴다)여도 쓰지 않는다
+    const broken = tmp();
+    writeFileSync(path.join(broken, 'harness.config.json'), '{');
+    for (const root of [tmp(), broken])
+      for (const extra of [[], args[0] === 'record-review' ? ['--needed', 'false'] : []]) {
+        reset();
+        const tokens = { GH_TOKEN: 't', LEDGER_TOKEN: 't' };
+        const r = await run([...args, ...extra, '--config-root', root], tokens);
+        assert.equal(r.code, 1, r.out);
+        assert.match(r.out, /판정 방식을 알 수 없어 쓰지 않는다/);
+        assert.deepEqual(state.requests, [], args[0]);
+      }
     // 토큰이 없으면 실패한다: 쓰는 길로 갔다
-    for (const root of [ci, tmp()]) {
-      const r = await run([...args, '--config-root', root]);
-      assert.notEqual(r.code, 0);
-      assert.match(r.out, /환경 변수 (GH|LEDGER)_TOKEN\(검증 App 토큰\)이 없다/);
-    }
+    const r = await run([...args, '--config-root', ci]);
+    assert.notEqual(r.code, 0);
+    assert.match(r.out, /환경 변수 (GH|LEDGER)_TOKEN\(검증 App 토큰\)이 없다/);
   }
   reset();
   const r = await run([...commands[0], '--config-root', ci], { GH_TOKEN: 't', LEDGER_TOKEN: 't' });

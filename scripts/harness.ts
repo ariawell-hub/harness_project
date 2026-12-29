@@ -4,7 +4,12 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { STANDARD_COMMANDS, loadConfig, type StandardName } from './lib/config.ts';
+import {
+  STANDARD_COMMANDS,
+  loadConfig,
+  type HarnessConfig,
+  type StandardName,
+} from './lib/config.ts';
 import { defaultBase, git, repoInfo } from './lib/git.ts';
 import { formatProblem, log } from './lib/util.ts';
 import { adopt } from './adopt/apply.ts';
@@ -237,16 +242,32 @@ function writeReproOutput(verdict: unknown): void {
 }
 
 /**
- * main의 설정이 로컬 판정 방식인가(ci.reviewMode, ADR-0010). 설정 위치를 주지 않으면 이 스크립트가 있는 체크아웃의 설정을
- * 본다(기록 job의 스크립트는 main의 것이다). 설정을 읽지 못하면 아니라고 본다: 기록 명령이 지금처럼 이어 가다 error를
- * 남기거나 실패한다(fail-closed)
+ * main의 설정이 정한 판정 방식(ci.reviewMode, ADR-0010). 설정 위치를 주지 않으면 이 스크립트가 있는 체크아웃의 설정을
+ * 본다(기록 job의 스크립트는 main의 것이다). 설정을 읽지 못하면 null이다
  */
-function localMode(configRoot = path.join(import.meta.dirname, '..')): boolean {
+function reviewModeOf(
+  configRoot = path.join(import.meta.dirname, '..'),
+): HarnessConfig['ci']['reviewMode'] | null {
   try {
-    return loadConfig(path.resolve(configRoot)).ci.reviewMode === 'local';
+    return loadConfig(path.resolve(configRoot)).ci.reviewMode;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/**
+ * 판정 워크플로의 기록 명령이 쓰지 않고 끝낼 종료 코드. 쓰는 방식(ci)이면 null이다. 방식을 모르면 실패한다: local에서
+ * gates가 막은 상태를 덮어쓸 수 있다
+ */
+function skipRecord(command: string, configRoot: string | undefined): 0 | 1 | null {
+  const mode = reviewModeOf(configRoot);
+  if (mode === 'ci') return null;
+  log(
+    mode === 'local'
+      ? `${command}: 로컬 판정 방식이다. review/*와 review-ledger는 gates가 증거로 쓴다(ADR-0010)`
+      : `${command}: 설정을 읽지 못해 판정 방식을 알 수 없어 쓰지 않는다`,
+  );
+  return mode === 'local' ? 0 : 1;
 }
 
 /**
@@ -537,10 +558,8 @@ async function main(argv: string[]): Promise<number> {
       return r.ok ? 0 : 1;
     }
     case 'record-review': {
-      if (localMode(str('config-root'))) {
-        log('record-review: 로컬 판정 방식이다. review/*와 review-ledger는 gates가 쓴다(ADR-0010)');
-        return 0;
-      }
+      const skip = skipRecord('record-review', str('config-root'));
+      if (skip !== null) return skip;
       const token = process.env.GH_TOKEN ?? '';
       if (!token) {
         process.stderr.write('record-review: 환경 변수 GH_TOKEN(검증 App 토큰)이 없다\n');
@@ -884,10 +903,8 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'ledger-ci-failure': {
-      if (localMode(str('config-root'))) {
-        log('ledger-ci-failure: 로컬 판정 방식이다. 원장은 작업 PC에 있다(ADR-0010)');
-        return 0;
-      }
+      const skip = skipRecord('ledger-ci-failure', str('config-root'));
+      if (skip !== null) return skip;
       const token = process.env.LEDGER_TOKEN ?? '';
       if (!token) {
         process.stderr.write('ledger-ci-failure: 환경 변수 LEDGER_TOKEN(검증 App 토큰)이 없다\n');
@@ -1245,7 +1262,8 @@ async function main(argv: string[]): Promise<number> {
         headSha,
         repo,
         targetUrl,
-        contexts: recordedContexts(localMode(str('config-root')) ? 'local' : 'ci'),
+        // 설정을 읽지 못하면 세 상태를 모르는 context로 본다: local의 결과 파일이면 전부 error가 된다
+        contexts: recordedContexts(reviewModeOf(str('config-root')) ?? 'ci'),
         selfTest:
           needed === undefined
             ? undefined

@@ -21,7 +21,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { emptyLedger, renderLedger, type Ledger } from '../ci/ledger.ts';
 import { LOCAL_LEDGER, localReview, promptHash, readLocalLedger } from '../ci/local-evidence.ts';
-import { renderEvidence } from '../ci/local-review.ts';
+import { renderEvidence, type Evidence } from '../ci/local-review.ts';
 import { fingerprint } from '../ci/owner-accept.ts';
 import { pinnedPrompt, promptFiles } from '../ci/review-round.ts';
 import {
@@ -52,7 +52,7 @@ import {
   write,
   type Fixture,
 } from './helpers.ts';
-import { comments } from './local-fixture.ts';
+import { comments, entry } from './local-fixture.ts';
 
 const BOT = 'harness-recorder[bot]';
 const FAKE = path.join(HARNESS_ROOT, 'scripts/test/fixtures/fake-codex.ts');
@@ -2115,6 +2115,94 @@ test('pre-review(local): 로컬 원장이 없으면 PR의 증거 댓글에서 �
     const other = await s.run({ get: get('stranger', body), graphql });
     assert.equal(other.code, 0, other.lines.join('\n'));
     assert.match(other.lines.join('\n'), /codex 1라운드/);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review(local): 게시한 증거가 로컬 원장보다 앞서면(다른 작업 PC에서 판정했다) 증거에서 잇고, 서로 갈라졌으면 판정하지 않는다', async () => {
+  const s = await setup(LOCAL);
+  try {
+    const file = ledgerFileOf(s.t.worktree);
+    const saved = () => readLocalLedger(file)!;
+    assert.equal((await s.run()).code, 0);
+    const mine = saved();
+    // 다른 PC: 같은 원장에서 이어 판정해 새 P1을 냈다
+    write(s.t.worktree, 'src/x.ts', 'export const x = 2;\n');
+    commitAll(s.t.worktree, '둘째');
+    s.env.FAKE_CODEX_EXEC = 'p1';
+    assert.equal((await s.run()).code, 1);
+    const theirs = saved();
+    const pr = s.gh.createPR({ head: s.t.branch, base: 'main', title: 't', body: 'Refs #5' });
+    const from = (e: Evidence) => ({
+      get: async (p: string) =>
+        p.includes(`/issues/${pr.number}/comments`)
+          ? [{ id: 1, user: { login: 'harness-bot' }, body: renderEvidence(e) }]
+          : { user: { login: 'bot' } },
+      graphql: async () => ({
+        repository: {
+          pullRequest: {
+            comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+          },
+        },
+      }),
+    });
+    s.env.FAKE_CODEX_EXEC = 'approve';
+    const put = (e: Evidence) => writeFileSync(file, JSON.stringify(e));
+    // 게시한 증거가 로컬 원장과 같으면(평소의 흐름) 로컬 원장을 쓴다
+    const equal = await s.run(from(theirs), { probeOnly: true });
+    assert.equal(equal.code, 0, equal.lines.join('\n'));
+    assert.doesNotMatch(equal.lines.join('\n'), /이어받는다/);
+    put(mine);
+    const r = await s.run(from(theirs));
+    assert.equal(r.code, 1, r.lines.join('\n'));
+    assert.match(r.lines.join('\n'), /증거가 로컬 원장보다 앞서/);
+    assert.match(r.lines.join('\n'), /codex 3라운드/);
+    assert.deepEqual(statusesOf(s.t.worktree), [['F1', 'open']]);
+    // 로컬 원장이 앞섰으면 그대로 쓴다
+    const ahead = await s.run(from(theirs));
+    assert.match(ahead.lines.join('\n'), /codex 4라운드/);
+    assert.doesNotMatch(ahead.lines.join('\n'), /이어받는다/);
+    // 두 PC가 따로 판정했다
+    const n = s.calls().length;
+    const fork = { ...mine, ledger: { ...mine.ledger, rounds: [...mine.ledger.rounds] } };
+    fork.ledger.rounds.push({ reviewer: 'claude', head: mine.ledger.rounds[0].head });
+    put(fork);
+    const before = readFileSync(file, 'utf8');
+    const split = await s.run(from(theirs));
+    assert.equal(split.code, 2, split.lines.join('\n'));
+    assert.match(split.lines.join('\n'), /서로 다른 판정을 담고 있다/);
+    assert.equal(s.calls().filter((c) => c.kind === 'exec').length, 4);
+    assert.ok(s.calls().length === n);
+    assert.equal(readFileSync(file, 'utf8'), before);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review(local): 위험도가 내려가 필요 없어진 검증자도 자기가 낸 차단 지적이 열려 있으면 부른다. 닫히면 부르지 않는다', async () => {
+  // 위험도 low, 작성 도구 claude-code: 필요한 검증자는 Codex 하나다
+  const s = await setup({ ...LOCAL, task: { risk: 'low' } });
+  try {
+    const file = ledgerFileOf(s.t.worktree);
+    const first = await s.run({}, both);
+    assert.equal(first.code, 0, first.lines.join('\n'));
+    assert.equal(s.claudeCalls().length, 0);
+    const e = readLocalLedger(file)!;
+    e.ledger.findings.push(entry({ reviewer: 'claude', file: 'src/x.ts' }));
+    writeFileSync(file, JSON.stringify(e));
+    s.env.FAKE_CLAUDE_JUDGE = 'fixed';
+    // 이름으로 불러도 "해당 없음"이 아니다
+    const r = await s.run({}, both);
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    assert.match(r.lines.join('\n'), /리뷰어: claude, codex — .*열린 차단 지적을 낸 claude/);
+    assert.deepEqual(statusesOf(s.t.worktree), [['F1', 'fixed']]);
+    writeFileSync(file, JSON.stringify(e));
+    const named = await s.run({}, { reviewer: 'claude' });
+    assert.equal(named.code, 0, named.lines.join('\n'));
+    assert.deepEqual(statusesOf(s.t.worktree), [['F1', 'fixed']]);
+    const done = await s.run({}, { reviewer: 'claude' });
+    assert.match(done.lines.join('\n'), /해당 없음/);
   } finally {
     s.fx.cleanup();
   }

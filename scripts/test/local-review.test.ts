@@ -7,7 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { carryOver, patchId, withPatch } from '../ci/binding.ts';
-import { applyVerdict, emptyLedger, type Entry } from '../ci/ledger.ts';
+import { applyVerdict, emptyLedger, type Entry, type Ledger } from '../ci/ledger.ts';
 import {
   localReview,
   promptHash,
@@ -20,6 +20,7 @@ import {
   EVIDENCE_REASONS,
   applyLocalRound,
   checkEvidence,
+  continues,
   evidenceFrom,
   parseEvidence,
   renderEvidence,
@@ -375,6 +376,24 @@ test('toEvidence: 형식이 조금이라도 다르면 읽지 않는다', () => {
     ]),
   ];
   for (const [name, v] of bad) assert.equal(toEvidence(v), null, name);
+  // P0은 미루지 않고, 두 검증자가 모두 동의해야 기각된다. 원장이 만들 수 없는 조합은 깨진 증거다
+  const p0 = (over: Partial<Entry>) =>
+    toEvidence({
+      ...copy(),
+      ledger: { ...good.ledger, findings: [entry({ severity: 'P0', ...over })] },
+    });
+  assert.equal(p0({ status: 'deferred' }), null);
+  assert.equal(p0({ status: 'rejected', rejectedBy: ['codex'] }), null);
+  for (const over of [
+    { status: 'rejected', rejectedBy: ['codex', 'claude'] },
+    { status: 'open', rejectedBy: ['claude'] },
+    { status: 'parked' },
+    { status: 'accepted' },
+    { status: 'fixed' },
+    { severity: 'P1', status: 'deferred' },
+    { severity: 'P1', status: 'rejected' },
+  ] as Partial<Entry>[])
+    assert.notEqual(p0(over), null, JSON.stringify(over));
 });
 
 test('evidenceFrom: 허용된 작성자의 증거 하나만 읽는다. 남의 표식 댓글은 건너뛰고, 둘 이상이거나 깨졌으면 정하지 않는다', () => {
@@ -556,6 +575,49 @@ test('applyLocalRound: CI 원장과 같은 규칙으로 등록·종료·동결�
   );
   assert.equal(two.evidence.ledger.rounds.length, 2);
   assert.deepEqual(toEvidence(JSON.parse(JSON.stringify(two.evidence))), two.evidence);
+});
+
+test('applyLocalRound: P0의 근거가 바뀌면 앞선 근거에 대한 기각 동의는 지운다. 새 근거도 두 검증자가 모두 동의해야 닫힌다', () => {
+  const p0 = finding({ severity: 'P0' });
+  const no = verdict([], [{ id: 'F1', status: 'rejected', note: '아니다' }]);
+  const step = (e: Evidence, v: Verdict, r: Partial<LocalReview> = {}) =>
+    applyLocalRound(e, round(v, { changed: ['src/demo.ts'] }, r)).evidence;
+  const other = { reviewer: 'claude' } as const;
+  const start = step(applyLocalRound(null, round(verdict([p0]))).evidence, no, other);
+  const f1 = (e: Evidence) => e.ledger.findings.map((x) => [x.id, x.status, x.rejectedBy]);
+  assert.deepEqual(f1(start), [['F1', 'open', ['claude']]]);
+  // 같은 근거로 다시 내면 동의는 남는다
+  assert.deepEqual(f1(step(step(start, verdict([p0])), no)), [
+    ['F1', 'rejected', ['claude', 'codex']],
+  ]);
+  const moved = step(start, verdict([{ ...p0, evidence: '다른 결함' }]));
+  assert.deepEqual(f1(moved), [['F1', 'open', []]]);
+  const half = step(moved, no);
+  assert.deepEqual(f1(half), [['F1', 'open', ['codex']]]);
+  assert.deepEqual(f1(step(half, no, other)), [['F1', 'rejected', ['codex', 'claude']]]);
+});
+
+test('continues: 라운드를 뒤에 더한 원장만 이어진 것이다. 라운드나 지적이 다르거나 라운드가 같은데 내용이 다르면 갈라졌다', () => {
+  const one = applyLocalRound(null, round(verdict([finding()]))).evidence.ledger;
+  const add = (l: Ledger, r: Partial<LocalReview>, v = verdict()) =>
+    applyLocalRound({ version: 1, reviews: [], ledger: l }, round(v, { changed: [] }, r)).evidence
+      .ledger;
+  const two = add(one, { headSha: H('2') });
+  assert.ok(continues(one, two) && continues(one, one) && continues(emptyLedger(H('0')), one));
+  assert.ok(!continues(two, one));
+  const then = (r: Partial<LocalReview>) => add(add(one, r), { headSha: H('4') });
+  assert.ok(continues(two, then({ headSha: H('2') })));
+  assert.ok(!continues(two, add(one, { headSha: H('3') })), '라운드 수가 같다');
+  assert.ok(!continues(two, then({ headSha: H('3') })), '다른 head');
+  assert.ok(!continues(two, then({ headSha: H('2'), reviewer: 'claude' })), '다른 검증자');
+  const renamed = { ...two, findings: two.findings.map((e) => ({ ...e, title: '다른 지적' })) };
+  assert.ok(!continues(one, renamed), '같은 번호의 다른 지적');
+  const closed = {
+    ...one,
+    findings: one.findings.map((e) => ({ ...e, status: 'fixed' as const })),
+  };
+  assert.ok(!continues(one, closed) && !continues(closed, one), '라운드가 같은데 내용이 다르다');
+  assert.ok(!continues(emptyLedger(H('9')), one), '다른 프롬프트 버전');
 });
 
 test('applyLocalRound: 2라운드에 바뀐 파일을 모르면 새 P1을 동결하지 않는다. 다음 판정이 승인이어도 원장이 막는다', () => {
@@ -908,6 +970,17 @@ test('localReview: 구현이 위험도를 올려도 계획 승인은 계획 head
   const half = [review(d, 'codex', 'plan', low.codex), review(d, 'codex')];
   const h = await look(d, evidence(d, { reviews: half }));
   assert.deepEqual(h.planReview?.approvals, ['codex'], h.planNotes.join('\n'));
+
+  // 계획 폴더가 보호 경로여도 계획만 담은 head의 등급은 pre-review가 고른 것과 같다(build 단계의 보호 경로는 normal이다)
+  const p = localRepo({ planBy: over.planBy, config: { protectedPaths: ['docs/**'] } });
+  const same = [
+    review(p, 'claude', 'plan', low.claude),
+    review(p, 'codex', 'plan', low.codex),
+    review(p, 'claude'),
+    review(p, 'codex'),
+  ];
+  const q = await look(p, evidence(p, { reviews: same }));
+  assert.deepEqual(q.planReview?.approvals, ['claude', 'codex'], q.planNotes.join('\n'));
 });
 
 test('localReview: 계획만 담은 head의 review/*는 계획 승인으로 통과하고, 핵심 섹션이 바뀌면 거부한다', async () => {

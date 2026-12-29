@@ -294,8 +294,11 @@ export function applyVerdict(l: Ledger, o: ApplyOptions): Ledger {
     );
     if (dup) {
       if (repro) dup.repro = repro;
-      // 제작자가 볼 지문이 지금 근거의 것이 되게 한다
-      if (evidenceHash !== undefined) dup.evidenceHash = evidenceHash;
+      // 근거가 바뀌었다: 제작자가 볼 지문이 지금 근거의 것이 되게 하고, 옛 근거를 기각하자던 동의는 지운다
+      if (evidenceHash !== undefined && dup.evidenceHash !== evidenceHash) {
+        dup.evidenceHash = evidenceHash;
+        dup.rejectedBy = [];
+      }
       // 닫힌 지적을 낸 검증자가 같은 지적을 다시 냈다: 회귀로 보고 다시 연다. deferred·accepted·parked는 그대로 둔다
       if (dup.status === 'fixed' || dup.status === 'rejected') {
         dup.status = 'open';

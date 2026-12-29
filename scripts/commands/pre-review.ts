@@ -40,7 +40,13 @@ import {
   updateLocalLedger,
 } from '../ci/local-evidence.ts';
 import { listComments } from '../ci/ledger-store.ts';
-import { EVIDENCE_REASONS, applyLocalRound, evidenceFrom } from '../ci/local-review.ts';
+import {
+  EVIDENCE_REASONS,
+  applyLocalRound,
+  continues,
+  evidenceFrom,
+  openEntries,
+} from '../ci/local-review.ts';
 import type { LocalAccept } from '../ci/owner-accept.ts';
 import { planMode } from '../ci/plan-hash.ts';
 import { writeRebuttalInput, type Rebuttal } from '../ci/rebuttal.ts';
@@ -613,12 +619,80 @@ async function run(
   // 4. 검증 입력: CI plan job과 같은 함수. revert PR의 브랜치(revert/<sha>)는 계획 브랜치가 아니라 위에서 거부된다
   const r = planReview({ root: pr, cfg, base, branch: wt.branch });
   writeReviewInput({ root: pr, base, branch: wt.branch, risk: r.risk, reasons: r.reasons });
+  const local = cfg.ci.reviewMode === 'local';
+  const pm = planMode({ root: pr, base, branch: wt.branch });
+  const stateDir = path.join(wt.gitDir, 'harness');
+  mkdirSync(stateDir, { recursive: true });
+  const ledgerFile = path.join(stateDir, LOCAL_LEDGER);
+  /** 이 브랜치의 열린 PR의 댓글을 읽을 값. 없으면 null */
+  const openPr = () => {
+    const gh = deps.github ?? getGitHub(info.mainRoot);
+    const open = gh.findPRByBranch(wt.branch);
+    return open?.state === 'open'
+      ? {
+          get: deps.get ?? ghGet(info.mainRoot),
+          graphql: deps.graphql ?? ghGraphql(info.mainRoot),
+          repo: gh.repoSlug(),
+          number: open.number,
+        }
+      : null;
+  };
+  let ledger: Ledger | null = null;
+  let rebuttals: Rebuttal[] = [];
+  let accepts: LocalAccept[] = [];
+  if (local) {
+    const at = openPr();
+    try {
+      let stored = readLocalLedger(ledgerFile);
+      const posted = at
+        ? evidenceFrom(await listComments(at), [cfg.github.bot, cfg.github.owner])
+        : null;
+      if (posted && 'code' in posted && posted.code !== EVIDENCE_REASONS.missing)
+        throw new Error(posted.why);
+      // worktree를 다시 만들었거나 다른 작업 PC에서 판정했으면 게시한 증거의 원장에서 잇는다(열린 지적이 조용히 사라지지 않게)
+      const theirs = posted && 'ledger' in posted ? posted : null;
+      const inherit = theirs !== null && !(stored && continues(theirs.ledger, stored.ledger));
+      if (inherit && stored && !continues(stored.ledger, theirs.ledger))
+        return stop(
+          `로컬 원장과 PR의 증거가 서로 다른 판정을 담고 있다(다른 작업 PC에서도 판정했다). 증거를 따르려면 로컬 원장을 지운다: ${ledgerFile}`,
+        );
+      const from = (inherit ? theirs : stored)?.ledger.promptBase ?? baseTip;
+      // 검증자에게 줄 프롬프트를 이 커밋에서 읽는다. 증거에 적힌 값이라 main의 커밋일 때만 쓴다(gates도 그것만 인정한다)
+      if (!gitTry(['merge-base', '--is-ancestor', from, baseTip], info.mainRoot).ok)
+        return stop(`로컬 원장의 프롬프트 버전 ${from.slice(0, 12)}이 main의 커밋이 아니다`);
+      if (inherit) {
+        // 그사이 다른 실행이 파일을 바꿨으면 쓰지 않는다. 그 판정은 저장할 때 라운드 수로 걸러진다
+        const seen = JSON.stringify(stored);
+        if (!o.probeOnly)
+          updateLocalLedger(ledgerFile, (now) => (JSON.stringify(now) === seen ? theirs : null));
+        say(
+          `${stored ? 'PR의 증거가 로컬 원장보다 앞서' : '로컬 원장이 없어'} PR의 증거 댓글에서 로컬 원장을 이어받는다`,
+        );
+        stored = theirs;
+      }
+      const round = await readLocalRound({
+        ledger: stored?.ledger ?? null,
+        pr: at,
+        owner: cfg.github.owner,
+        recorderBot: cfg.ci.recorderBot ?? '',
+        planOnly: pm.mode === 'plan',
+      });
+      ({ ledger, rebuttals, accepts } = round);
+      for (const x of round.ignored) say(`인정하지 않은 제작자 승인 ${x.id}: ${x.reason}`);
+    } catch (e) {
+      // 확인하지 못한 승인이나 깨진 원장으로 판정하지 않는다(fail-closed)
+      const msg = (e instanceof Error ? e.message : String(e)).split('\n')[0].slice(0, 300);
+      return stop(`로컬 원장이나 PR 댓글을 읽지 못했다 — ${msg}`);
+    }
+  }
+  // 자기가 낸 차단 지적이 열려 있는 검증자는 위험도가 내려가 필요 없어졌어도 부른다. 그 지적은 낸 검증자만 닫을 수 있다
+  const owes = local && ledger ? new Set(openEntries(ledger).map((e) => e.reviewer)) : new Set();
+  const need = { claude: r.claude || owes.has('claude'), codex: r.codex || owes.has('codex') };
   // 5. 리뷰어: --reviewer를 주면 그 검증자만, 주지 않으면 위험도·규모로 고른다(CI 검증자 안에서만). 로컬 판정 방식은
   // 규모로 줄이지 않는다: gates가 요구하는 증거의 수와 같아야 한다
-  const local = cfg.ci.reviewMode === 'local';
   let picked: ReviewerName[];
   if (o.reviewer) {
-    if (!(o.reviewer === 'claude' ? r.claude : r.codex)) {
+    if (!need[o.reviewer]) {
       say(`해당 없음 — 위험도 ${r.risk}에서 ${NAME[o.reviewer]} 검증자는 돌지 않는다`);
       say(`이유: ${r.reasons.join('; ')}`);
       return { code: 0, lines };
@@ -627,9 +701,13 @@ async function run(
   } else {
     const pick = local
       ? {
-          claude: r.claude,
-          codex: r.codex,
-          reason: `로컬 판정 방식, 위험도 ${r.risk}의 검증자 모두`,
+          ...need,
+          reason: [
+            `로컬 판정 방식, 위험도 ${r.risk}의 검증자 모두`,
+            ...REVIEWER_ORDER.filter((x) => !r[x]).flatMap((x) =>
+              need[x] ? [`열린 차단 지적을 낸 ${x}`] : [],
+            ),
+          ].join(', '),
         }
       : localReviewers({
           risk: r.risk,
@@ -649,64 +727,11 @@ async function run(
   // 리뷰 모델: 이 PR을 쓴 모델의 등급에 맞춘다(ADR-0010 결정 7)
   const level = planLevel({ root: pr, cfg, base, risk: r.risk });
   level.lines.forEach(say);
-  const pm = planMode({ root: pr, base, branch: wt.branch });
-  const gh = deps.github ?? getGitHub(info.mainRoot);
-  const open = gh.findPRByBranch(wt.branch);
-  const stateDir = path.join(wt.gitDir, 'harness');
-  mkdirSync(stateDir, { recursive: true });
-  const ledgerFile = path.join(stateDir, LOCAL_LEDGER);
-  let ledger: Ledger | null = null;
-  let rebuttals: Rebuttal[] = [];
-  let accepts: LocalAccept[] = [];
-  if (local) {
-    try {
-      const at =
-        open && open.state === 'open'
-          ? {
-              get: deps.get ?? ghGet(info.mainRoot),
-              graphql: deps.graphql ?? ghGraphql(info.mainRoot),
-              repo: gh.repoSlug(),
-              number: open.number,
-            }
-          : null;
-      let stored = readLocalLedger(ledgerFile);
-      const inherit = !stored;
-      if (inherit && at) {
-        // worktree를 다시 만들었거나 다른 PC에서 이어받았다: 게시한 증거의 원장에서 잇는다(열린 지적이 조용히 사라지지 않게)
-        const posted = evidenceFrom(await listComments(at), [cfg.github.bot, cfg.github.owner]);
-        if ('ledger' in posted) stored = posted;
-        else if (posted.code !== EVIDENCE_REASONS.missing) throw new Error(posted.why);
-      }
-      // 검증자에게 줄 프롬프트를 이 커밋에서 읽는다. 증거에 적힌 값이라 main의 커밋일 때만 쓴다(gates도 그것만 인정한다)
-      const from = stored?.ledger.promptBase ?? baseTip;
-      if (!gitTry(['merge-base', '--is-ancestor', from, baseTip], info.mainRoot).ok)
-        return stop(`로컬 원장의 프롬프트 버전 ${from.slice(0, 12)}이 main의 커밋이 아니다`);
-      if (inherit && stored) {
-        const posted = stored;
-        if (!o.probeOnly) updateLocalLedger(ledgerFile, (now) => now ?? posted);
-        say('로컬 원장이 없어 PR의 증거 댓글에서 로컬 원장을 이어받는다');
-      }
-      const round = await readLocalRound({
-        ledger: stored?.ledger ?? null,
-        pr: at,
-        owner: cfg.github.owner,
-        recorderBot: cfg.ci.recorderBot ?? '',
-        planOnly: pm.mode === 'plan',
-      });
-      ({ ledger, rebuttals, accepts } = round);
-      for (const x of round.ignored) say(`인정하지 않은 제작자 승인 ${x.id}: ${x.reason}`);
-    } catch (e) {
-      // 확인하지 못한 승인이나 깨진 원장으로 판정하지 않는다(fail-closed)
-      const msg = (e instanceof Error ? e.message : String(e)).split('\n')[0].slice(0, 300);
-      return stop(`로컬 원장이나 PR 댓글을 읽지 못했다 — ${msg}`);
-    }
-  } else if (open && open.state === 'open') {
+  const at = local ? null : openPr();
+  if (at) {
     try {
       const got = await readRoundLedger({
-        get: deps.get ?? ghGet(info.mainRoot),
-        graphql: deps.graphql ?? ghGraphql(info.mainRoot),
-        repo: gh.repoSlug(),
-        number: open.number,
+        ...at,
         recorderBot: cfg.ci.recorderBot ?? '',
         owner: cfg.github.owner,
         planOnly: pm.mode === 'plan',
@@ -715,7 +740,7 @@ async function run(
       rebuttals = got.rebuttals;
     } catch {
       // CI처럼 원장이 있는데 읽지 못한 채 판정하지 않는다(fail-closed)
-      return stop(`PR #${open.number}의 원장을 읽지 못했다`);
+      return stop(`PR #${at.number}의 원장을 읽지 못했다`);
     }
   }
   // 원장이 가리키는 앞선 판정 head를 원격 주소에서 받는다. 받지 못하면 라운드 입력을 CI와 같게 만들 수 없다

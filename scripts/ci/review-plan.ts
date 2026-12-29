@@ -2,13 +2,12 @@
 // 낮음: 작성 도구와 다른 도구 1명(B). 보통·높음: A + B. 실행하지 않는 검증자는 기록 job이 "해당 없음(통과)"으로 쓴다.
 import { harnessGuard } from '../gates/harness-guard.ts';
 import type { RevertCheck } from '../gates/revert-check.ts';
-import { assessRisk, changedFiles, type Risk, type RiskSignal } from '../gates/risk-gate.ts';
+import { assessRisk, type Risk, type RiskSignal } from '../gates/risk-gate.ts';
 import { prAuthors } from '../lib/author-model.ts';
 import type { HarnessConfig } from '../lib/config.ts';
 import { parseBranch, parseDoc } from '../lib/plan.ts';
 import { planReader, planTextAt } from '../lib/plan-read.ts';
 import { authorText, reviewLevel, type Author, type ReviewModel } from '../lib/review-level.ts';
-import { matchesAny } from '../lib/util.ts';
 import { tinyChange } from './tiny-change.ts';
 
 export function reviewersFor(risk: Risk, author: string): { claude: boolean; codex: boolean } {
@@ -149,7 +148,8 @@ export function planLevel(o: {
 /**
  * 계획만 담은 그 커밋에서 필요했던 검증자와 등급. 로컬 판정의 계획 승인(ADR-0010)을 다시 잴 때 쓴다: 계획 승인은 그 뒤의
  * 구현이 위험도를 올려도 유지되므로(CI의 원장과 같다) 지금 head가 아니라 판정한 커밋의 위험도로 정한다. 계산하지 못하면
- * 높음이다. harness-guard는 체크아웃만 볼 수 있어, 그 커밋이 보호 경로를 바꿨으면(신호가 있을 수 있으면) 높음으로 본다
+ * 높음이다. harness-guard의 신호는 보지 않는다: 체크아웃만 볼 수 있고, 계획 폴더만 바꾼 커밋에서는 계획 폴더를 보호 경로로
+ * 둔 리포가 `.md`가 아닌 파일에 위험 플래그를 더한 때만 난다
  */
 export function planHeadReview(o: {
   root: string;
@@ -162,15 +162,11 @@ export function planHeadReview(o: {
   let risk: Risk = 'high';
   let author = '';
   try {
-    const prot = changedFiles(o.root, o.base, o.head).some((f) =>
-      matchesAny(f.path, o.cfg.protectedPaths),
-    );
-    const signals: RiskSignal[] = prot ? [{ risk: 'high', reason: '보호 경로 변경' }] : [];
     const b = parseBranch(o.branch);
     const text = b ? planTextAt(o.root, o.head, b.id) : null;
     const fm = text === null ? null : parseDoc(text).frontmatter;
     author = typeof fm?.author === 'string' ? fm.author : '';
-    risk = assessRisk({ ...o, signals }).risk;
+    risk = assessRisk({ ...o, signals: [] }).risk;
   } catch {
     // 높음으로 둔다
   }
