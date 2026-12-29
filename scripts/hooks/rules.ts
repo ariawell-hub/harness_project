@@ -975,7 +975,7 @@ export function evaluateBash(
         ? localReviewRules(c, {
             command,
             commands,
-            cmd: dialect === 'cmd' || commands.some((x) => commandName(x.argv[0] ?? '') === 'cmd'),
+            dialect,
             cwd,
             home: ctx.home ?? homedir(),
           })

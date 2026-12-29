@@ -29,7 +29,7 @@ import {
   showFile,
   type RepoInfo,
 } from '../lib/git.ts';
-import { getGitHub, type GitHubPort, type PullRequest } from '../lib/github.ts';
+import { getGitHub, type GitHubPort } from '../lib/github.ts';
 import { findPlan, parseBranch, parseDoc, readIndex } from '../lib/plan.ts';
 import { runCheck } from './check.ts';
 import { ghGraphql } from './pre-review.ts';
@@ -143,17 +143,17 @@ async function requireEvidence(o: LocalPr): Promise<void> {
 }
 
 /**
- * 메인 체크아웃의 판정 설정이 원격 기본 브랜치의 끝과 어긋났는가. 판정 방식이 다르거나 읽지 못하면 어긋난 것이다.
- * 로컬 판정 방식이면 등급·위험도 규칙도 gates와 같아야 하므로 파일 전체를 견준다
+ * 확인에 쓰는 메인 체크아웃의 설정(ours: 읽은 때의 원문)이 원격 기본 브랜치의 끝과 어긋났는가. 판정 방식이 다르거나 읽지
+ * 못하면 어긋난 것이다. 로컬 판정 방식이면 등급·위험도 규칙도 gates와 같아야 하므로 파일 전체를 견준다
  */
-function configDiffers(info: RepoInfo, baseRef: string, cfg: HarnessConfig): boolean {
-  const theirs = showFile(info.root, baseRef, CONFIG_FILE);
+function configDiffers(root: string, baseRef: string, ours: string, local: boolean): boolean {
+  const theirs = showFile(root, baseRef, CONFIG_FILE);
   if (theirs === null) return true;
   const lf = (s: string) => s.replaceAll('\r\n', '\n');
-  if (cfg.ci.reviewMode === 'local')
-    return lf(theirs) !== lf(readFileSync(path.join(info.mainRoot, CONFIG_FILE), 'utf8'));
+  if (local) return lf(theirs) !== lf(ours);
   try {
-    return (JSON.parse(theirs)?.ci?.reviewMode ?? 'ci') !== 'ci';
+    const mode: unknown = JSON.parse(theirs)?.ci?.reviewMode;
+    return mode !== undefined && mode !== 'ci';
   } catch {
     return true;
   }
@@ -186,11 +186,17 @@ export async function prReady(
   }
 
   const cfg = loadConfig(info.mainRoot);
+  const cfgText = readFileSync(path.join(info.mainRoot, CONFIG_FILE), 'utf8');
   const remote = cfg.github.remote;
   const base = `${remote}/${cfg.github.defaultBranch}`;
   // 짧은 이름은 같은 이름의 로컬 브랜치가 먼저 잡힌다
   const baseRef = `refs/remotes/${base}`;
   const local = cfg.ci.reviewMode === 'local';
+  // 댓글을 고쳐도 gates는 다시 돌지 않는다. 준비된 PR의 증거를 바꾸면 옛 증거로 낸 성공 상태가 남는다
+  if (local && !pr.isDraft)
+    throw new TaskError(
+      `pr-ready: PR #${pr.number}은 이미 초안이 아니다\n고치는 법: 다시 확인하려면 \`node scripts/harness.ts pr-ready --undo\`로 초안으로 되돌린 뒤 실행하라`,
+    );
   /** 조건을 모두 확인하고 push된 HEAD를 돌려준다. 하나라도 안 되면 이유를 모두 담아 던진다 */
   const confirm = (mergeState: string): string => {
     const problems: string[] = [];
@@ -216,7 +222,7 @@ export async function prReady(
         `HEAD가 ${remote}/${info.branch}와 다르다(push하지 않은 커밋) → \`git push ${remote} ${info.branch}\``,
       );
     // gates는 원격 기본 브랜치의 설정으로 돈다. 메인 체크아웃이 뒤처졌으면 다른 방식으로 확인하게 된다
-    if (configDiffers(info, baseRef, cfg))
+    if (configDiffers(info.root, baseRef, cfgText, local))
       problems.push(
         `메인 체크아웃의 판정 설정이 원격(${base})과 다르다 → \`node scripts/harness.ts start\`로 맞춘다`,
       );
@@ -233,15 +239,18 @@ export async function prReady(
     return head!;
   };
   const head = confirm(pr.mergeState);
-  let now = pr;
   if (local) {
-    /** GitHub의 PR이 확인한 것 그대로인가. 확인은 오래 걸려 그사이 닫히거나 다른 PC가 push할 수 있다 */
-    const current = (): PullRequest => {
+    /** GitHub의 PR과 이 트리가 확인한 것 그대로인가. 확인은 오래 걸려 그사이 다른 세션이나 다른 PC가 바꿀 수 있다 */
+    const unchanged = (): void => {
       const p = gh.getPR(pr.number);
-      if (p?.state === 'open' && p.head === info.branch && p.headSha === head) return p;
-      throw new TaskError(
-        `pr-ready: PR #${pr.number}이 확인한 것과 다르다(상태 ${p?.state ?? '없음'}, head ${p?.headSha.slice(0, 12) || '?'}, 확인한 head ${head.slice(0, 12)}). 초안 상태는 바꾸지 않았다\n고치는 법: \`git fetch\`로 원격 브랜치를 확인하고 pr-ready를 다시 실행하라`,
-      );
+      if (p?.state !== 'open' || !p.isDraft || p.headSha !== head)
+        throw new TaskError(
+          `pr-ready: PR #${pr.number}이 확인한 것과 다르다(상태 ${p?.state ?? '없음'}${p && !p.isDraft ? '·초안 아님' : ''}, head ${p?.headSha.slice(0, 12) || '?'}, 확인한 head ${head.slice(0, 12)}). 초안 상태는 바꾸지 않았다\n고치는 법: \`git fetch\`로 원격 브랜치를 확인하고 pr-ready를 다시 실행하라`,
+        );
+      if (confirm(p.mergeState) !== head)
+        throw new TaskError(
+          `pr-ready: 확인하는 동안 HEAD가 바뀌었다. PR #${pr.number}은 그대로다\n고치는 법: pr-ready를 다시 실행하라`,
+        );
     };
     const mb = gitTry(['merge-base', baseRef, head], info.root);
     if (!mb.ok) throw new TaskError(`pr-ready: ${base}와의 merge-base를 찾지 못했다`);
@@ -251,18 +260,14 @@ export async function prReady(
       throw new TaskError(
         `pr-ready: check가 실패했다. PR #${pr.number}은 그대로다\n고치는 법: 위 출력의 실패를 고쳐 커밋하고, 다시 판정받아 push한 뒤 pr-ready를 다시 실행하라`,
       );
-    // check는 오래 걸린다. 그동안 바뀐 것이 있으면 확인한 것이 지금의 PR이 아니다
-    if (confirm(current().mergeState) !== head)
-      throw new TaskError(
-        `pr-ready: check가 도는 동안 HEAD가 바뀌었다. PR #${pr.number}은 그대로다\n고치는 법: pr-ready를 다시 실행하라`,
-      );
+    unchanged();
     const graphql = opts.graphql ?? ghGraphql(info.root);
     const target: LocalPr = { info, cfg, gh, graphql, pr: pr.number, head, base: from };
     publishEvidence(target);
     await requireEvidence(target);
-    now = current();
+    unchanged();
   }
-  if (now.isDraft) gh.setDraft(pr.number, false);
+  if (pr.isDraft) gh.setDraft(pr.number, false);
   writeApprovalMarker(info, head);
   return { pr: pr.number, undone: false, sha: head };
 }

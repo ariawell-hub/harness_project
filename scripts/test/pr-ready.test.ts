@@ -422,11 +422,77 @@ test('pr-ready(local): 확인하는 동안 PR이 닫혔거나 다른 커밋이 �
     assert.deepEqual(s.wrote, []);
     setState('open');
     // 증거를 검사하는 동안
+    s.after.comment = () => s.gh.setDraft(s.pr, false);
+    await assert.rejects(s.ready, /확인한 것과 다르다\(상태 open·초안 아님/);
+    assert.equal(existsSync(approvalMarkerFile(repoInfo(s.wt))), false);
+    s.gh.setDraft(s.pr, true);
+    s.wrote.length = 0;
     const late = sh('git', ['commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'late'], s.wt);
-    s.after.comment = () =>
+    s.gh.editCommentAs(s.pr, 0, 'harness-bot', `${s.posted()[0]}\n`);
+    s.after.editComment = () =>
       void sh('git', ['push', '-q', 'origin', `${late}:refs/heads/${s.branch}`], s.wt);
     await s.refused(new RegExp(`확인한 것과 다르다.*head ${late.slice(0, 12)}`));
-    assert.deepEqual(s.wrote, ['comment']);
+    assert.deepEqual(s.wrote, ['editComment']);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pr-ready(local): 증거를 검사하는 동안 main과 충돌했거나 판정 설정이 바뀌었으면 초안을 해제하지 않는다', async () => {
+  const s = await localSetup();
+  try {
+    s.judge('claude');
+    s.judge('codex');
+    s.after.comment = () => setMergeState(s.fx, s.branch, 'DIRTY');
+    await s.refused(/main과 충돌한다/);
+    setMergeState(s.fx, s.branch, 'CLEAN');
+    s.after.getPR = () => {
+      const file = path.join(s.fx.root, 'harness.config.json');
+      const cfg = JSON.parse(readFileSync(file, 'utf8'));
+      const limits = { ...cfg.limits, workers: 2 };
+      advanceRemote(s.fx, 'harness.config.json', JSON.stringify({ ...cfg, limits }));
+      // 메인 체크아웃까지 갱신했다: 지금의 두 파일은 같지만 확인에 쓴 설정은 옛것이다
+      sh('git', ['pull', '-q', '--ff-only', 'origin', 'main'], s.fx.root);
+    };
+    await s.refused(/판정 설정이 원격/);
+    await s.ready();
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pr-ready(local): 준비된 PR의 증거는 바꾸지 않는다. --undo로 되돌린 뒤에 다시 확인한다', async () => {
+  const s = await localSetup();
+  try {
+    s.judge('claude');
+    s.judge('codex');
+    await s.ready();
+    const [body] = s.posted();
+    s.judge('codex', { findings: [P1] });
+    // 댓글을 고쳐도 gates는 다시 돌지 않아 옛 증거로 낸 성공 상태가 남는다
+    await assert.rejects(s.ready, /이미 초안이 아니다[\s\S]*--undo/);
+    assert.deepEqual(s.posted(), [body]);
+    await prReady(s.wt, { github: s.gh, undo: true });
+    s.wrote.length = 0;
+    await s.refused(/open-blocking/);
+    assert.notEqual(s.posted()[0], body);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pr-ready(local): push하기 전에 고쳐 쓴 커밋의 판정은 인정하지 않는다(CI의 체크아웃에는 그 커밋이 없다)', async () => {
+  const s = await localSetup();
+  try {
+    sh('git', ['commit', '-q', '--allow-empty', '-m', 'a'], s.wt);
+    s.judge('claude');
+    s.judge('codex');
+    sh('git', ['commit', '-q', '--amend', '--allow-empty', '-m', 'b'], s.wt);
+    push(s.wt, s.branch);
+    await s.refused(/evidence-stale[\s\S]*찾지 못했다/);
+    s.judge('claude');
+    s.judge('codex');
+    await s.ready();
   } finally {
     s.fx.cleanup();
   }
@@ -470,8 +536,10 @@ test('pr-ready: 메인 체크아웃의 판정 설정이 원격 기본 브랜치�
           e instanceof TaskError && /판정 설정이 원격\(origin\/main\)과 다르다/.test(e.message),
       );
     await refused();
-    advanceRemote(fx, 'harness.config.json', '{');
-    await refused();
+    for (const text of ['{', JSON.stringify({ ...cfg, ci: { ...cfg.ci, reviewMode: null } })]) {
+      advanceRemote(fx, 'harness.config.json', text);
+      await refused();
+    }
     assert.equal(gh.findPRByBranch(branch)!.isDraft, true);
     // ci끼리는 다른 설정이 달라도 지금처럼 해제한다
     advance({ ...cfg, limits: { ...cfg.limits, workers: 2 } });

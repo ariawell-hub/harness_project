@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
+import { LOCAL_LEDGER } from '../ci/local-evidence.ts';
+import { EVIDENCE_MARKER } from '../ci/local-review.ts';
 import { approvalPending } from '../lib/approval.ts';
 import { DEFAULT_MCP_GUARD, type McpGuardConfig } from '../lib/config.ts';
 import { runSync } from '../lib/exec.ts';
@@ -847,7 +849,8 @@ test('승인 요청 규칙은 같은 명령 안의 금지 규칙(R…)을 가리
 
 // ---------- 로컬 판정 방식의 증거와 원장 (ADR-0010) ----------
 
-const MARKER = '<!-- harness-local-review:v1 -->';
+// 훅은 이 두 이름을 따로 적는다(scripts/ci를 불러오지 않는다). 여기서 같은지 확인된다
+const MARKER = EVIDENCE_MARKER;
 const localCtx = (over: Partial<GuardContext> = {}) => ctx({ localReview: () => true, ...over });
 
 test('로컬 판정 방식: 위험도와 관계없이 초안이 아닌 PR 생성을 막는다', () => {
@@ -939,6 +942,9 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     ['cmd /c gh pr comment 3 --body-file %F%', /읽지 못.*파일 이름/],
     [`sed -n 'w ${dir}/plain.md' in.md; gh pr comment 3 -F ${dir}/plain.md`, /읽지 못.*같은 호출/],
     [`git checkout x -- plain.md && gh pr comment 3 -F plain.md`, /읽지 못.*같은 호출/],
+    [`cat x > plain.md && gh pr comment 3 -F ./plain.md`, /읽지 못.*같은 호출/],
+    [`curl --trace ${dir}/plain.md u; gh pr comment 3 -F ${dir}/plain.md`, /읽지 못.*같은 호출/],
+    [`xargs gh api -X POST ${COMMENTS} < x`, /읽지 못.*본문이 없다/],
     [`gh api ${COMMENTS} -f body="$BODY"`, /읽지 못/],
     [`gh api repos/o/r/issues/$N/comments --input -`, /읽지 못/],
     [`gh api -X PATCH "$ENDPOINT" -F body=@-`, /읽지 못/],
@@ -970,7 +976,16 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
   const ps = (command: string) =>
     evaluate({ kind: 'bash', command, cwd: '/work/repo', dialects: ['powershell'] }, localCtx());
   assert.match(ps(`gh pr comment 3 --body (Get-Content ${dir}/evidence.md -Raw)`)!.what, /읽지 못/);
-  assert.match(ps('gh pr comment 3 @args')!.what, /읽지 못/);
+  for (const cmd of [
+    'gh pr comment 3 @args',
+    'gh pr comment 3 --body @body',
+    'gh pr comment 3 --body 확인 @more',
+    `gh api -X POST ${COMMENTS} @fields`,
+    `gh api ${COMMENTS} @fields`,
+    `curl.exe @options https://api.github.com/${COMMENTS}`,
+  ])
+    assert.match(ps(cmd)?.what ?? '', /읽지 못/, cmd);
+  assert.equal(ps('gh api repos/o/r/issues/3/labels @fields'), null);
   assert.equal(ps('gh pr comment 3 --body "진행률 50%에서 60%로"'), null);
   for (const cmd of [
     "gh pr comment 3 --body '`check`가 통과했다'",
@@ -978,6 +993,8 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     'cmd /c gh pr comment 3 --body "커버리지 50% 이상"',
     'gh pr comment 3 --delete-last --yes',
     'gh pr comment 3 --body 확인',
+    // POSIX 셸에서는 멘션이다
+    'gh pr comment 3 --body @maker',
     `gh pr comment 3 --body-file ${dir}/plain.md`,
     `gh issue comment 3 -F ${dir}/plain.md`,
     `wc -c ${dir}/plain.md && gh pr comment 3 -F ${dir}/plain.md > ${dir}/plain.md.log`,
@@ -997,6 +1014,8 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     `gh api graphql -f query='query($n:Int!){ repository(owner:"o",name:"r"){ issue(number:$n){ comments(first:1){ totalCount } } } }' -F n="$N"`,
     `gh api graphql -f query='mutation($id:ID!){ closeIssue(input:{issueId:$id}) { clientMutationId } }' -f id="$ID"`,
     `curl -s https://api.github.com/${COMMENTS}`,
+    `curl -sG -d "since=$SINCE" https://api.github.com/${COMMENTS}`,
+    `curl -X GET -d "since=$SINCE" https://api.github.com/${COMMENTS}`,
     `curl -d '{"body":"확인"}' https://api.github.com/${COMMENTS}`,
     'curl -d "$BODY" http://127.0.0.1:3000/api/comments',
     'curl -X POST -d "$BODY" "$URL"',
@@ -1008,7 +1027,7 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
 });
 
 test('로컬 판정 방식: 로컬 원장을 손으로 고치는 것을 막는다. 읽기는 막지 않는다', () => {
-  const L = '.git/worktrees/a/harness/review-ledger.json';
+  const L = `.git/worktrees/a/harness/${LOCAL_LEDGER}`;
   const block = [
     `echo '{}' > ${L}`,
     `echo '{}' >${L}`,
@@ -1029,6 +1048,12 @@ test('로컬 판정 방식: 로컬 원장을 손으로 고치는 것을 막는�
     `echo x > .git/worktrees/a/harness/Review-Ledger.JSON`,
     `find .git -name review-ledger.json -delete`,
     `git diff --output=${L}`,
+    `cat >${L}<in.json`,
+    `cat in.json 2>&1>${L}`,
+    `curl -so ${L} https://example.invalid/x`,
+    `curl --trace-ascii ${L} https://example.invalid/x`,
+    `curl --stderr ${L} https://example.invalid/x`,
+    `curl -w '%output{${LOCAL_LEDGER}}' https://example.invalid/x`,
     `git config -f ${L} a.b c`,
     `git -C . checkout -- ${L}`,
     `sed -n 'w ${L}' in.json`,
@@ -1052,6 +1077,8 @@ test('로컬 판정 방식: 로컬 원장을 손으로 고치는 것을 막는�
   for (const cmd of [
     `cat ${L}`,
     `cat < ${L}`,
+    `cat <${L}>out.json`,
+    `curl -d @${L} http://127.0.0.1:3000/x`,
     `jq '.ledger.findings[] | select(.status=="open")' ${L}`,
     `jq . ${L} > /tmp/copy.json`,
     `jq . ${L} 2>&1`,
@@ -1066,6 +1093,8 @@ test('로컬 판정 방식: 로컬 원장을 손으로 고치는 것을 막는�
     `git grep review-ledger.json`,
     `rm ${L}.lock`,
     `gh pr comment 3 --body '> review-ledger.json 형식이 바뀌었다'`,
+    `gh pr comment 3 --body '> review-ledger.json 형식이 바뀌었다' 2>&1`,
+    `git commit -m "경로 -> review-ledger.json" > out.log 2>&1`,
   ])
     assert.equal(bash(cmd, localCtx()), null, `허용되어야 한다: ${cmd}`);
   const file = (kind: 'read' | 'write', f: string, c: GuardContext) =>

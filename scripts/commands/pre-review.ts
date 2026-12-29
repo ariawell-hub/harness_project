@@ -45,6 +45,7 @@ import {
   applyLocalRound,
   continues,
   evidenceFrom,
+  acceptLine,
   openEntries,
 } from '../ci/local-review.ts';
 import type { LocalAccept } from '../ci/owner-accept.ts';
@@ -819,6 +820,11 @@ async function run(
     const st = ledgerStatus(after.ledger);
     say(`로컬 원장 — ${st.description}`);
     if (st.state === 'failure') code = 1;
+    // 증거 댓글은 pr-ready가 쓴다. 그 전에(계획 검증 등) 승인을 청할 때 쓸 줄이다
+    for (const x of openEntries(after.ledger))
+      say(
+        `${x.id}: 고치지 않고 받아들이려면 제작자가 PR에 이 줄만 적은 댓글을 단다: ${acceptLine(x)}`,
+      );
   }
   say(
     `결과 — ${results.map((x) => `${x.reviewer} ${resultLabel(x.code, o.probeOnly === true)}`).join(', ')}`,

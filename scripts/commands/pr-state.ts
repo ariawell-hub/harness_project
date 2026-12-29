@@ -129,7 +129,12 @@ export function gatesMissingLine(names: readonly string[], branch: string): stri
 /** PR의 상태를 볼 설정. 판정 방식은 CI처럼 이 트리가 아니라 메인 체크아웃의 설정으로 정한다(방식을 바꾸는 PR도 main의 방식으로 돈다) */
 export function verdictConfig(info: RepoInfo): HarnessConfig {
   const cfg = loadConfig(info.root);
-  const { reviewMode } = loadConfig(info.mainRoot).ci;
+  let reviewMode: HarnessConfig['ci']['reviewMode'] = 'ci';
+  try {
+    ({ reviewMode } = loadConfig(info.mainRoot).ci);
+  } catch {
+    // main에 하네스가 아직 없다(도입하는 PR)
+  }
   return { ...cfg, ci: { ...cfg.ci, reviewMode } };
 }
 
@@ -210,7 +215,7 @@ export function prState(cwd: string, prNumber: number | null): number {
     const note = idle && r.state === 'missing' ? '준비 전이라 돌지 않는다' : r.description;
     log(`- ${r.context} [${r.source}]: ${r.state}${note ? ` — ${note}` : ''}`);
   }
-  const noGates = gatesMissing(required);
+  const noGates = idle ? [] : gatesMissing(required);
   if (noGates.length) log(gatesMissingLine(noGates, pr.head));
   logLongOpen(gh, cfg, pr.number);
   logTurn(info.root, cfg, gh, pr, verdict);

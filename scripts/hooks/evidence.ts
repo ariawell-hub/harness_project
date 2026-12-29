@@ -4,7 +4,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Problem } from '../lib/util.ts';
-import { commandName, type SimpleCommand } from './shell.ts';
+import { commandName, type Dialect, type SimpleCommand } from './shell.ts';
 
 const DOC = 'docs/decisions/ADR-0010-local-first-review.md, 설계서 R12';
 /** 증거 댓글의 표식과 숨은 자료의 표식에 함께 있는 글(scripts/ci/local-review.ts) */
@@ -77,6 +77,28 @@ export function readArgs(args: readonly string[], valued: readonly string[]): Ar
 const isOpaque = (s: string): boolean => /\$[\w{(@*#?!$-]|`…`|[<>]\(…\)/.test(s);
 /** cmd가 바꿔 넣는 글: `%이름%`, `%1`, 지연 확장 `!이름!` */
 const CMD_VAR = /%[^%\s]+%|%~?\w*\d|![^!\s]+!/;
+/** PowerShell의 인자 펼치기: `@이름` */
+const SPLAT = /^@[A-Za-z_][\w:]*$/;
+
+/** 명령이 든 호출 */
+export interface Call {
+  /** 원문 */
+  command: string;
+  /** 그 안의 모든 명령 */
+  commands: readonly SimpleCommand[];
+  dialect: Dialect;
+  cwd: string;
+  home: string;
+}
+
+/** 그 셸이 읽는 글이 호출에 있는가 */
+const speaks = (o: Call, dialect: Dialect, names: RegExp): boolean =>
+  o.dialect === dialect || o.commands.some((c) => names.test(commandName(c.argv[0] ?? '')));
+const isSplat = (s: string, o: Call): boolean =>
+  SPLAT.test(s) && speaks(o, 'powershell', /^(pwsh|powershell)$/i);
+/** 이 호출에서 셸이 바꿔 넣는 글인가 */
+const isDynamic = (s: string, o: Call): boolean =>
+  isOpaque(s) || (CMD_VAR.test(s) && speaks(o, 'cmd', /^cmd$/i));
 
 // ---------- 파일을 쓸 수 있는 명령 ----------
 
@@ -84,7 +106,7 @@ const CMD_VAR = /%[^%\s]+%|%~?\w*\d|![^!\s]+!/;
 const READERS = new Set(
   (
     'cat head tail less more nl grep egrep fgrep rg jq cut wc ls stat file diff cmp cksum md5sum sha1sum sha256sum ' +
-    'sed find git curl ' +
+    'sed find git ' +
     'test [ [[ echo printf gh ' +
     'get-content gc type select-string sls get-item gi get-childitem gci dir test-path get-filehash write-output write-host'
   ).split(' '),
@@ -95,7 +117,6 @@ const WRITE_OPTIONS: Record<string, RegExp> = {
   sed: /^(-[a-zA-Z]*i|--i)/,
   find: /^-(delete|exec|ok|fprint|fls)/,
   git: /^--output/,
-  curl: /^(-[a-zA-Z]*[oOcD]|--(output|remote-name|cookie-jar|dump-header))/,
   less: /^(-[a-zA-Z]*[oO]|--log-file)/i,
   gh: /^(-O|--output)/,
 };
@@ -125,30 +146,40 @@ function inSedProgram(args: readonly string[], file: string): boolean {
   return programs.some((p) => p.toLowerCase().includes(base));
 }
 
+/** curl이 읽는 자료의 옵션을 뺀 인자. 파일을 쓰는 옵션이 많아(`-o`, `--trace`, `--stderr`) 읽는 쪽을 적는다 */
+function curlOthers(args: readonly string[]): string[] {
+  const a = readArgs(args.slice(1), CURL_VALUED);
+  const reads = /^(-[dFTKH]|--(data.*|json|form.*|upload-file|config|header))$/;
+  return [...a.rest, ...a.opts.flatMap(([n, v]) => (reads.test(n) ? [] : [v]))];
+}
+
 /** 낱말 안의 파일 이름(경로의 끝, 따옴표·`=`·`@` 뒤). 이름 뒤에 글자가 이어지면(`<이름>.lock`) 다른 파일이다 */
 const named = (file: string): RegExp =>
   new RegExp(
-    `(?:^|[\\\\/'"\`=:,(\\s@])${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|['"\`,;:)\\]\\s*?[{])`,
+    `(?:^|[\\\\/'"\`=:,({\\s@])${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|['"\`,;:)\\]\\s*?[{}])`,
     'i',
   );
 
-const WRITE_REDIRECT = /(?:&>>?|>>|>\||>&|<>|>)(.*)$/s;
+/** 리다이렉션 하나. 한 낱말에 여럿이 붙을 수 있다(`>a<b`) */
+const REDIRECT = /(&>>?|>>|>\||>&|<>|>|<+)([^<>]*)/g;
 
 /** 이 명령이 그 파일을 쓸 수 있는가: 쓰기 리다이렉션의 대상이거나, 읽기만 하는 명령이 아닌데 인자에 그 이름이 있다 */
 function mayWrite(c: SimpleCommand, file: string): boolean {
   const args = c.args ?? c.argv;
   const name = named(file);
-  // args가 따로 있을 때만 리다이렉션이 있다(따옴표로 묶은 `>`는 인자다)
-  const redirected =
-    c.args !== undefined &&
-    c.argv.some((w, i) => {
-      const m = WRITE_REDIRECT.exec(w);
-      return m !== null && name.test(m[1] || (c.argv[i + 1] ?? ''));
-    });
+  // argv에서 셸이 넘기는 인자를 뺀 나머지가 리다이렉션이다(따옴표로 묶은 `>`는 인자다)
+  let k = 0;
+  const redirects = c.argv.filter((w) => w !== args[k] || (k++, false));
+  const redirected = redirects.some((w, i) =>
+    [...w.matchAll(REDIRECT)].some(
+      ([, op, to]) => op.includes('>') && name.test(to || (redirects[i + 1] ?? '')),
+    ),
+  );
+  const others = /^curl$/i.test(commandName(args[0] ?? '')) ? curlOthers(args) : args.slice(1);
   return (
     redirected ||
     inSedProgram(args, file) ||
-    (args.length > 0 && !readsOnly(args) && args.slice(1).some((w) => name.test(w)))
+    (args.length > 0 && !readsOnly(args) && others.some((w) => name.test(w)))
   );
 }
 
@@ -201,7 +232,9 @@ export function createsDraft(args: readonly string[]): boolean {
 export const ghWords = (args: readonly string[]): string[] =>
   readArgs(args, GH_REPO).rest.slice(0, 2);
 
-function ghPost(args: string[]): Post | null {
+function ghPost(args: string[], o: Call): Post | null {
+  // 펼친 인자에 본문이 있을 수 있다
+  const splat = args.some((x) => isSplat(x, o)) ? '펼친 인자' : undefined;
   const [g1, g2] = ghWords(args);
   if ((g1 === 'pr' || g1 === 'issue') && g2 === 'comment') {
     const a = readArgs(args, [...GH_REPO, '-b', '--body', '-F', '--body-file']);
@@ -212,7 +245,12 @@ function ghPost(args: string[]): Post | null {
     // PowerShell의 `@args`, `xargs`가 붙이는 인자처럼 본문이 글에 없다
     const none =
       !texts.length && !files.length && !a.flags.some((f) => /^(-h|--help|--delete-last)$/.test(f));
-    return { to: 'comment', texts, files, other: editor ?? (none ? '본문이 없다' : undefined) };
+    return {
+      to: 'comment',
+      texts,
+      files,
+      other: editor ?? splat ?? (none ? '본문이 없다' : undefined),
+    };
   }
   if (g1 !== 'api') return null;
   const a = readArgs(
@@ -222,7 +260,7 @@ function ghPost(args: string[]): Post | null {
       '-p --preview'
     ).split(' '),
   );
-  const post: Post = { to: 'unknown', texts: [], files: [] };
+  const post: Post = { to: 'unknown', texts: [], files: [], other: splat };
   let method = '';
   for (const [name, value] of a.opts) {
     const field = value.slice(value.indexOf('=') + 1);
@@ -232,9 +270,13 @@ function ghPost(args: string[]): Post | null {
     else if (name === '-F' || name === '--field')
       (field.startsWith('@') ? post.files : post.texts).push(field.replace(/^@/, ''));
   }
-  if (!post.texts.length && !post.files.length) return null;
   if (method === 'GET' || method === 'HEAD') return null;
   const endpoint = a.rest[1] ?? '';
+  if (!post.texts.length && !post.files.length && !splat)
+    // 쓰는 요청인데 본문이 글에 없다(xargs가 붙이는 인자)
+    return /^(POST|PATCH)$/.test(method) && COMMENT_PATH.test(endpoint)
+      ? { ...post, to: 'comment', other: '본문이 없다' }
+      : null;
   if (/^\/?graphql$/.test(endpoint)) return { ...post, to: 'graphql' };
   if (COMMENT_PATH.test(endpoint) || (isOpaque(endpoint) && !OTHER_PATH.test(endpoint)))
     return { ...post, to: 'comment' };
@@ -249,9 +291,14 @@ const CURL_VALUED = [
   ).split(' '),
 ];
 
-function curlPost(args: string[]): Post | null {
+function curlPost(args: string[], o: Call): Post | null {
   const a = readArgs(args, CURL_VALUED);
   const post: Post = { to: 'unknown', texts: [], files: [] };
+  if (args.some((x) => isSplat(x, o))) post.other = '펼친 인자';
+  // `-G`는 자료를 주소에 붙여 읽는다
+  const reads = (n: string, v: string) => /^(-X|--request)$/.test(n) && /^(GET|HEAD)$/i.test(v);
+  if (a.flags.some((f) => f === '-G' || f === '--get') || a.opts.some(([n, v]) => reads(n, v)))
+    return null;
   const urls = [...a.rest];
   for (const [name, value] of a.opts) {
     const put = (file: RegExp) => {
@@ -274,23 +321,10 @@ function curlPost(args: string[]): Post | null {
   return post;
 }
 
-/** 명령이 든 호출 */
-export interface Call {
-  /** 원문 */
-  command: string;
-  /** 그 안의 모든 명령 */
-  commands: readonly SimpleCommand[];
-  /** cmd가 읽는 글이 있는가(`%이름%`을 바꾼다) */
-  cmd: boolean;
-  cwd: string;
-  home: string;
-}
-
 /** 본문 파일의 내용. 정할 수 없으면 이유 */
 function readBody(file: string, o: Call): { text: string } | { why: string } {
   if (file === '-') return { why: '표준 입력' };
-  if (file === '' || isOpaque(file) || (o.cmd && CMD_VAR.test(file)))
-    return { why: `파일 이름: ${file || '없음'}` };
+  if (file === '' || isDynamic(file, o)) return { why: `파일 이름: ${file || '없음'}` };
   let name = file.replace(/^~(?=[\\/])/, o.home);
   if (process.platform === 'win32')
     // Git Bash의 경로
@@ -301,7 +335,9 @@ function readBody(file: string, o: Call): { text: string } | { why: string } {
     /^(cd|pushd|popd|set-location|sl)$/i.test(commandName(c.argv[0] ?? '')),
   );
   if (!path.isAbsolute(name) && moves) return { why: `폴더를 옮긴 뒤의 상대 경로: ${file}` };
-  if (o.commands.some((c) => mayWrite(c, file))) return { why: `같은 호출에서 쓰는 파일: ${file}` };
+  // 같은 파일을 달리 적을 수 있다(`./a.md`, 절대 경로). 이름만 견준다
+  if (o.commands.some((c) => mayWrite(c, file.split(/[\\/]/).pop()!)))
+    return { why: `같은 호출에서 쓰는 파일: ${file}` };
   try {
     const abs = path.resolve(o.cwd, name);
     const st = statSync(abs);
@@ -319,15 +355,13 @@ const READ_QUERY = /\bquery\b[^{]*\{|^\s*\{\s*\w/;
 function commentRule(c: SimpleCommand, o: Call): Problem | null {
   const [name, ...args] = c.args ?? c.argv;
   const head = commandName(name ?? '');
-  const post = head === 'gh' ? ghPost(args) : head === 'curl' ? curlPost(args) : null;
+  const post = head === 'gh' ? ghPost(args, o) : head === 'curl' ? curlPost(args, o) : null;
   if (!post) return null;
   const read = post.files.map((f) => readBody(f, o));
   const texts = [...post.texts, ...read.flatMap((r) => ('text' in r ? [r.text] : []))];
   const why = [
     ...(post.other ? [post.other] : []),
-    ...post.texts
-      .filter((t) => isOpaque(t) || (o.cmd && CMD_VAR.test(t)))
-      .map((t) => `셸이 바꾸는 글: ${t.slice(0, 80)}`),
+    ...post.texts.filter((t) => isDynamic(t, o)).map((t) => `셸이 바꾸는 글: ${t.slice(0, 80)}`),
     ...read.flatMap((r) => ('why' in r ? [r.why] : [])),
   ];
   let to = post.to;

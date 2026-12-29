@@ -1,7 +1,7 @@
 // PR 상태 판정(10.3절 "체크 요약 API는 출처를 보지 않는다"). 계획 20261115-runner-pr-flow step0.
 // 필수 체크는 설정의 context마다 기대 출처가 쓴 가장 최근 결과로 본다. 흉내 체크는 없는 것으로 본다.
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { applyVerdict, emptyLedger, renderLedger, type Ledger } from '../ci/ledger.ts';
@@ -935,9 +935,9 @@ test('pr-state 명령: round-main.txt의 파일에 원래 등급(P1)으로 낸 �
 });
 
 test('pr-state 명령: 로컬 판정 방식의 초안은 빠진 체크를 준비 전이라 돌지 않는다고 알리고, 오래 기다렸다고 보고하지 않는다', async () => {
-  const run = async (reviewMode: string, isDraft: boolean, tree = reviewMode) => {
+  const run = async (reviewMode: string, isDraft: boolean, tree = reviewMode, first = false) => {
     const { fx, state, t, head, gh, pr } = await fixtureWithPR({
-      ci: { requiredChecks: REQUIRED.slice(0, 3), recorderBot: BOT, reviewMode },
+      ci: { requiredChecks: REQUIRED, recorderBot: BOT, reviewMode },
     });
     const prev = process.env.HARNESS_FAKE_GH;
     try {
@@ -949,8 +949,14 @@ test('pr-state 명령: 로컬 판정 방식의 초안은 빠진 체크를 준비
         'harness.config.json',
         JSON.stringify({ ...cfg, ci: { ...cfg.ci, reviewMode: tree } }),
       );
-      gh.setCheck(head, { context: 'plan-gate', state: 'success', creator: BOT });
+      // 검증자의 판정은 났는데 나머지 게이트가 없다
+      for (const context of ['plan-gate', 'review/claude', 'review/codex', 'review-ledger'])
+        gh.setCheck(head, { context, state: 'success', creator: BOT });
+      const config = path.join(fx.root, 'harness.config.json');
+      const saved = readFileSync(config, 'utf8');
+      if (first) rmSync(config);
       const r = cli(['pr-state'], t.worktree, state);
+      writeFileSync(config, saved);
       assert.equal(r.code, 0, r.stderr);
       // 이 head를 이틀째 기다린 것으로 만든다(기본 ciStallHours 24)
       const since = new Date(Date.now() - 48 * 3_600_000).toISOString();
@@ -970,18 +976,22 @@ test('pr-state 명령: 로컬 판정 방식의 초안은 빠진 체크를 준비
     }
   };
   const draft = await run('local', true);
-  for (const c of [REQUIRED[0], REQUIRED[2]])
+  for (const c of [REQUIRED[0], ...REQUIRED.slice(2, 5)])
     assert.ok(
       draft.out.includes(`- ${c.context} [${c.source}]: missing — 준비 전이라 돌지 않는다`),
       draft.out,
     );
   assert.match(draft.out, /^- plan-gate \[recorder\]: success$/m);
+  assert.doesNotMatch(draft.out, /게이트 상태 없음/);
   assert.match(draft.out, /분류: draft \(.*pr-ready/);
   assert.notEqual(draft.next, 'report-stall');
   // 방식을 바꾸는 PR도 main의 방식으로 돈다: 이 트리의 설정은 보지 않는다
   // 첫 줄에는 head의 sha가 있다
   const states = (out: string) => out.split('\n').slice(1);
   assert.deepEqual(states((await run('local', true, 'ci')).out), states(draft.out));
+  // main에 하네스가 아직 없으면(도입하는 PR) ci로 본다
+  const first = await run('ci', true, 'local', true);
+  assert.match(first.out, /분류: wait-ci/);
   for (const [mode, isDraft, tree] of [
     ['local', false],
     ['ci', true],
@@ -989,6 +999,7 @@ test('pr-state 명령: 로컬 판정 방식의 초안은 빠진 체크를 준비
   ] as const) {
     const same = await run(mode, isDraft, tree);
     assert.doesNotMatch(same.out, /준비 전/);
+    assert.match(same.out, /게이트 상태 없음/);
     assert.match(same.out, /분류: wait-ci/);
     assert.equal(same.next, 'report-stall');
   }

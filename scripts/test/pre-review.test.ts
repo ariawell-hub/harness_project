@@ -1981,6 +1981,11 @@ test('pre-review(local): 열린 P1은 그 검증자가 고쳤다고 할 때까�
     const r2 = await s.run();
     assert.equal(r2.code, 1, r2.lines.join('\n'));
     assert.match(r2.lines.join('\n'), /로컬 원장 — 열린 차단 지적 1건: F1/);
+    const [f1] = readLocalLedger(ledgerFileOf(s.t.worktree))!.ledger.findings;
+    assert.ok(
+      r2.lines.some((l) => l.endsWith(`: /harness accept F1 ${fingerprint(f1)}`)),
+      r2.lines.join('\n'),
+    );
     assert.equal(r2.lines.at(-1), 'pre-review: 결과 — codex 차단 지적 없음');
     // 측정만 하는 실행은 원장을 쓰지도 보지도 않는다
     const before = readFileSync(ledgerFileOf(s.t.worktree), 'utf8');
