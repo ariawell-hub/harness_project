@@ -104,6 +104,7 @@ function loadGuardConfig(root: string | null): {
   dbCommands?: unknown;
   mcp?: unknown;
   reviewMode?: unknown;
+  remote?: string;
 } {
   if (!root) return { dbPatterns: [], dbClients: [] };
   const f = path.join(root, 'harness.config.json');
@@ -111,6 +112,7 @@ function loadGuardConfig(root: string | null): {
   const cfg = JSON.parse(readFileSync(f, 'utf8')) as {
     guard?: { dbPatterns?: string[]; dbClients?: string[]; dbCommands?: unknown; mcp?: unknown };
     ci?: { reviewMode?: unknown };
+    github?: { remote?: string };
   };
   return {
     dbPatterns: cfg.guard?.dbPatterns ?? [],
@@ -118,6 +120,7 @@ function loadGuardConfig(root: string | null): {
     dbCommands: cfg.guard?.dbCommands,
     mcp: cfg.guard?.mcp,
     reviewMode: cfg.ci?.reviewMode,
+    remote: cfg.github?.remote,
   };
 }
 
@@ -145,11 +148,16 @@ export function planOwnerOf(root: string, id: string): string | null {
   }
 }
 
-/** origin의 호스트. 로컬 경로나 ssh 별칭(점이 없는 이름)이면 실제 호스트를 모르므로 null */
-function originHostOf(root: string): string | null {
-  const url = gitTry(['remote', 'get-url', 'origin'], root).stdout.trim();
-  const host = /^(?:\w+:\/\/)?(?:[^@/]*@)?([\w-]+(?:\.[\w-]+)+)(?::|\/)/.exec(url)?.[1];
-  return host?.toLowerCase() ?? null;
+/**
+ * 하네스가 쓰는 원격의 호스트. 원격의 이름은 메인 체크아웃의 설정에서 읽는다. 실제 이름 뒤에 `-<글자>`를 붙인 ssh 별칭
+ * (`github.com-work`)은 앞부분을 호스트로 본다. 로컬 경로나 다른 별칭이면 실제 호스트를 모르므로 null
+ */
+function remoteHostOf(root: string): string | null {
+  const { remote = 'origin' } = loadGuardConfig(root);
+  const url = gitTry(['remote', 'get-url', remote], root).stdout.trim();
+  const host =
+    /^(?:\w+:\/\/)?(?:[^@/]*@)?(?![^/]*@)((?:[\w-]+\.)+(?:[a-z]+|\d+))(?:-[\w-]+)?[:/]/i.exec(url);
+  return host?.[1].toLowerCase() ?? null;
 }
 
 /** 판정 문맥. 작업자 이름 규칙은 new-task의 owner 기본값과 같다 */
@@ -163,6 +171,7 @@ export function buildContext(
   // 메인의 차단을 풀 수 없다. Bash 명령을 판정할 때만 읽고(한 번 읽어 다시 쓴다), 틀리면 던져서 그 호출을 막는다
   let dbCommands: DbCommandRule[] | null = null;
   let local: boolean | null = null;
+  let host: string | null | undefined;
   return {
     repo,
     hasCommits: repo ? hasCommits(repo.root) : undefined,
@@ -184,7 +193,10 @@ export function buildContext(
       }
       return local;
     },
-    originHost: () => (repo ? originHostOf(repo.mainRoot) : null),
+    remoteHost: () => {
+      if (host === undefined) host = repo && remoteHostOf(repo.mainRoot);
+      return host;
+    },
     // MCP 규칙은 메인 체크아웃의 설정으로 판정한다(훅 코드도 그쪽 것이 돈다):
     // worktree에서 고친, 아직 병합되지 않은 설정으로 규칙을 풀 수 없다. MCP 호출 때만 읽고, 틀리면 던져서 막는다
     mcp: () => resolveMcpGuard(loadGuardConfig(repo?.mainRoot ?? null).mcp),

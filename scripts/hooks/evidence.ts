@@ -86,8 +86,8 @@ export interface Call {
   /** 그 안의 모든 명령 */
   commands: readonly SimpleCommand[];
   dialect: Dialect;
-  /** origin의 호스트. 모르면 null */
-  originHost: () => string | null;
+  /** 리포의 원격이 있는 호스트. 모르면 null */
+  remoteHost: () => string | null;
 }
 
 /** 그 셸이 읽는 글이 호출에 있는가 */
@@ -387,15 +387,17 @@ const CURL_DATA = /^(-d|--data(-ascii|-binary|-raw|-urlencode)?)$/;
 const CURL_SENDS = /^(-F|-T|--json|--form|--form-string|--upload-file)$/;
 
 /**
- * 증거가 있는 서버의 API일 수 있는 호스트인가. 증거는 origin이 있는 서버에만 있다: Enterprise는 이름이 무엇이든 될 수 있다.
- * github.com의 API는 `api.` 호스트에만 있다(origin은 `ssh.github.com`일 수도 있다). origin을 모르면 그 서버로 본다
+ * 증거가 있는 서버의 API 호스트인가. 증거는 리포의 원격이 있는 서버에만 있다: Enterprise는 이름이 무엇이든 될 수 있다.
+ * github.com의 API는 `api.` 호스트에만 있다(원격은 `ssh.github.com`일 수도 있다)
  */
-function isApiHost(host: string, o: Call): boolean {
+function isApiHost(host: string, remote: string | null): boolean {
   if (/^api\.github\./i.test(host)) return true;
-  const origin = o.originHost();
   const name = host.toLowerCase().replace(/:\d*$/, '').replace(/\.$/, '');
-  return !origin || name === `api.${origin}` || (name === origin && origin !== 'github.com');
+  return name === `api.${remote}` || (name === remote && remote !== 'github.com');
 }
+
+const UNKNOWN_SERVER =
+  '리포의 원격 주소로 GitHub 서버를 알 수 없어 그 서버로 보내는 요청인지 확인하지 못했다. 원격 주소에 로컬 경로나 ssh 별칭 대신 실제 호스트가 있어야 한다';
 
 /** curl로 GitHub에 쓰는 요청. 읽는 요청으로 확인되지 않으면 막는다 */
 function curlPost(args: string[], o: Call): Post | null {
@@ -417,24 +419,29 @@ function curlPost(args: string[], o: Call): Post | null {
     names.every((n) => CURL_READS.test(n) || (get && CURL_DATA.test(n)))
   )
     return null;
-  const toComment = urls.some((u) => {
+  const write = odd ? `확인하지 못한 curl 옵션: ${odd}` : 'curl로 GitHub에 쓰는 요청';
+  const whys = urls.map((u) => {
     // curl도 주소의 `{a,b}`와 `[a-b]`를 펼치고, 스킴 뒤의 슬래시는 몇 개든 받는다
     const inserted = (x: string) => isDynamic(x, o) || /\{|\[/.test(x);
     const host = u
       .replace(/^\w+:\/+/, '')
       .split(/[/?#]/)[0]
       .replace(/^.*@/s, '');
-    if (/^(localhost|127\.0\.0\.1|\[::1\])(:|$)/i.test(host)) return false;
+    if (/^(localhost|127\.0\.0\.1|\[::1\])(:|$)/i.test(host)) return undefined;
     const to = target(u, inserted(u));
-    if (to === 'comment') return true;
-    if (to === 'other' && !odd) return false;
-    if (inserted(host) || host.includes('%') || isApiHost(host, o)) return true;
-    return to !== 'other' && /github/i.test(host);
+    if (to === 'comment') return write;
+    if (to === 'other' && !odd) return undefined;
+    const remote = o.remoteHost();
+    if (inserted(host) || host.includes('%') || isApiHost(host, remote)) return write;
+    if (to === 'other') return undefined;
+    if (/github/i.test(host)) return write;
+    return remote ? undefined : UNKNOWN_SERVER;
   });
+  const why = whys.find((x) => x !== undefined);
   // 주소가 글에 없다(설정 파일, PowerShell의 `(명령)`)
   const unknown = of('-K', '--config').length > 0 || (!urls.length && a.opts.length > 0);
-  if (!hidden && !toComment && !unknown) return CLEAR;
-  return deny(hidden ?? (odd ? `확인하지 못한 curl 옵션: ${odd}` : 'curl로 GitHub에 쓰는 요청'));
+  if (!hidden && !why && !unknown) return CLEAR;
+  return deny(hidden ?? why ?? write);
 }
 
 /** 본문 파일의 내용. 정할 수 없으면 이유 */

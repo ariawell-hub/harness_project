@@ -856,7 +856,7 @@ test('승인 요청 규칙은 같은 명령 안의 금지 규칙(R…)을 가리
 // 훅은 이 두 이름을 따로 적는다(scripts/ci를 불러오지 않는다). 여기서 같은지 확인된다
 const MARKER = EVIDENCE_MARKER;
 const localCtx = (over: Partial<GuardContext> = {}) =>
-  ctx({ localReview: () => true, originHost: () => 'github.com', ...over });
+  ctx({ localReview: () => true, remoteHost: () => 'github.com', ...over });
 
 test('로컬 판정 방식: 위험도와 관계없이 초안이 아닌 PR 생성을 막는다', () => {
   const c = localCtx({ planRisk: () => 'low' });
@@ -1143,8 +1143,9 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     assert.equal(bash(cmd, localCtx()), null, `허용되어야 한다: ${cmd}`);
 });
 
-test('로컬 판정 방식: origin이 있는 서버로 쓰는 curl 요청은 호스트 이름과 관계없이 막는다', () => {
-  const enterprise = localCtx({ originHost: () => 'ghe.example.com' });
+test('로컬 판정 방식: 리포가 있는 서버로 쓰는 curl 요청은 호스트 이름과 관계없이 막는다', () => {
+  const enterprise = localCtx({ remoteHost: () => 'ghe.example.com' });
+  const what = (cmd: string, c: GuardContext) => bash(cmd, c)?.what ?? '';
   for (const cmd of [
     'curl --json @payload.json https://ghe.example.com/api/graphql',
     'curl --json @payload.json ghe.example.com/api/graphql',
@@ -1153,14 +1154,18 @@ test('로컬 판정 방식: origin이 있는 서버로 쓰는 curl 요청은 호
     'curl --json @payload.json https://u:p@ghe.example.com/api/graphql',
     'curl --json @payload.json https://api.ghe.example.com/graphql',
     'curl --json @payload.json "https://ghe.example.com/api/v3/$P"',
-    'curl --proto =https https://ghe.example.com/api/v3/x',
   ]) {
-    assert.match(bash(cmd, enterprise)?.what ?? '', /curl/, `차단되어야 한다: ${cmd}`);
-    // origin을 모르면 그 서버일 수 있다
-    for (const originHost of [undefined, () => null])
-      assert.match(bash(cmd, localCtx({ originHost }))?.rule ?? '', /^R12/, cmd);
-    assert.equal(bash(cmd, localCtx()), null, `origin이 다른 서버면 허용한다: ${cmd}`);
+    assert.match(what(cmd, enterprise), /curl로 GitHub에/, `차단되어야 한다: ${cmd}`);
+    // 원격의 호스트를 모르면 그 서버일 수 있다
+    for (const remoteHost of [undefined, () => null])
+      assert.match(what(cmd, localCtx({ remoteHost })), /원격 주소/, cmd);
+    assert.equal(bash(cmd, localCtx()), null, `다른 서버면 허용한다: ${cmd}`);
   }
+  const odd = 'curl --proto =https https://ghe.example.com/api/v3/x';
+  assert.match(what(odd, enterprise), /--proto/);
+  // 모르는 옵션만으로는 막지 않는다. 설치 스크립트를 받는 평범한 명령이다
+  for (const c of [localCtx(), localCtx({ remoteHost: () => null })])
+    assert.equal(bash(odd, c), null);
   for (const cmd of [
     'curl -d "$BODY" https://shop.example.com/api/graphql',
     'curl -d "$BODY" https://xghe.example.com/api/graphql',
@@ -1172,22 +1177,26 @@ test('로컬 판정 방식: origin이 있는 서버로 쓰는 curl 요청은 호
   ])
     assert.equal(bash(cmd, enterprise), null, `허용되어야 한다: ${cmd}`);
   // 443 포트의 SSH로 받은 리포
-  const ssh = localCtx({ originHost: () => 'ssh.github.com' });
-  assert.match(bash('curl --proto =https https://api.github.com/x', ssh)?.what ?? '', /--proto/);
+  const ssh = localCtx({ remoteHost: () => 'ssh.github.com' });
+  assert.match(what('curl --proto =https https://api.github.com/x', ssh), /--proto/);
 });
 
-test('훅의 문맥: origin의 호스트를 읽는다. 로컬 경로와 ssh 별칭은 모르는 것으로 본다', () => {
+test('훅의 문맥: 설정된 원격의 호스트를 읽는다. 알 수 없으면 null이다', () => {
   const dir = tmp();
   gitInit(dir);
-  const host = () => buildContext(dir).originHost?.();
+  const host = () => buildContext(dir).remoteHost?.();
   assert.equal(host(), null);
-  sh('git', ['remote', 'add', 'origin', 'https://github.com/o/r'], dir);
+  sh('git', ['remote', 'add', 'origin', 'https://mirror.example.com/o/r'], dir);
   for (const [url, want] of [
     ['https://github.com/o/r', 'github.com'],
     ['https://user@GHE.example.com:8443/o/r.git', 'ghe.example.com'],
     ['ssh://git@ghe.example.com:22/o/r.git', 'ghe.example.com'],
     ['git@ghe.example.com:o/r.git', 'ghe.example.com'],
+    ['https://10.0.0.5/o/r', '10.0.0.5'],
+    // 계정마다 키를 나눌 때 쓰는 ssh 별칭
+    ['git@github.com-work:o/r.git', 'github.com'],
     ['git@work:o/r.git', null],
+    ['https://first.last:pw@ghe/o/r', null],
     ['C:/repos/a.b/r.git', null],
     ['/srv/a.b/r.git', null],
     ['../a.b/r.git', null],
@@ -1195,6 +1204,27 @@ test('훅의 문맥: origin의 호스트를 읽는다. 로컬 경로와 ssh 별�
     sh('git', ['remote', 'set-url', 'origin', url], dir);
     assert.equal(host(), want, url);
   }
+  // 원격의 이름은 메인 체크아웃의 설정에서 읽는다
+  sh('git', ['remote', 'set-url', 'origin', 'https://mirror.example.com/o/r'], dir);
+  const save = (root: string, remote: string) =>
+    write(root, 'harness.config.json', JSON.stringify({ github: { remote } }));
+  save(dir, 'up');
+  assert.equal(host(), null);
+  sh('git', ['remote', 'add', 'up', 'https://ghe.example.com/o/r'], dir);
+  assert.equal(host(), 'ghe.example.com');
+  commitAll(dir);
+  const wt = `${dir}-wt`;
+  sh('git', ['worktree', 'add', '-q', '-b', 'feat/20261115-a-s0', wt], dir);
+  save(wt, 'origin');
+  const c = buildContext(wt);
+  assert.equal(c.remoteHost?.(), 'ghe.example.com');
+  // 한 호출에서는 한 번만 읽는다
+  sh('git', ['remote', 'remove', 'up'], dir);
+  assert.equal(c.remoteHost?.(), 'ghe.example.com');
+  const none = buildContext(wt);
+  assert.equal(none.remoteHost?.(), null);
+  sh('git', ['remote', 'add', 'up', 'https://ghe.example.com/o/r'], dir);
+  assert.equal(none.remoteHost?.(), null);
 });
 
 test('로컬 판정 방식: 로컬 원장을 손으로 고치는 것을 막는다. 읽기는 막지 않는다', () => {
