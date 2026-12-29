@@ -4,7 +4,7 @@
 import { isIsoInstant, type HarnessConfig } from '../lib/config.ts';
 import { git } from '../lib/git.ts';
 import { RISKS, parseBranch, parseDoc, type Risk } from '../lib/plan.ts';
-import { planReader } from '../lib/plan-read.ts';
+import { planReader, planTextAt } from '../lib/plan-read.ts';
 import { globToRegExp, matchesAny } from '../lib/util.ts';
 
 export type { Risk };
@@ -21,9 +21,9 @@ export interface ChangedFile {
   binary: boolean;
 }
 
-/** merge-base 대비 바뀐 파일(삭제 포함). 바이너리는 numstat이 `-\t-`로 낸다 */
-export function changedFiles(root: string, base: string): ChangedFile[] {
-  const out = git(['diff', '--numstat', '-z', '--no-renames', `${base}...HEAD`], root);
+/** merge-base 대비 바뀐 파일(삭제 포함). 바이너리는 numstat이 `-\t-`로 낸다. head는 지금 체크아웃 말고 다른 커밋을 볼 때 준다 */
+export function changedFiles(root: string, base: string, head = 'HEAD'): ChangedFile[] {
+  const out = git(['diff', '--numstat', '-z', '--no-renames', `${base}...${head}`], root);
   const files: ChangedFile[] = [];
   for (const rec of out.split('\0')) {
     const m = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(rec);
@@ -38,16 +38,22 @@ export interface AssessOptions {
   branch: string;
   cfg: HarnessConfig;
   signals: RiskSignal[];
+  /** 지금 체크아웃 대신 이 커밋을 잰다(로컬 판정의 계획 승인, ADR-0010) */
+  head?: string;
 }
 
-function planRisk(root: string, branch: string): Risk | null {
+function planRisk(root: string, branch: string, head?: string): Risk | null {
   const b = parseBranch(branch);
   if (!b) return null;
-  // 계획 자리의 링크는 따라가지 않고 던진다(assessRisk가 던져 risk-gate는 error, Issue #194)
-  const reader = planReader(root);
-  const ref = reader.find(b.id);
-  if (!ref) return null;
-  const text = reader.read(ref.file);
+  let text: string | null;
+  if (head !== undefined) text = planTextAt(root, head, b.id);
+  else {
+    // 계획 자리의 링크는 따라가지 않고 던진다(assessRisk가 던져 risk-gate는 error, Issue #194)
+    const reader = planReader(root);
+    const ref = reader.find(b.id);
+    if (!ref) return null;
+    text = reader.read(ref.file);
+  }
   if (text === null) return null;
   const risk = parseDoc(text).frontmatter?.risk;
   return typeof risk === 'string' && (RISKS as readonly string[]).includes(risk)
@@ -57,10 +63,10 @@ function planRisk(root: string, branch: string): Risk | null {
 
 export function assessRisk(o: AssessOptions): { risk: Risk; reasons: string[] } {
   const found: RiskSignal[] = [];
-  const pr = planRisk(o.root, o.branch);
+  const pr = planRisk(o.root, o.branch, o.head);
   if (pr) found.push({ risk: pr, reason: `계획 risk: ${pr}` });
   const protectedRisk: Risk = o.cfg.stage === 'operation' ? 'high' : 'normal';
-  for (const f of changedFiles(o.root, o.base)) {
+  for (const f of changedFiles(o.root, o.base, o.head)) {
     if (f.binary)
       found.push({ risk: 'high', reason: `판정할 수 없는 파일 형식(바이너리): ${f.path}` });
     for (const r of o.cfg.riskPaths) {

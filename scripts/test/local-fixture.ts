@@ -88,6 +88,8 @@ export function localRepo(
     reviewMode?: string;
     risk?: string;
     author?: string;
+    /** 계획 커밋의 작성 모델 */
+    planBy?: string;
     code?: boolean;
     config?: Record<string, unknown>;
   } = {},
@@ -109,7 +111,7 @@ export function localRepo(
   write(root, `${DIR}/step0.md`, STEP());
   write(root, `${DIR}/step1.md`, STEP().replace('Step 0: s0', 'Step 1: s1'));
   write(root, `${DIR}/index.json`, INDEX('pending'));
-  const planHead = commitBy(root, 'plan');
+  const planHead = commitBy(root, 'plan', o.planBy);
   let head = planHead;
   if (o.code ?? true) {
     write(root, 'src/demo.ts', 'export const a = 1;\n');

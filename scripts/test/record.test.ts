@@ -216,7 +216,7 @@ const tokens = { GH_TOKEN: 'status-token', LEDGER_TOKEN: 'ledger-token' };
 
 test('record-review: PR 번호가 없으면 원장을 건드리지 않는다(기존 동작)', async () => {
   reset();
-  const r = await run(recordArgs(verdictFile({})), tokens);
+  const r = await run(recordArgs(verdictFile({}), ['--config-root', CONFIG]), tokens);
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(
     state.statuses.map((s) => s.context),

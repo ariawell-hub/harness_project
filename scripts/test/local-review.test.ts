@@ -1,9 +1,11 @@
 // 로컬 판정의 증거(ADR-0010): 형식, 로컬 원장에 판정을 반영하는 규칙, 지문 승인, gates의 검사(상태와 사유 코드).
 // 계획 20261228-local-first-review step2.
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { carryOver, patchId, withPatch } from '../ci/binding.ts';
 import { applyVerdict, emptyLedger, type Entry } from '../ci/ledger.ts';
 import {
@@ -11,6 +13,7 @@ import {
   promptHash,
   readLocalLedger,
   readLocalRound,
+  updateLocalLedger,
   writeLocalLedger,
 } from '../ci/local-evidence.ts';
 import {
@@ -31,7 +34,7 @@ import { applyLocalAccepts, fingerprint, localAccepts } from '../ci/owner-accept
 import { planHash } from '../ci/plan-hash.ts';
 import type { Finding, Resolution, Verdict } from '../ci/verdict.ts';
 import { DEFAULT_LEVELS } from '../lib/review-level.ts';
-import { commitAll, sh, tmp, write } from './helpers.ts';
+import { HARNESS_ROOT, commitAll, sh, tmp, write } from './helpers.ts';
 import {
   BOT,
   BRANCH,
@@ -90,6 +93,13 @@ const ev = (reviews: LocalReview[], findings: Entry[] = []): Evidence => ({
   reviews,
   ledger: { ...emptyLedger(H('0')), findings },
 });
+/** 계획만 담은 head에서 다시 잰 값 */
+const PLAN_HEAD = {
+  planOnly: true,
+  hash: X('b'),
+  level: 'top',
+  need: { claude: true, codex: true },
+};
 /** 다시 잰 값이 모두 증거와 맞는 기본 입력. 계획 승인은 X('b')에 묶인다 */
 const check = (reviews: LocalReview[], o: Partial<CheckOptions> = {}, findings: Entry[] = []) =>
   checkEvidence({
@@ -101,7 +111,7 @@ const check = (reviews: LocalReview[], o: Partial<CheckOptions> = {}, findings: 
     levels: DEFAULT_LEVELS,
     level: 'top',
     codeDiffers: () => null,
-    planAt: () => ({ planOnly: true, hash: X('b'), level: 'top' }),
+    planAt: () => PLAN_HEAD,
     promptHashes: () => [X('a')],
     accepts: [],
     ...o,
@@ -193,13 +203,13 @@ test('checkEvidence: 계획 승인은 다시 읽은 head의 내용으로 묶는�
   assert.deepEqual(ok.planReview?.approvals, ['claude', 'codex']);
   const bad: [string, LocalReview[], Partial<CheckOptions>][] = [
     // 증거에 적힌 planHash가 맞아도 다시 잰 값이 다르면 인정하지 않는다
-    [R.stale, plans, { planAt: () => ({ planOnly: true, hash: X('c'), level: 'top' }) }],
-    [R.stale, plans, { planAt: () => ({ planOnly: false, hash: X('b'), level: 'top' }) }],
+    [R.stale, plans, { planAt: () => ({ ...PLAN_HEAD, hash: X('c') }) }],
+    [R.stale, plans, { planAt: () => ({ ...PLAN_HEAD, planOnly: false }) }],
     [R.stale, plans, { planAt: () => null }],
     [R.changes, both({ mode: 'plan', verdict: 'request_changes' }), {}],
     [R.prompt, both({ mode: 'plan', promptHash: X('c') }), {}],
     // 등급은 판정한 head까지의 작성 모델로 정한다(뒤에 구현한 모델이 아니다)
-    [R.level, plans, { planAt: () => ({ planOnly: true, hash: X('b'), level: 'max' }) }],
+    [R.level, plans, { planAt: () => ({ ...PLAN_HEAD, level: 'max' }) }],
     [R.noReview, both(), {}],
   ];
   for (const [code, reviews, over] of bad) {
@@ -216,6 +226,23 @@ test('checkEvidence: 계획 승인은 다시 읽은 head의 내용으로 묶는�
     );
   }
   assert.deepEqual(states(check(plans, { planOnly: true, level: 'max' })), OK);
+});
+
+test('checkEvidence: 계획 head의 위험도에서 필요 없던 검증자는 구현이 위험도를 올려도 계획을 승인한 것으로 본다. 그 검증자가 수정 요청했으면 아니다', () => {
+  const planAt = () => ({ ...PLAN_HEAD, need: { claude: false, codex: true } });
+  const plan = codex({ mode: 'plan' });
+  const approvals = (reviews: LocalReview[], o: Partial<CheckOptions> = { planAt }) =>
+    check([...both(), ...reviews], o).planReview?.approvals ?? null;
+  assert.deepEqual(approvals([plan]), ['claude', 'codex']);
+  assert.deepEqual(approvals([plan], {}), ['codex'], '계획 head에서도 필요했다');
+  // 승인한 계획 판정이 있을 때만 그 head의 위험도를 근거로 쓴다
+  assert.deepEqual(approvals([codex({ mode: 'plan', verdict: 'request_changes' })]), []);
+  assert.equal(approvals([]), null);
+  assert.deepEqual(approvals([plan, rev({ mode: 'plan', verdict: 'request_changes' })]), ['codex']);
+  // 예전 계획에만 낸 판정은 이 계획의 판정이 아니다
+  const old = rev({ mode: 'plan', verdict: 'request_changes', headSha: H('3') });
+  const moved = (h: string) => (h === H('3') ? { ...planAt(), hash: X('c') } : planAt());
+  assert.deepEqual(approvals([plan, old], { planAt: moved }), ['claude', 'codex']);
 });
 
 test('checkEvidence: 열린 P0·P1이 있으면 review-ledger가 open-blocking이다. 저장된 accepted는 제작자 댓글로 다시 확인한다', () => {
@@ -551,6 +578,96 @@ test('applyLocalRound: 제작자 승인은 판정 뒤에도 유지되고, 승인
   assert.equal(fresh.evidence.ledger.findings[0].status, 'accepted');
 });
 
+test('applyLocalRound: 승인된 지적과 위치·제목이 같아도 등급이나 근거가 다르면 새 지적으로 등록한다. 열린 지적은 근거가 바뀌면 지문도 바뀐다', () => {
+  const start = applyLocalRound(null, round(verdict([finding()]))).evidence;
+  const [f1] = start.ledger.findings;
+  const accepts = localAccepts([ownerComment(`/harness accept F1 ${fingerprint(f1)}`)], OWNER);
+  const next = (e: Evidence, f: Partial<Finding>, a = accepts) =>
+    applyLocalRound(e, round(verdict([finding(f)]), { changed: ['src/demo.ts'], accepts: a }))
+      .evidence.ledger.findings;
+  const status = (l: Entry[]) => l.map((e) => [e.id, e.severity, e.status]);
+  assert.deepEqual(status(next(start, {})), [['F1', 'P1', 'accepted']], '같은 지적');
+  assert.deepEqual(status(next(start, { severity: 'P0' })), [
+    ['F1', 'P1', 'accepted'],
+    ['F2', 'P0', 'open'],
+  ]);
+  assert.deepEqual(status(next(start, { evidence: '다른 결함' })), [
+    ['F1', 'P1', 'accepted'],
+    ['F2', 'P1', 'open'],
+  ]);
+  // 승인이 없으면 같은 지적이다. 등급이 오르면 따로 두고, 근거만 바뀌면 옛 지문의 승인이 맞지 않게 된다
+  assert.deepEqual(status(next(start, { severity: 'P0' }, [])), [
+    ['F1', 'P1', 'open'],
+    ['F2', 'P0', 'open'],
+  ]);
+  const [again, ...rest] = next(start, { evidence: '다른 결함' }, []);
+  assert.deepEqual([again.status, rest], ['open', []]);
+  assert.notEqual(fingerprint(again), fingerprint(f1));
+  // 고쳐졌다던 지적이 다시 나오면 다시 열리고 지문은 새 근거의 것이다
+  const fixed = applyLocalRound(
+    start,
+    round(verdict([], [{ id: 'F1', status: 'fixed', note: '' }]), { changed: [] }),
+  ).evidence;
+  const [reopened, ...none] = next(fixed, { evidence: '되살아남' }, []);
+  assert.deepEqual([reopened.id, reopened.status, none], ['F1', 'open', []]);
+  assert.notEqual(fingerprint(reopened), fingerprint(f1));
+  // ci 원장은 지금 규칙 그대로다: 승인된 지적과 위치·제목이 같으면 다시 등록하지 않는다
+  const ci = applyVerdict(
+    { ...emptyLedger(H('0')), findings: [entry({ status: 'accepted' })] },
+    {
+      reviewer: 'codex',
+      verdict: verdict([finding({ severity: 'P0' })]),
+      headSha: H('1'),
+      changedSinceLastRound: null,
+    },
+  );
+  assert.deepEqual(status(ci.findings), [['F1', 'P1', 'accepted']]);
+});
+
+test('로컬 원장 파일: 여러 프로세스가 동시에 고쳐도 서로의 판정을 덮어쓰지 않는다. 잠금이 풀리지 않으면 쓰지 않고 예외다', async () => {
+  const dir = tmp();
+  const file = path.join(dir, 'review-ledger.json');
+  writeLocalLedger(file, ev([]));
+  const script = path.join(dir, 'add.mjs');
+  // 읽은 뒤 잠깐 멈췄다 쓴다: 잠그지 않으면 서로의 라운드가 사라진다
+  writeFileSync(
+    script,
+    `import { updateLocalLedger } from ${JSON.stringify(pathToFileURL(path.join(HARNESS_ROOT, 'scripts/ci/local-evidence.ts')).href)};
+updateLocalLedger(process.argv[2], (e) => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+  e.ledger.rounds.push({ reviewer: 'codex', head: process.argv[3].repeat(40) });
+  return e;
+});
+`,
+  );
+  const heads = ['1', '2', '3', '4', '5'];
+  const codes = await Promise.all(
+    heads.map(
+      (h) =>
+        new Promise((done) =>
+          spawn(process.execPath, [script, file, h], { stdio: 'inherit' }).on('close', done),
+        ),
+    ),
+  );
+  assert.deepEqual(codes, [0, 0, 0, 0, 0]);
+  const got = readLocalLedger(file)!
+    .ledger.rounds.map((r) => r.head[0])
+    .sort();
+  assert.deepEqual(got, heads);
+  // null을 돌려주면 쓰지 않는다. 예외가 나도 잠금은 풀린다
+  assert.throws(() =>
+    updateLocalLedger(file, () => {
+      throw new Error('판정 중 오류');
+    }),
+  );
+  updateLocalLedger(file, () => null);
+  assert.equal(readLocalLedger(file)!.ledger.rounds.length, 5);
+  // 죽은 프로세스가 남긴 잠금
+  writeFileSync(`${file}.lock`, '');
+  assert.throws(() => updateLocalLedger(file, () => ev([]), 100), /잠금이 풀리지 않는다/);
+  assert.equal(readLocalLedger(file)!.ledger.rounds.length, 5);
+});
+
 test('로컬 원장 파일: 쓴 것을 그대로 읽는다. 없으면 null이고, 깨졌으면 새로 시작하지 않고 예외다', () => {
   const file = path.join(tmp(), 'review-ledger.json');
   assert.equal(readLocalLedger(file), null);
@@ -705,6 +822,45 @@ test('localReview: 계획 승인 뒤 구현을 더해도 G1은 유지되고, 핵
   assert.match(changed.planNotes.join('\n'), /핵심 섹션이 바뀌었다/);
 });
 
+test('localReview: 구현이 위험도를 올려도 계획 승인은 계획 head의 위험도로 정한 등급과 검증자로 유지된다. 구현 판정은 올라간 등급이어야 한다', async () => {
+  // 보호 경로를 바꾼 구현은 위험도 high다. 계획만 담은 head는 계획의 risk 그대로다
+  const over = {
+    planBy: 'claude-sonnet-5-6/high',
+    config: { stage: 'operation', protectedPaths: ['src/**'] },
+  };
+  const low = {
+    claude: { effort: 'high' },
+    codex: { model: 'gpt-6.2-sol', effort: 'high' },
+  } as const;
+  const r = localRepo(over);
+  const plans = [review(r, 'claude', 'plan', low.claude), review(r, 'codex', 'plan', low.codex)];
+  const ok = await look(
+    r,
+    evidence(r, { reviews: [...plans, review(r, 'claude'), review(r, 'codex')] }),
+  );
+  assert.deepEqual(states(ok), OK);
+  assert.deepEqual(ok.planReview?.approvals, ['claude', 'codex'], ok.planNotes.join('\n'));
+  const weak = [review(r, 'claude', 'code', low.claude), review(r, 'codex', 'code', low.codex)];
+  assert.deepEqual(states(await look(r, evidence(r, { reviews: [...plans, ...weak] }))), {
+    ...all(`failure ${R.level}`),
+    'review-ledger': 'success',
+  });
+
+  // 계획 risk low: 계획 head에서는 codex만 판정했다. 뒤에 계획의 risk를 올려도 그 head의 값으로 본다
+  const s = localRepo({ ...over, risk: 'low' });
+  const file = `${DIR}/plan.md`;
+  write(
+    s.root,
+    file,
+    readFileSync(path.join(s.root, file), 'utf8').replace('risk: low', 'risk: normal'),
+  );
+  s.head = commitBy(s.root, 'risk를 올린다');
+  const one = [review(s, 'codex', 'plan', low.codex), review(s, 'claude'), review(s, 'codex')];
+  const g = await look(s, evidence(s, { reviews: one }));
+  assert.deepEqual(states(g), OK);
+  assert.deepEqual(g.planReview?.approvals, ['claude', 'codex'], g.planNotes.join('\n'));
+});
+
 test('localReview: 계획만 담은 head의 review/*는 계획 승인으로 통과하고, 핵심 섹션이 바뀌면 거부한다', async () => {
   const r = localRepo({ code: false });
   const plans = [review(r, 'claude', 'plan'), review(r, 'codex', 'plan')];
@@ -782,6 +938,12 @@ test('localReview: 증거가 없거나 읽지 못하면 세 상태가 error다. 
     comments: { list: comments(e).list, accepts: fail },
   });
   assert.deepEqual(states(unread), { ...OK, 'review-ledger': `error ${R.unreadable}` });
+  // main의 ref를 주면 설정의 원격 이름 대신 그것을 쓴다(CI 체크아웃의 원격은 언제나 origin이다)
+  const upstream = { ...cfg, github: { ...cfg.github, remote: 'upstream' } };
+  const other = { ...at, cfg: upstream, comments: comments(evidence(r)) };
+  assert.notDeepEqual(states(await localReview(other)), OK);
+  const main = 'refs/remotes/origin/main';
+  assert.deepEqual(states(await localReview({ ...other, main })), OK);
   // git으로 다시 재지 못하면(원격 추적 ref 없음) 통과하지 않는다
   sh('git', ['update-ref', '-d', 'refs/remotes/origin/main'], root);
   const s = states(await localReview({ ...at, comments: comments(evidence(r)) }));

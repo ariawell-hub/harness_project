@@ -77,7 +77,8 @@ export function resultsBytes(r: GateResults): number {
  * 경고 판정이 결과 파일을 RESULTS_MAX_BYTES 너머로 키우지 않게 한다. 필수 판정의 결과는 건드리지 않는다.
  * 넘으면 경고 판정의 상세를 한 줄로 바꾸고, 그래도 넘으면 경고 판정을 결과에서 뺀다(기록 job이 그 context만 error로 쓴다).
  * 그래서 돌려주는 결과는 상한 이하이거나, 경고 판정이 없던 때의 결과와 같다.
- * 로컬 판정 방식의 세 상태도 상세를 뺀다(상세는 요약에만 쓴다). 상태와 설명은 남긴다
+ * 로컬 판정 방식의 세 상태도 상세를 뺀다(상세는 요약에만 쓴다). 상태와 설명은 남긴다. 세 상태가 더해져 그래도 넘으면 필수
+ * 판정의 상세까지 뺀다
  */
 export function fitWarnings(r: GateResults): GateResults {
   if (resultsBytes(r) <= RESULTS_MAX_BYTES) return r;
@@ -90,7 +91,14 @@ export function fitWarnings(r: GateResults): GateResults {
     ),
   };
   if (resultsBytes(slim) <= RESULTS_MAX_BYTES) return slim;
-  return { ...r, results: slim.results.filter((g) => !isWarn(g)) };
+  const rest = { ...r, results: slim.results.filter((g) => !isWarn(g)) };
+  if (!rest.results.some(isLocal) || resultsBytes(rest) <= RESULTS_MAX_BYTES) return rest;
+  return {
+    ...rest,
+    results: rest.results.map((g) =>
+      g.details.length ? { ...g, details: [WARN_DETAILS_DROPPED] } : g,
+    ),
+  };
 }
 
 export interface StatusPayload {

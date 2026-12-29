@@ -21,6 +21,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { emptyLedger, renderLedger, type Ledger } from '../ci/ledger.ts';
 import { LOCAL_LEDGER, localReview, promptHash, readLocalLedger } from '../ci/local-evidence.ts';
+import { renderEvidence } from '../ci/local-review.ts';
 import { fingerprint } from '../ci/owner-accept.ts';
 import { pinnedPrompt, promptFiles } from '../ci/review-round.ts';
 import {
@@ -2054,6 +2055,66 @@ test('pre-review(local): PR의 원장 댓글 대신 로컬 원장을 쓰고, 제
     assert.match(broken.lines.join('\n'), /로컬 원장이 깨졌다/);
     assert.equal(judged(), n, '검증자를 부르지 않는다');
     assert.equal(readFileSync(ledgerFileOf(s.t.worktree), 'utf8'), saved.slice(0, -20));
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review(local): 판정하는 동안 같은 검증자의 다른 판정이 원장에 들어오면 저장하지 않고 판정하지 못한 것(2)이다', async () => {
+  const s = await setup(LOCAL);
+  try {
+    const file = ledgerFileOf(s.t.worktree);
+    assert.equal((await s.run()).code, 0);
+    const late = readFileSync(file, 'utf8');
+    s.env.FAKE_CODEX_EXEC = 'p1';
+    // 시각을 묻는 것은 판정이 끝나고 저장하기 직전이다. 그 사이에 다른 실행의 판정이 저장됐다
+    unlinkSync(file);
+    const now = () => {
+      writeFileSync(file, late);
+      return new Date('2026-12-29T00:00:00Z');
+    };
+    const r = await s.run({ now });
+    assert.equal(r.code, 2, r.lines.join('\n'));
+    assert.match(r.lines.join('\n'), /같은 검증자의 다른 판정이 원장에 들어왔다/);
+    assert.equal(readFileSync(file, 'utf8'), late);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review(local): 로컬 원장이 없으면 PR의 증거 댓글에서 이어받는다. 증거가 깨졌으면 판정하지 않고, 남이 단 증거는 쓰지 않는다', async () => {
+  const s = await setup(LOCAL);
+  try {
+    const file = ledgerFileOf(s.t.worktree);
+    s.env.FAKE_CODEX_EXEC = 'p1';
+    assert.equal((await s.run()).code, 1);
+    const body = renderEvidence(readLocalLedger(file)!);
+    const pr = s.gh.createPR({ head: s.t.branch, base: 'main', title: 't', body: 'Refs #5' });
+    const get = (login: string, text: string) => async (p: string) =>
+      p.includes(`/issues/${pr.number}/comments`)
+        ? [{ id: 1, user: { login }, body: text }]
+        : { user: { login: 'bot' } };
+    const graphql = async () => ({
+      repository: {
+        pullRequest: { comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } },
+      },
+    });
+    s.env.FAKE_CODEX_EXEC = 'approve';
+    // worktree를 지웠다 다시 만든 것처럼 원장 파일이 없다
+    unlinkSync(file);
+    const broken = await s.run({ get: get('harness-bot', body.slice(0, 400)), graphql });
+    assert.equal(broken.code, 2, broken.lines.join('\n'));
+    assert.match(broken.lines.join('\n'), /증거 댓글의 형식이 다르다/);
+    assert.ok(!existsSync(file));
+    const r = await s.run({ get: get('harness-bot', body), graphql });
+    assert.equal(r.code, 1, r.lines.join('\n'));
+    assert.match(r.lines.join('\n'), /PR의 증거 댓글에서 로컬 원장을 이어받는다/);
+    assert.match(r.lines.join('\n'), /codex 2라운드/);
+    assert.deepEqual(statusesOf(s.t.worktree), [['F1', 'open']]);
+    unlinkSync(file);
+    const other = await s.run({ get: get('stranger', body), graphql });
+    assert.equal(other.code, 0, other.lines.join('\n'));
+    assert.match(other.lines.join('\n'), /codex 1라운드/);
   } finally {
     s.fx.cleanup();
   }

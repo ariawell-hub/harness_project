@@ -1,6 +1,14 @@
 // 로컬 판정 방식(ADR-0010)의 읽기·쓰기: 로컬 원장 파일, PR 댓글, git으로 다시 재는 값. 판정 규칙은 local-review.ts에 있다.
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { listAcceptComments, type Graphql } from './accept-load.ts';
 import { changeDiffers, changedOnBaseSince, patchId, samePrContent } from './binding.ts';
 import { parkFor, type Ledger, type Reviewer } from './ledger.ts';
@@ -26,7 +34,7 @@ import {
 } from './owner-accept.ts';
 import { planAt, planMode } from './plan-hash.ts';
 import { parseRebuttals, type Rebuttal } from './rebuttal.ts';
-import { planLevel, planReview } from './review-plan.ts';
+import { planHeadReview, planLevel, planReview } from './review-plan.ts';
 import { REVIEWER_PROMPTS, pinnedPrompt, promptFiles } from './review-round.ts';
 import type { RevertCheck } from '../gates/revert-check.ts';
 import { changedFiles } from '../gates/risk-gate.ts';
@@ -55,6 +63,40 @@ export function writeLocalLedger(file: string, e: Evidence): void {
   const next = `${file}.${process.pid}.tmp`;
   writeFileSync(next, JSON.stringify(e, null, 2) + '\n');
   renameSync(next, file);
+}
+
+/**
+ * 로컬 원장을 잠그고 읽어 고친다: 나란히 도는 `pre-review`가 서로의 판정을 덮어쓰지 않게 한다. apply가 null을 돌려주면 쓰지
+ * 않는다. 다른 쪽은 잠깐만 잠그므로, waitMs 안에 풀리지 않으면 죽은 프로세스가 남긴 것으로 보고 예외를 던진다(지우지 않는다)
+ */
+export function updateLocalLedger(
+  file: string,
+  apply: (before: Evidence | null) => Evidence | null,
+  waitMs = 30_000,
+): void {
+  const lock = `${file}.lock`;
+  const until = Date.now() + waitMs;
+  for (;;) {
+    try {
+      closeSync(openSync(lock, 'wx'));
+      break;
+    } catch (e) {
+      // Windows는 지우는 중인 파일을 만들 때 EPERM·EACCES·EBUSY를 낸다
+      if (!/^(EEXIST|EPERM|EACCES|EBUSY)$/.test((e as NodeJS.ErrnoException).code ?? '')) throw e;
+      if (Date.now() > until)
+        throw new Error(
+          `로컬 원장의 잠금이 풀리지 않는다. 다른 pre-review가 돌고 있지 않으면 지운다: ${lock}`,
+          { cause: e },
+        );
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  try {
+    const next = apply(readLocalLedger(file));
+    if (next) writeLocalLedger(file, next);
+  } finally {
+    unlinkSync(lock);
+  }
 }
 
 export const promptHash = (prompt: string): string =>
@@ -121,6 +163,8 @@ export async function localReview(o: {
   revert?: RevertCheck;
   /** 없으면(PR 번호를 모른다) 증거를 읽지 못한 것이다 */
   comments?: PrComments;
+  /** main의 끝을 가리키는 ref. 없으면 설정의 원격 이름으로 정한다(작업 PC). CI 체크아웃은 원격 이름이 다르다 */
+  main?: string;
 }): Promise<EvidenceCheck> {
   const unreadable = (why: string) => ({ code: EVIDENCE_REASONS.unreadable, why });
   try {
@@ -133,7 +177,7 @@ export async function localReview(o: {
       source = unreadable('PR 댓글을 읽지 못했다');
     }
     const { root, cfg, base } = o;
-    const main = `refs/remotes/${cfg.github.remote}/${cfg.github.defaultBranch}`;
+    const main = o.main ?? `refs/remotes/${cfg.github.remote}/${cfg.github.defaultBranch}`;
     const mergeBase = (head: string): string | null => {
       const r = gitTry(['merge-base', head, main], root);
       return r.ok ? r.stdout.trim() : null;
@@ -196,7 +240,7 @@ export async function localReview(o: {
         const oldBase = mergeBase(head);
         const at = oldBase !== null && id ? planAt(root, oldBase, head, id) : null;
         return at && oldBase !== null
-          ? { ...at, level: planLevel({ root, cfg, base: oldBase, head, risk: plan.risk }).level }
+          ? { ...at, ...planHeadReview({ root, cfg, base: oldBase, branch: o.branch, head }) }
           : null;
       },
       promptHashes,

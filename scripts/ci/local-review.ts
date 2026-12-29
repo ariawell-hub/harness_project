@@ -344,8 +344,10 @@ export interface CheckOptions {
   level: string;
   /** 그 head의 변경이 지금 변경과 다른 이유. 같으면 null */
   codeDiffers: (headSha: string) => string | null;
-  /** 그 head가 계획만 담았는가, 그 head의 계획 해시와 등급. 다시 재지 못하면 null */
-  planAt: (headSha: string) => { planOnly: boolean; hash: string; level: string } | null;
+  /** 그 head가 계획만 담았는가, 그 head의 계획 해시, 그 head의 위험도로 정한 등급과 검증자. 다시 재지 못하면 null */
+  planAt: (
+    headSha: string,
+  ) => { planOnly: boolean; hash: string; level: string; need: Record<Reviewer, boolean> } | null;
   /** 인정하는 프롬프트의 해시(main과, main의 조상으로 확인된 1라운드 base) */
   promptHashes: (reviewer: Reviewer, mode: LocalReview['mode']) => readonly string[];
   /** 제작자의 승인 댓글. 읽지 못했으면 null */
@@ -475,10 +477,19 @@ export function checkEvidence(o: CheckOptions): EvidenceCheck {
     );
   }
 
-  const needed = REVIEWERS.filter((r) => o.need[r]);
-  const plans = needed.map((r) => ({ reviewer: r, judged: judge(r, 'plan') }));
-  const planNotes = plans.flatMap(({ reviewer, judged }) =>
-    'code' in judged ? [`로컬 증거(${reviewer}) ${judged.code}: ${oneLine(judged.why)}`] : [],
+  const plans = REVIEWERS.filter((r) => o.need[r]).map((r) => ({
+    reviewer: r,
+    judged: judge(r, 'plan'),
+  }));
+  // 계획 head에서는 필요 없던 검증자다(뒤의 구현이 위험도를 올렸다). CI의 원장처럼 그때의 "해당 없음"을 승인으로 센다.
+  // 그 검증자가 이 계획에 낸 판정이 따로 있으면 그 판정을 따른다
+  const exempt = (reviewer: Reviewer, code: EvidenceReason) =>
+    (code === R.noReview || code === R.stale) &&
+    plans.some(
+      ({ judged }) => !('code' in judged) && o.planAt(judged.headSha)?.need[reviewer] === false,
+    );
+  const refused = plans.flatMap(({ reviewer, judged }) =>
+    'code' in judged && !exempt(reviewer, judged.code) ? [{ ...judged, reviewer }] : [],
   );
   const hasPlan = none || plans.some((p) => !('code' in p.judged && p.judged.code === R.noReview));
   return {
@@ -486,12 +497,10 @@ export function checkEvidence(o: CheckOptions): EvidenceCheck {
     planReview: hasPlan
       ? {
           hash: o.planHash,
-          approvals: REVIEWERS.filter(
-            (r) => !o.need[r] || plans.some((p) => p.reviewer === r && !('code' in p.judged)),
-          ),
+          approvals: REVIEWERS.filter((r) => !refused.some((x) => x.reviewer === r)),
         }
       : null,
     planError: null,
-    planNotes,
+    planNotes: refused.map((x) => `로컬 증거(${x.reviewer}) ${x.code}: ${oneLine(x.why)}`),
   };
 }

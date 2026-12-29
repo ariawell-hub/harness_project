@@ -488,7 +488,7 @@ export function loadConfig(repoRoot: string): HarnessConfig {
     requiredChecks: ci.requiredChecks ?? [],
     recorderAppId: ci.recorderAppId ?? null,
     recorderBot: ci.recorderBot ?? null,
-    reviewMode: ci.reviewMode ?? 'ci',
+    reviewMode: ci.reviewMode === undefined ? 'ci' : ci.reviewMode,
     repro: ci.repro ?? null,
   };
   if (cfg.ci.reviewMode !== 'ci' && cfg.ci.reviewMode !== 'local')

@@ -237,11 +237,11 @@ function writeReproOutput(verdict: unknown): void {
 }
 
 /**
- * main의 설정이 로컬 판정 방식인가(ci.reviewMode, ADR-0010). 설정을 읽지 못하면 아니라고 본다: 기록 명령이 지금처럼
- * 이어 가다 error를 남기거나 실패한다(fail-closed)
+ * main의 설정이 로컬 판정 방식인가(ci.reviewMode, ADR-0010). 설정 위치를 주지 않으면 이 스크립트가 있는 체크아웃의 설정을
+ * 본다(기록 job의 스크립트는 main의 것이다). 설정을 읽지 못하면 아니라고 본다: 기록 명령이 지금처럼 이어 가다 error를
+ * 남기거나 실패한다(fail-closed)
  */
-function localMode(configRoot: string | undefined): boolean {
-  if (configRoot === undefined) return false;
+function localMode(configRoot = path.join(import.meta.dirname, '..')): boolean {
   try {
     return loadConfig(path.resolve(configRoot)).ci.reviewMode === 'local';
   } catch {
@@ -1212,6 +1212,8 @@ async function main(argv: string[]): Promise<number> {
         reviews,
         prBody,
         comments,
+        // actions/checkout이 만드는 원격은 설정(작업 PC의 원격 이름)과 관계없이 origin이다
+        main: `refs/remotes/origin/${cfg.github.defaultBranch}`,
         planReview,
         targetCheck,
         dismissRule,
@@ -1238,14 +1240,12 @@ async function main(argv: string[]): Promise<number> {
       const raw = file && existsSync(file) ? readFileSync(file, 'utf8') : null;
       // 자체 테스트(12.4절): 값이 정확히 false일 때만 필요 없다고 본다(판정 job이 값을 남기지 못했으면 필요한 것으로 본다)
       const needed = str('selftest-needed');
-      // 이 스크립트는 main의 것이다. 워크플로가 설정 위치를 주지 않으면 스크립트가 있는 체크아웃의 설정을 본다
-      const root = str('config-root') ?? path.join(import.meta.dirname, '..');
       const r = await recordStatuses({
         raw,
         headSha,
         repo,
         targetUrl,
-        contexts: recordedContexts(localMode(root) ? 'local' : 'ci'),
+        contexts: recordedContexts(localMode(str('config-root')) ? 'local' : 'ci'),
         selfTest:
           needed === undefined
             ? undefined

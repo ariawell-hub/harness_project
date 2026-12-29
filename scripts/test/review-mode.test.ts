@@ -106,7 +106,7 @@ test('설정 ci.reviewMode: 없으면 ci다. ci와 local이 아니면 설정 오
   assert.equal(load({}), 'ci');
   assert.equal(load({ reviewMode: 'ci' }), 'ci');
   assert.equal(load({ reviewMode: 'local' }), 'local');
-  for (const reviewMode of ['LOCAL', '', true, 1, ['local']])
+  for (const reviewMode of ['LOCAL', '', true, 1, ['local'], null])
     assert.throws(
       () => load({ reviewMode }),
       (e: Error) => e instanceof ConfigError && /ci\.reviewMode는 ci \| local/.test(e.message),
@@ -144,6 +144,22 @@ test('recordedContexts·fitWarnings: 세 상태는 local일 때만 기록 대상
   assert.deepEqual(
     local.map((r) => [r.context, r.state, r.description, r.details.length]),
     LOCAL_CONTEXTS.map((c) => [c, 'failure', '설명', 1]),
+  );
+  // 필수 판정의 상세만으로 상한에 가까우면 그것도 뺀다. 상태와 설명은 모두 남는다
+  const near: GateResults = {
+    ...many,
+    results: [
+      { ...big('check'), details: ['가'.repeat(Math.floor(RESULTS_MAX_BYTES / 3) - 100)] },
+      ...LOCAL_CONTEXTS.map((c) => ({ ...big(c), details: [] })),
+    ],
+  };
+  assert.ok(resultsBytes({ ...near, results: near.results.slice(0, 1) }) <= RESULTS_MAX_BYTES);
+  assert.ok(resultsBytes(near) > RESULTS_MAX_BYTES);
+  const slim = fitWarnings(near);
+  assert.ok(resultsBytes(slim) <= RESULTS_MAX_BYTES);
+  assert.deepEqual(
+    slim.results.map((r) => [r.context, r.state, r.description]),
+    near.results.map((r) => [r.context, r.state, r.description]),
   );
 });
 
@@ -246,7 +262,9 @@ test('gates → record-status: local이면 증거로 정한 세 상태를 함께
     assert.equal(x.code, code, x.out);
     return Object.fromEntries(state.statuses.map((s) => [s.context, s]));
   };
-  const over = { planReview: { required: true } };
+  // 작업 PC의 원격 이름이 달라도 CI 체크아웃의 원격은 origin이다
+  const github = { ...(fixtureConfig().github as object), remote: 'upstream' };
+  const over = { planReview: { required: true }, github };
   const ci = { recorderBot: RECORDER };
   const local = makeFixture({ ...over, ci: { ...ci, reviewMode: 'local' } });
   const remote = makeFixture({ ...over, ci });
@@ -265,6 +283,24 @@ test('gates → record-status: local이면 증거로 정한 세 상태를 함께
     const mixed = await record(g.file, remote.root, [], 1);
     assert.deepEqual(Object.keys(mixed), [...RECORDED_CONTEXTS]);
     assert.ok(Object.values(mixed).every((x) => x.state === 'error'));
+
+    // 기록 명령도 --config-root를 생략하면 그 설정을 본다. PR 번호가 없는 호출도 쓰지 않는다
+    reset();
+    for (const args of [
+      [
+        ...['record-review', '--context', 'review/claude', '--needed', 'false', '--verdict', ''],
+        ...['--patch', '', '--carried-from', '', '--target-url', 'https://example.invalid/run/1'],
+      ],
+      ['ledger-ci-failure', '--run-url', 'https://example.invalid/run/2', '--pr-number', '7'],
+    ]) {
+      const x = await run(
+        [...args, '--head-sha', r.head, '--repo-slug', 'o/r'],
+        { GH_TOKEN: 't', LEDGER_TOKEN: 't' },
+        local.root,
+      );
+      assert.equal(x.code, 0, x.out);
+      assert.deepEqual(state.requests, [], args[0]);
+    }
 
     // 제작자 승인 댓글이 없으면 열린 지적이 막는다
     reset([comment(body)]);

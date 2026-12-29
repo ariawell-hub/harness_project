@@ -37,9 +37,10 @@ import {
   promptHash,
   readLocalLedger,
   readLocalRound,
-  writeLocalLedger,
+  updateLocalLedger,
 } from '../ci/local-evidence.ts';
-import { applyLocalRound } from '../ci/local-review.ts';
+import { listComments } from '../ci/ledger-store.ts';
+import { EVIDENCE_REASONS, applyLocalRound, evidenceFrom } from '../ci/local-review.ts';
 import type { LocalAccept } from '../ci/owner-accept.ts';
 import { planMode } from '../ci/plan-hash.ts';
 import { writeRebuttalInput, type Rebuttal } from '../ci/rebuttal.ts';
@@ -54,7 +55,7 @@ import {
   writeRoundInput,
   type RoundInput,
 } from '../ci/review-round.ts';
-import { ledgerStatus, type Ledger } from '../ci/ledger.ts';
+import { ledgerStatus, roundsOf, type Ledger } from '../ci/ledger.ts';
 import { loadConfig } from '../lib/config.ts';
 import { envGet } from '../lib/exec.ts';
 import { gitTry, repoInfo, revParse } from '../lib/git.ts';
@@ -659,18 +660,28 @@ async function run(
   let accepts: LocalAccept[] = [];
   if (local) {
     try {
-      const stored = readLocalLedger(ledgerFile);
+      const at =
+        open && open.state === 'open'
+          ? {
+              get: deps.get ?? ghGet(info.mainRoot),
+              graphql: deps.graphql ?? ghGraphql(info.mainRoot),
+              repo: gh.repoSlug(),
+              number: open.number,
+            }
+          : null;
+      let stored = readLocalLedger(ledgerFile);
+      if (!stored && at) {
+        // worktree를 다시 만들었거나 다른 PC에서 이어받았다: 게시한 증거의 원장에서 잇는다(열린 지적이 조용히 사라지지 않게)
+        const posted = evidenceFrom(await listComments(at), [cfg.github.bot, cfg.github.owner]);
+        if ('ledger' in posted) {
+          stored = posted;
+          if (!o.probeOnly) updateLocalLedger(ledgerFile, (now) => now ?? posted);
+          say('로컬 원장이 없어 PR의 증거 댓글에서 로컬 원장을 이어받는다');
+        } else if (posted.code !== EVIDENCE_REASONS.missing) throw new Error(posted.why);
+      }
       const round = await readLocalRound({
         ledger: stored?.ledger ?? null,
-        pr:
-          open && open.state === 'open'
-            ? {
-                get: deps.get ?? ghGet(info.mainRoot),
-                graphql: deps.graphql ?? ghGraphql(info.mainRoot),
-                repo: gh.repoSlug(),
-                number: open.number,
-              }
-            : null,
+        pr: at,
         owner: cfg.github.owner,
         recorderBot: cfg.ci.recorderBot ?? '',
         planOnly: pm.mode === 'plan',
@@ -1271,8 +1282,7 @@ function finish(
     // 원장의 글은 증거로 공개된다. CI의 기록 job과 같은 검사를 거친다
     if (highEntropy(JSON.stringify(verdict)))
       return stop('판정에 토큰처럼 보이는 문자열이 있어 원장에 쓰지 않는다');
-    // 파일을 다시 읽는다: 앞 리뷰어나 나란히 돈 다른 실행의 판정이 들어 있을 수 있다
-    const r = applyLocalRound(readLocalLedger(c.local.file), {
+    const input = {
       verdict,
       changed: c.round.changed,
       outside: c.round.outside,
@@ -1290,8 +1300,17 @@ function finish(
         planHash: c.local.planHash,
         at: now.toISOString(),
       },
+    };
+    // 파일을 다시 읽어 고친다: 앞 리뷰어나 나란히 돈 다른 실행의 판정이 들어 있을 수 있다
+    let r: ReturnType<typeof applyLocalRound> | undefined;
+    updateLocalLedger(c.local.file, (before) => {
+      const rounds = before ? roundsOf(before.ledger, reviewer) : 0;
+      // 바뀐 파일은 입력으로 본 라운드를 기준으로 쟀다. 그사이 라운드가 늘었으면 새 지적이 잘못 동결될 수 있다
+      if (rounds !== c.round.round - 1) return null;
+      r = applyLocalRound(before, input);
+      return r.evidence;
     });
-    writeLocalLedger(c.local.file, r.evidence);
+    if (!r) return stop('판정하는 동안 같은 검증자의 다른 판정이 원장에 들어왔다. 다시 돌린다');
     say(`로컬 원장에 남겼다 — ${r.description}`);
     st = r;
   }

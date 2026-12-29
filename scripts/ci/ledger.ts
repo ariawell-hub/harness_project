@@ -66,8 +66,8 @@ export interface Entry {
    */
   planRound?: true;
   /**
-   * 등록할 때의 근거를 해시한 앞 16자. 로컬 원장(ADR-0010)에만 있다: 제작자 승인의 지문(owner-accept.ts)이 쓴다.
-   * 판정마다 바뀌는 note와 달리 등록한 뒤로 바뀌지 않는다
+   * 근거를 해시한 앞 16자. 로컬 원장(ADR-0010)에만 있다: 제작자 승인의 지문(owner-accept.ts)이 쓴다. 판정마다 바뀌는
+   * note와 달리, 검증자가 같은 지적을 다른 근거로 다시 낼 때만 바뀐다
    */
   evidenceHash?: string;
 }
@@ -225,6 +225,15 @@ export function newEntryStatus(
 }
 
 /**
+ * 로컬 원장(ADR-0010)에서 위치·제목이 같은 새 지적을 이 항목의 재등록으로 볼 것인가. 제작자 승인은 등급과 근거까지
+ * 묶으므로(지문) 그 둘이 다르면 승인된 항목에 묻지 않는다. 그 밖의 항목은 등급이 올랐을 때만 따로 등록한다
+ */
+const absorbs = (e: Entry, severity: Severity, evidenceHash: string) =>
+  e.status === 'accepted'
+    ? e.severity === severity && e.evidenceHash === evidenceHash
+    : SEVERITIES.indexOf(severity) >= SEVERITIES.indexOf(e.severity);
+
+/**
  * 판정 하나를 원장에 반영한 새 원장을 돌려준다(입력은 바꾸지 않는다).
  * - 새 지적: P0·P1은 open, P2·P3은 deferred. 그 검증자의 2라운드부터는 바뀌지 않은 파일의 P1을 deferred로 등록한다(동결)
  * - 범위 밖: main 병합으로만 바뀐 파일(outsideSinceLastRound)의 새 P1은 재현됐어도 deferred다(Issue #262). P0은 그대로 받는다
@@ -271,9 +280,22 @@ export function applyVerdict(l: Ledger, o: ApplyOptions): Ledger {
     e.title === oneLine(f.title, LIMITS.title);
   for (const [index, f] of o.verdict.findings.entries()) {
     const repro = o.repro?.get(index) ?? '';
-    const dup = out.findings.find((e) => same(e, f));
+    const { severity, status, note } = newEntryStatus(f, {
+      round,
+      changed,
+      outside: outsideFiles,
+      repro,
+    });
+    const evidenceHash = o.local
+      ? createHash('sha256').update(f.evidence).digest('hex').slice(0, 16)
+      : undefined;
+    const dup = out.findings.find(
+      (e) => same(e, f) && (evidenceHash === undefined || absorbs(e, severity, evidenceHash)),
+    );
     if (dup) {
       if (repro) dup.repro = repro;
+      // 제작자가 볼 지문이 지금 근거의 것이 되게 한다
+      if (evidenceHash !== undefined) dup.evidenceHash = evidenceHash;
       // 닫힌 지적을 낸 검증자가 같은 지적을 다시 냈다: 회귀로 보고 다시 연다. deferred·accepted·parked는 그대로 둔다
       if (dup.status === 'fixed' || dup.status === 'rejected') {
         dup.status = 'open';
@@ -283,12 +305,6 @@ export function applyVerdict(l: Ledger, o: ApplyOptions): Ledger {
       }
       continue;
     }
-    const { severity, status, note } = newEntryStatus(f, {
-      round,
-      changed,
-      outside: outsideFiles,
-      repro,
-    });
     const blocking = BLOCKING.includes(severity);
     if (!blocking && out.findings.length >= MAX_ENTRIES) {
       out.dropped++;
@@ -307,9 +323,7 @@ export function applyVerdict(l: Ledger, o: ApplyOptions): Ledger {
       round,
       rejectedBy: [],
       ...(o.planOnly ? { planRound: true as const } : {}),
-      ...(o.local
-        ? { evidenceHash: createHash('sha256').update(f.evidence).digest('hex').slice(0, 16) }
-        : {}),
+      ...(evidenceHash === undefined ? {} : { evidenceHash }),
     });
     // 댓글 상한을 넘기는 비차단 지적은 등록하지 않는다. 차단 지적은 넘겨도 등록한다(쓰기 실패는 기록 job이 error로 남긴다)
     if (!blocking && renderLedger(out).length > MAX_BODY) {

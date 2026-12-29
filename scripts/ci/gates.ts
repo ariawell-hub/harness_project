@@ -66,6 +66,8 @@ export interface RunGatesOptions {
    * 원장(planReview) 대신 증거의 계획 승인을 G1에 쓴다. 주지 않으면(PR 번호를 모른다) 증거를 읽지 못한 것이다
    */
   comments?: PrComments;
+  /** 증거를 다시 잴 때 볼 main의 ref(local-evidence.ts의 localReview). 없으면 설정의 원격 이름으로 정한다 */
+  main?: string;
   /**
    * revert 대상 커밋의 main `check` 결론(10.3절 revert-check). 브랜치가 `revert/<SHA>` 꼴일 때만 부른다.
    * 주지 않으면 조회하지 못한 것(null)으로 본다
