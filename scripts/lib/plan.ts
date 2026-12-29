@@ -8,6 +8,7 @@ export const PLAN_STATUSES = ['draft', 'active', 'blocked', 'completed', 'abando
 export const STEP_STATUSES = ['pending', 'in_progress', 'completed', 'blocked'] as const;
 export const SIZES = ['small', 'medium', 'large'] as const;
 export const RISKS = ['low', 'normal', 'high'] as const;
+export type Risk = (typeof RISKS)[number];
 
 export type Scalar = string | number | boolean | null | string[];
 export type Frontmatter = Record<string, Scalar>;

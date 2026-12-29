@@ -139,10 +139,10 @@ function isAutoMerge(cwd: string, parents: string[], tree: string): boolean {
   return r.ok && r.stdout.trim() === tree;
 }
 
-/** PR의 커밋(base..head)을 쓴 모델들. 트레일러가 없는 커밋은 unknown이고, 자동으로 병합된 커밋은 세지 않는다 */
-export function prAuthors(root: string, base: string, head = 'HEAD'): Author[] {
+/** 커밋들(`git log`의 인자)을 쓴 모델들. 트레일러가 없는 커밋은 unknown이고, 자동으로 병합된 커밋은 세지 않는다 */
+function commitAuthors(root: string, revs: string[]): Author[] {
   const format = `%x1e%P%x1f%T%x1f%(trailers:key=${TRAILER},valueonly)`;
-  const commits = git(['log', `--format=${format}`, `${base}..${head}`], root).split('\x1e');
+  const commits = git(['log', `--format=${format}`, ...revs], root).split('\x1e');
   return uniq(
     commits.slice(1).flatMap((c) => {
       const [parents, tree, values] = c.split('\x1f');
@@ -152,6 +152,22 @@ export function prAuthors(root: string, base: string, head = 'HEAD'): Author[] {
       return authors.length ? authors.map(parseAuthor) : [UNKNOWN];
     }),
   );
+}
+
+/** PR의 커밋(base..head)을 쓴 모델들 */
+export const prAuthors = (root: string, base: string, head = 'HEAD'): Author[] =>
+  commitAuthors(root, [`${base}..${head}`]);
+
+/**
+ * 고쳐 쓰는(amend) 커밋을 전에 쓴 모델들. 메시지를 새로 주면(`--amend -m`) 메시지 파일에 옛 트레일러가 없어 HEAD에서 읽는다.
+ * git은 훅에 작성 시각을 GIT_AUTHOR_DATE로 넘기고, amend는 HEAD의 작성 시각을 그대로 쓴다. 시각을 새로 정한 amend
+ * (`--reset-author`, `--date`)는 알아보지 못한다
+ */
+function amendedAuthors(cwd: string, env: NodeJS.ProcessEnv): Author[] {
+  const head = gitTry(['log', '-1', '--format=%ad', '--date=raw'], cwd);
+  return head.ok && env.GIT_AUTHOR_DATE === `@${head.stdout.trim()}`
+    ? commitAuthors(cwd, ['--no-walk', 'HEAD'])
+    : [];
 }
 
 /**
@@ -177,8 +193,9 @@ export function stampAuthor(o: {
   const last = gitTry(['log', '-1', '--format=%ct'], o.cwd);
   const since = last.ok ? Number(last.stdout.trim()) * 1000 : 0;
   const old = lines.filter(isTrailer).map((l) => parseAuthor(l.slice(TRAILER.length + 1)));
+  const amended = amendedAuthors(o.cwd, o.env);
   const now = sessionAuthors({ env: o.env, home: o.home, since });
-  const author = highestAuthor([...old, ...now], o.levels) ?? UNKNOWN;
+  const author = highestAuthor([...old, ...amended, ...now], o.levels) ?? UNKNOWN;
   writeFileSync(o.file, rest.join('\n'));
   // `--no-divider`: 본문의 `---` 줄을 패치의 시작으로 읽지 않게 한다
   const trailer = `${TRAILER}: ${authorText(author)}`;

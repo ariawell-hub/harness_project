@@ -3,11 +3,11 @@
 // 설정(cfg)은 main 쪽이다. PR 트리의 설정으로 판정하지 않는다.
 import { isIsoInstant, type HarnessConfig } from '../lib/config.ts';
 import { git } from '../lib/git.ts';
-import { RISKS, parseBranch, parseDoc } from '../lib/plan.ts';
+import { RISKS, parseBranch, parseDoc, type Risk } from '../lib/plan.ts';
 import { planReader } from '../lib/plan-read.ts';
 import { globToRegExp, matchesAny } from '../lib/util.ts';
 
-export type Risk = 'low' | 'normal' | 'high';
+export type { Risk };
 const ORDER: Record<Risk, number> = { low: 0, normal: 1, high: 2 };
 const LABEL: Record<Risk, string> = { low: '낮음', normal: '보통', high: '높음' };
 

@@ -178,6 +178,13 @@ test('stampAuthor: 이미 있으면(amend) 둘 중 높은 등급의 값 하나�
   assert.deepEqual(after('claude-haiku-5-5/low'), ['Harness-Author: claude-haiku-5-5/low']);
   // 모르는 값은 top이라 base인 지금 값보다 높다
   assert.deepEqual(after('unknown'), ['Harness-Author: unknown/unknown']);
+  // 같은 top이면 표에 없는 모델을 남긴다. 아는 모델만 남기면 표를 고치라는 알림이 사라진다
+  r.h.main(
+    reply(r.future, 'claude-opus-5-6', 'xhigh'),
+    reply(r.future + 1, 'claude-next-9', 'max'),
+  );
+  assert.deepEqual(after('claude-opus-5-6/xhigh'), ['Harness-Author: claude-next-9/max']);
+  assert.deepEqual(after('claude-opus-5-6/max'), ['Harness-Author: claude-opus-5-6/max']);
 });
 
 test('stampAuthor: 세션을 모르면 unknown을 넣고, 내용이 없는 메시지는 건드리지 않는다', () => {
@@ -247,6 +254,8 @@ test('prAuthors: 자동으로 병합된 커밋은 빼고, 충돌을 풀며 고�
   assert.ok(prAuthors(auto.root, auto.base).map(authorText).includes('unknown/unknown'));
 });
 
+const OLD = { GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z' };
+
 /** 하네스 스크립트가 있는 main 체크아웃에 훅을 두고, 실제 작업처럼 연결된 worktree(root)에서 가짜 홈으로 커밋한다 */
 function hooked(setup: (main: string) => void = () => {}) {
   const main = path.join(tmp('author-hook-'), 'r');
@@ -260,7 +269,10 @@ function hooked(setup: (main: string) => void = () => {}) {
       readFileSync(path.join(HARNESS_ROOT, `scripts/lib/${f}.ts`), 'utf8'),
     );
   write(main, 'a.txt', '1\n2\n3\n4\n5\n6\n7\n8\n9\n');
-  const base = commitAll(main, 'base');
+  sh('git', ['add', '-A'], main);
+  // 훅은 작성 시각이 HEAD와 같으면 고쳐 쓴 커밋으로 본다. 첫 커밋이 같은 초에 만들어지지 않게 옛 시각을 쓴다
+  sh('git', ['commit', '-q', '-m', 'base'], main, OLD);
+  const base = sh('git', ['rev-parse', 'HEAD'], main);
   setup(main);
   const installed = installCommitHook(main);
   const root = path.join(main, '..', 'wt');
@@ -293,6 +305,33 @@ test('커밋 훅: 커밋에 작성 모델이 남고, 다시 고친 커밋은 높
   r.h.main(reply(r.future, 'claude-haiku-5-5', 'low'));
   assert.equal(r.git('commit', '-q', '--amend', '--no-edit').status, 0);
   assert.equal(r.body(), '제목\n\nHarness-Author: claude-opus-5-6/xhigh');
+  // 메시지를 새로 주면 메시지 파일에 옛 트레일러가 없다
+  assert.equal(r.git('commit', '-q', '--amend', '-m', '새 제목').status, 0);
+  assert.equal(r.body(), '새 제목\n\nHarness-Author: claude-opus-5-6/xhigh');
+});
+
+test('커밋 훅: 고쳐 쓴 커밋의 값은 이어받고, 그 뒤의 새 커밋에는 앞 커밋의 값이 옮지 않는다', () => {
+  const r = hooked();
+  r.h.main(reply(r.future, 'claude-haiku-5-5', 'low'));
+  const put = (msg: string) => {
+    write(r.root, 'a.txt', `${msg}\n`);
+    sh('git', ['add', '-A'], r.root);
+    // 훅을 거치지 않은 커밋(다른 PC, 사람)
+    const id = sh(
+      'git',
+      ['commit-tree', '-p', 'HEAD', '-m', msg, sh('git', ['write-tree'], r.root)],
+      r.root,
+      OLD,
+    );
+    sh('git', ['update-ref', 'HEAD', id], r.root);
+  };
+  put('트레일러 없는 커밋');
+  assert.equal(r.git('commit', '-q', '--amend', '-m', '제목만 고침').status, 0);
+  assert.equal(r.body(), '제목만 고침\n\nHarness-Author: unknown/unknown');
+  put('앞 커밋\n\nHarness-Author: claude-opus-5-6/max');
+  write(r.root, 'a.txt', '새 변경\n');
+  assert.equal(r.git('commit', '-qam', '새 커밋').status, 0);
+  assert.equal(r.body(), '새 커밋\n\nHarness-Author: claude-haiku-5-5/low');
 });
 
 test('커밋 훅: 자동 병합 커밋에는 넣지 않고, 충돌을 풀어 커밋한 것에는 넣는다', () => {

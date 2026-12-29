@@ -1,6 +1,6 @@
 // 리뷰 모델 등급표(ADR-0010 결정 7): 작성 모델의 등급에 맞춰 리뷰 모델을 고르고, 그 등급보다 낮추지 않는다.
 // 표는 설정 `review.levels`이고, 키가 없으면 DEFAULT_LEVELS다. 이 파일은 순수 함수만 둔다.
-import type { Risk } from '../gates/risk-gate.ts';
+import type { Risk } from './plan.ts';
 
 /** 추론 강도의 차례(낮은 것부터). 이 밖의 값은 모르는 강도다 */
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
@@ -91,9 +91,12 @@ function rowOf(a: Author, levels: ReviewLevel[]): number | null {
 
 const topOf = (levels: ReviewLevel[]): number => levels.findIndex((l) => l.name === TOP);
 
-/** 작성자 가운데 등급이 가장 높은 것(모르는 작성자는 top으로 본다). 같으면 앞의 것. 비었으면 null */
+/**
+ * 작성자 가운데 등급이 가장 높은 것. 같으면 앞의 것. 비었으면 null. 모르는 작성자는 top의 아는 작성자보다 앞세운다:
+ * 등급은 같고, 이것을 남겨야 표를 고치라는 알림이 나온다
+ */
 export function highestAuthor(authors: Author[], levels: ReviewLevel[]): Author | null {
-  const row = (a: Author) => rowOf(a, levels) ?? topOf(levels);
+  const row = (a: Author) => rowOf(a, levels) ?? topOf(levels) - 0.5;
   return authors.reduce<Author | null>((m, a) => (m && row(m) <= row(a) ? m : a), null);
 }
 
