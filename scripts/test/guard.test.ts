@@ -525,6 +525,7 @@ const SEQ_BLOCK: string[] = [
   `cd /work/wt && ${CHECK} 2>&1 | tail -1`,
   `${CHECK}; node scripts/harness.ts complete-step`,
   `${CHECK}\ngh pr create --draft --title x --body y`,
+  `${CHECK}\ngh -R o/r pr new --draft --title x --body y`,
   `${CHECK} || true; git push origin feat/x`,
   `${CHECK} && echo ok; git push origin feat/x`,
   `${CHECK} & git push origin feat/x`,
@@ -952,6 +953,8 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     // 변수가 옵션이 될 수 있다
     ['gh pr comment 3 -b 확인 "$OPT"', /옵션이 될 수 있는 변수/],
     ['gh pr comment $N -b 확인', /옵션이 될 수 있는 변수/],
+    ['gh pr comment "$N" -b 확인', /옵션이 될 수 있는 변수/],
+    ['gh pr comment 3$X -b 확인', /옵션이 될 수 있는 변수/],
     ['gh pr comment 3 -b 확인 -"$OPT"', /옵션이 될 수 있는 변수/],
     // 마지막 댓글이 증거일 수 있다
     ['gh pr comment 3 --edit-last --body 확인', /--edit-last/],
@@ -1033,11 +1036,14 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     [`curl --json @x https:/api.github.com/${COMMENTS}`, /curl/],
     [`curl --json @x https:///api.github.com/${COMMENTS}`, /curl/],
     ['curl --json @x https:///api.github.com/graphql', /curl/],
-    ['curl --json @x https://%61pi.github.com/graphql', /curl/],
+    ['curl --json @x https://%61pi.%67ithub.com/graphql', /curl/],
+    ['curl --proto =https -d x https://%61pi.github.com/x', /--proto/],
     [`curl -d x https://ghe.example.com/api/v3/${COMMENTS}`, /curl/],
     [`curl --proto =https ${API}/x`, /--proto/],
     [`curl "$OPT" x ${API}/${COMMENTS}`, /옵션이 될 수 있는 변수/],
     ['curl $ARGS', /옵션이 될 수 있는 변수/],
+    [`curl "$OPT" --url ${API}/${COMMENTS}`, /옵션이 될 수 있는 변수/],
+    ['curl --json @x https://github.example.com/api/graphql', /curl/],
     [`curl --data-binary @x "$API/${COMMENTS}"`, /curl/],
     [`curl -d x "https://api.git{hub,x}.com/${COMMENTS}"`, /curl/],
     [`curl -d x "${API}/repos/o/r/issues/3/com[m-m]ents"`, /curl/],
@@ -1066,10 +1072,16 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     `gh api ${COMMENTS} @fields`,
     `curl.exe @options ${API}/${COMMENTS}`,
     'curl.exe -d x (Get-Content url.txt)',
+    `gh api --input x.json ('${COMMENTS}')`,
+    `gh api ${COMMENTS} ('-f') ('body=x')`,
+    "gh pr comment 3 --body 확인 ('--edit-last')",
+    `curl.exe ('${API}/${COMMENTS}') --json '@x'`,
   ])
     assert.match(ps(cmd)?.rule ?? '', /^R12/, cmd);
   assert.equal(ps('gh api repos/o/r/issues/3/labels @fields'), null);
   assert.equal(ps('gh pr comment 3 --body "진행률 50%에서 60%로"'), null);
+  assert.equal(ps('gh pr comment 3 --body "확인 (완료)"'), null);
+  assert.equal(ps("(gh api 'repos/o/r/issues/3/comments')"), null);
   for (const cmd of [
     "gh pr comment 3 --body '`check`가 통과했다'",
     'gh pr comment 3 --body "커버리지 50%→60%, 끝!"',
@@ -1084,8 +1096,8 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     `cd ${dir} && wc -c plain.md && gh pr comment 3 -F ${dir}/plain.md > ${dir}/plain.md.log`,
     `gh pr comment 3 -F ${dir}/plain.md && gh pr comment 4 -F ${dir}/plain.md`,
     'gh pr comment 3 --help',
-    'gh pr comment "$N" -b 확인',
-    'gh pr comment "$(cat n)" -b 확인',
+    'gh api "$(cat url)"',
+    'gh api repos/$(cat r)/issues/3/comments',
     'git ls-files | xargs grep -l foo; gh pr comment 3 --body 확인',
     'gh pr comment -h',
     'gh pr view 3 --comments',
@@ -1111,6 +1123,7 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     `curl -X GET -d "since=$SINCE" ${API}/${COMMENTS}`,
     'curl -d "$BODY" http://127.0.0.1:3000/api/comments',
     'curl -d "$BODY" "$BASE/api/users"',
+    'curl -d "$BODY" https://shop.example.com/api/graphql',
     `curl -d x ${API}/repos/o/r/issues/3/labels`,
     `curl --json x ${API}/repos/o/r/issues/3/labels`,
     `gh api graphql -f query='query { search(query:"${MARKER}",type:ISSUE,first:1){ issueCount } }'`,

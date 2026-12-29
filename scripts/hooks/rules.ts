@@ -866,8 +866,8 @@ function followUp(c: SimpleCommand): string | null {
   if (!c.argv.length) return null;
   const head = commandName(c.argv[0]);
   if (head === 'git' && gitSplit(c.argv).sub === 'push') return 'git push';
-  if (head === 'gh' && c.argv[1] === 'pr' && (c.argv[2] === 'create' || c.argv[2] === 'ready'))
-    return `gh pr ${c.argv[2]}`;
+  const [g1, g2] = head === 'gh' ? ghWords(c.argv.slice(1)) : [];
+  if (g1 === 'pr' && /^(create|new|ready)$/.test(g2 ?? '')) return `gh pr ${g2}`;
   return null;
 }
 

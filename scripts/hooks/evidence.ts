@@ -25,7 +25,7 @@ const written = (): Problem =>
 const unread = (why: string): Problem =>
   evidence(
     `판정의 증거 댓글을 쓰거나 고칠 수 있는 명령이다(${why})`,
-    '댓글은 본문을 먼저 파일에 쓰고, 다음 호출에서 `gh pr comment <번호> --body-file <절대 경로>`로만 달아라(Windows에서는 `C:/…`). 댓글이 아니면 주소를 글자 그대로 적거나 gh의 하위 명령을 써라',
+    '댓글은 본문을 먼저 파일에 쓰고, 다음 호출에서 `gh pr comment <번호> --body-file <절대 경로>`로만 달아라(Windows에서는 `C:/…`, 번호는 글자 그대로). 댓글이 아니면 주소를 글자 그대로 적거나, 변수 하나면 큰따옴표로 묶거나, gh의 하위 명령을 써라',
   );
 
 // ---------- 인자 ----------
@@ -238,26 +238,34 @@ const deny = (other: string): Post => ({ texts: [], files: [], other });
 /** 쓰는 요청이지만 댓글은 아니다. 표식이 명령에 보일 때만 막는다 */
 const CLEAR: Post = { texts: [], files: [] };
 
-/** xargs부터 그 명령의 끝까지. 따옴표로 묶거나 이스케이프한 구분 글자(`-d ';'`)는 지난다 */
-const XARGS = /\bxargs\b(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|[^'"\\|;&\n])*/g;
+/** 원문에서 그 이름부터 명령의 끝까지. 따옴표로 묶거나 이스케이프한 구분 글자(`-d ';'`)는 지난다 */
+const pieces = (o: Call, name: string): string[] =>
+  o.command.match(
+    new RegExp(
+      `\\b(?:${name})\\b(?:'[^']*'|"(?:\\\\[\\s\\S]|[^"\\\\])*"|\\\\[\\s\\S]|[^'"\\\\|;&\\n])*`,
+      'gi',
+    ),
+  ) ?? [];
 
 /**
- * 글에 없는 인자가 더해지는가: PowerShell의 펼치기, xargs(분석기는 xargs를 벗긴다), 옵션이 될 수 있는 변수.
- * 변수로 시작하는 인자(rest: 옵션이 아닌 인자)는 따옴표로 묶은 하나뿐일 때만 주소나 번호로 본다
+ * 글에 없는 인자가 더해지는가: PowerShell의 펼치기와 괄호식(분석기는 괄호에서 명령을 나눈다), xargs(분석기는 벗긴다),
+ * 옵션이 될 수 있는 변수. 변수로 시작하는 주소는 따옴표로 묶은 하나뿐일 때만 주소로 본다(옵션이면 주소가 없어 실패한다).
+ * 낱말 가운데의 따옴표 없는 변수(`issues/3$X`)가 공백에서 나뉘는 것은 보지 못한다: 막으면 평범한 읽기도 막힌다
  */
 function hiddenArgs(
   args: readonly string[],
   a: Args,
-  rest: readonly string[],
+  urls: readonly string[],
   o: Call,
 ): string | undefined {
   if (args.some((x) => isSplat(x, o))) return '펼친 인자';
-  if ((o.command.match(XARGS) ?? []).some((x) => /\b(gh|curl)\b/i.test(x)))
-    return 'xargs가 넣는 인자';
+  if (pieces(o, 'xargs').some((x) => /\b(gh|curl)\b/i.test(x))) return 'xargs가 넣는 인자';
+  const bare = (x: string) => x.replace(/'[^']*'|"(?:\\[\s\S]|[^"\\])*"/g, '');
+  if (pieces(o, 'gh|curl').some((x) => /[^$<>]\(/.test(bare(x)))) return '괄호식';
   const quoted = (x: string) => o.command.includes(`"${x.replace(/…[)`].*$/s, '')}`);
   const loose =
     [...a.flags, ...a.opts.map(([n]) => n)].find((n) => isDynamic(n, o)) ??
-    rest.find((x) => /^[$`{%!]/.test(x) && isDynamic(x, o) && (rest.length > 1 || !quoted(x)));
+    urls.find((x) => /^[$`{%!]/.test(x) && isDynamic(x, o) && (urls.length > 1 || !quoted(x)));
   return loose && `옵션이 될 수 있는 변수: ${loose}`;
 }
 
@@ -306,7 +314,10 @@ function ghPost(args: string[], o: Call): Post | null {
     ['-e', '--editor', '-w', '--web', '--edit-last', '--delete-last'].includes(f),
   );
   const none = g2 === 'comment' && !texts.length && !files.length ? '본문이 없다' : undefined;
-  return { texts, files, other: hiddenArgs(args, a, a.rest.slice(2), o) ?? other ?? none };
+  // 번호는 없어도 되므로 그 자리의 변수는 옵션일 수 있다
+  const number = a.rest.find((x) => isDynamic(x, o));
+  const loose = number && `옵션이 될 수 있는 변수: ${number}`;
+  return { texts, files, other: hiddenArgs(args, a, [], o) ?? loose ?? other ?? none };
 }
 
 const GH_API_VALUED = (
@@ -377,7 +388,8 @@ const CURL_SENDS = /^(-F|-T|--json|--form|--form-string|--upload-file)$/;
 function curlPost(args: string[], o: Call): Post | null {
   const a = readArgs(args, CURL_VALUED);
   const of = (...names: string[]) => a.opts.filter(([n]) => names.includes(n)).map(([, v]) => v);
-  const hidden = hiddenArgs(args, a, a.rest, o);
+  const urls = [...a.rest, ...of('--url')];
+  const hidden = hiddenArgs(args, a, urls, o);
   const names = [...a.flags, ...a.opts.map(([n]) => n)];
   const methods = of('-X', '--request');
   // `--` 뒤는 모두 주소다. readArgs는 옵션으로 읽는다
@@ -392,7 +404,6 @@ function curlPost(args: string[], o: Call): Post | null {
     names.every((n) => CURL_READS.test(n) || (get && CURL_DATA.test(n)))
   )
     return null;
-  const urls = [...a.rest, ...of('--url')];
   const toComment = urls.some((u) => {
     // curl도 주소의 `{a,b}`와 `[a-b]`를 펼치고, 스킴 뒤의 슬래시는 몇 개든 받는다
     const inserted = (x: string) => isDynamic(x, o) || /\{|\[/.test(x);
@@ -402,8 +413,9 @@ function curlPost(args: string[], o: Call): Post | null {
       .replace(/^.*@/s, '');
     if (/^(localhost|127\.0\.0\.1|\[::1\])(:|$)/i.test(host)) return false;
     const to = target(u, inserted(u));
-    const api = /^api\.github\.|%/i.test(host) || inserted(host);
-    return to === 'comment' || (api && (odd !== undefined || to !== 'other'));
+    const unsure = inserted(host) || host.includes('%');
+    if (to === 'comment' || (to !== 'other' && (unsure || /github/i.test(host)))) return true;
+    return odd !== undefined && (unsure || /^api\.github\./i.test(host));
   });
   // 주소가 글에 없다(설정 파일, PowerShell의 `(명령)`)
   const unknown = of('-K', '--config').length > 0 || (!urls.length && a.opts.length > 0);
