@@ -206,12 +206,15 @@ export async function runGates(o: RunGatesOptions): Promise<GateResults> {
           };
         try {
           const ev = local;
+          // 계획 승인을 본 때만 채운다(계획이 base와 같은 PR은 보지 않는다)
+          let notes: string[] = [];
           const g1 = await planG1(
             ev
               ? {
                   ...o,
                   planReview: async () => {
                     if (ev.planError !== null) throw new Error(ev.planError);
+                    notes = ev.planNotes;
                     return ev.planReview;
                   },
                 }
@@ -219,8 +222,7 @@ export async function runGates(o: RunGatesOptions): Promise<GateResults> {
           );
           return guarded('plan-gate', () => {
             const r = planGateResult(o, g1);
-            const notes = r.state === 'success' ? [] : (ev?.planNotes ?? []);
-            return { ...r, details: [...r.details, ...notes] };
+            return r.state === 'success' ? r : { ...r, details: [...r.details, ...notes] };
           });
         } catch (e) {
           return guarded('plan-gate', () => {

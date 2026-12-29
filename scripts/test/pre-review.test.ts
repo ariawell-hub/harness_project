@@ -2160,10 +2160,10 @@ test('pre-review(local): 이어받은 증거의 앞선 head는 이 worktree가 �
       }),
     });
     const judged = () => s.calls().filter((c) => c.kind === 'exec');
-    const run = async (heads: string[]) => {
+    const run = async (heads: string[], code = 0) => {
       if (existsSync(file)) unlinkSync(file);
       const r = await s.run(from(main, heads));
-      assert.equal(r.code, 0, r.lines.join('\n'));
+      assert.equal(r.code, code, r.lines.join('\n'));
       assert.match(r.lines.join('\n'), new RegExp(`codex ${heads.length + 1}라운드`));
       const { pr: dir } = judgeDirOf(r.lines);
       return { r, dir, call: judged().at(-1)! };
@@ -2177,8 +2177,12 @@ test('pre-review(local): 이어받은 증거의 앞선 head는 이 worktree가 �
       const b = await run([head, last]);
       assert.match(b.r.lines.join('\n'), new RegExp(`앞선 판정 head ${last.slice(0, 12)}`));
       assert.match(b.call.ledgerMd ?? '', /바뀐 파일을 알 수 없다/);
-      assert.equal(spawnSync('git', ['cat-file', '-e', last], { cwd: b.dir }).status === 0, false);
+      assert.notEqual(spawnSync('git', ['cat-file', '-e', last], { cwd: b.dir }).status, 0);
     }
+    // 이때 나온 새 P1은 원장에 열린 채로 남는다
+    s.env.FAKE_CODEX_EXEC = 'p1';
+    await run([head, gone], 1);
+    assert.deepEqual(statusesOf(s.t.worktree), [['F1', 'open']]);
 
     // 작성자가 고친 프롬프트를 가리키는 증거
     unlinkSync(file);

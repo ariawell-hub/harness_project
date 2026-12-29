@@ -258,7 +258,7 @@ export function evidenceFrom(
 
 export interface LocalRound {
   verdict: Verdict;
-  /** 이 검증자의 직전 판정 이후 바뀐 파일(review-round.ts의 RoundInput) */
+  /** 이 검증자의 직전 판정 이후 바뀐 파일(review-round.ts의 RoundInput). 모르면 null */
   changed: readonly string[] | null;
   outside: readonly string[];
   /** 원장을 새로 만들 때 적을 프롬프트 버전(origin/main의 끝) */
@@ -284,8 +284,14 @@ export function applyLocalRound(
   let ledger = parkFor(accepted.ledger, planOnly);
   // 계획 전용 판정은 범위 밖으로 미루지 않고, 동결 검사에는 나누기 전 목록을 쓴다
   const outside = planOnly ? [] : o.outside;
-  const changed = planOnly && o.changed ? [...o.changed, ...o.outside] : o.changed;
-  const round = changed === null ? 1 : roundsOf(ledger, reviewer) + 1;
+  // 바뀐 파일을 모르면 지적한 파일이 모두 바뀐 것으로 본다: 상태도 원장도 새 지적을 동결하지 않는다(ci의 원장은 모두 동결한다)
+  const changed =
+    o.changed === null
+      ? o.verdict.findings.map((f) => f.file)
+      : planOnly
+        ? [...o.changed, ...o.outside]
+        : o.changed;
+  const round = roundsOf(ledger, reviewer) + 1;
   const status = verdictStatus(
     o.verdict,
     planOnly

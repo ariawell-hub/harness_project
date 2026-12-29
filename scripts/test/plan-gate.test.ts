@@ -1,7 +1,7 @@
 // plan-gate의 G1(계획 교차 검증 확인, 4.1·10.3절): merge-base와 같은 해시, 원장의 계획 승인, 그 밖은 실패.
 // 계획 20261115-review-ledger step4.
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { runGates } from '../ci/gates.ts';
@@ -301,4 +301,16 @@ test('runGates(local): 위험도 low인 중규모 계획은 작성 도구와 다
   const no = await localGate(normal, codexOnly(normal));
   assert.equal(no.state, 'failure');
   assert.match(no.details.join('\n'), /로컬 증거\(claude\) review-missing/);
+});
+
+test('runGates(local): 계획 승인이 필요 없는 PR(계획이 base와 같다)은 다른 이유로 실패해도 계획 증거의 안내를 붙이지 않는다', async () => {
+  const r = local.localRepo();
+  const index = `${local.DIR}/index.json`;
+  const text = readFileSync(path.join(r.root, index), 'utf8');
+  write(r.root, index, text.replace('completed', 'pending'));
+  r.head = commitAll(r.root, '완료 처리 전');
+  const reviews = [local.review(r, 'claude'), local.review(r, 'codex')];
+  const got = await localGate({ ...r, base: r.planHead }, local.evidence(r, { reviews }));
+  assert.equal(got.state, 'failure');
+  assert.doesNotMatch(got.details.join('\n'), /로컬 증거/);
 });

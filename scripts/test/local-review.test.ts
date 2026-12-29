@@ -558,6 +558,21 @@ test('applyLocalRound: CI 원장과 같은 규칙으로 등록·종료·동결�
   assert.deepEqual(toEvidence(JSON.parse(JSON.stringify(two.evidence))), two.evidence);
 });
 
+test('applyLocalRound: 2라운드에 바뀐 파일을 모르면 새 P1을 동결하지 않는다. 다음 판정이 승인이어도 원장이 막는다', () => {
+  for (const mode of ['code', 'plan'] as const) {
+    const one = applyLocalRound(null, round(verdict(), {}, { mode })).evidence;
+    const two = applyLocalRound(one, round(verdict([finding()]), { changed: null }, { mode }));
+    assert.equal(two.state, 'failure');
+    assert.deepEqual(
+      two.evidence.ledger.findings.map((e) => [e.id, e.status]),
+      [['F1', 'open']],
+      mode,
+    );
+    const three = applyLocalRound(two.evidence, round(verdict(), { changed: [] }, { mode }));
+    assert.equal(three.evidence.ledger.findings[0].status, 'open');
+  }
+});
+
 test('applyLocalRound: 계획 판정은 계획 승인과 함께 남고 구현 판정과 섞이지 않는다. 코드 지적은 계획만 담은 head에서 구현 대기다', () => {
   const plan = applyLocalRound(null, round(verdict(), {}, { mode: 'plan' })).evidence;
   assert.deepEqual(plan.ledger.planReview, { hash: X('b'), head: H('1'), approvals: ['codex'] });
