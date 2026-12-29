@@ -61,6 +61,8 @@ export interface GuardContext {
   planRisk?: (dir: string, branch: string | null) => string | null;
   /** 로컬 판정 방식(`ci.reviewMode`가 `ci`가 아니다, ADR-0010)인가. 없으면 아니다 */
   localReview?: () => boolean;
+  /** 리포의 origin이 있는 호스트. 모르면 null(증거 규칙이 막는 쪽으로 본다) */
+  originHost?: () => string | null;
   /** MCP 도구 규칙(`guard.mcp`). 없으면 기본값이다. 설정이 틀리면 던지고 훅이 막는다 */
   mcp?: () => McpGuardConfig;
 }
@@ -973,6 +975,7 @@ export function evaluateBash(
             command,
             commands,
             dialect,
+            originHost: () => ctx.originHost?.() ?? null,
           })
         : null) ??
       (c.argv.length ? dbRules(c, ctx, dbCommands) : null) ??

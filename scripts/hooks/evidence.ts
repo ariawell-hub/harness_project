@@ -86,6 +86,8 @@ export interface Call {
   /** 그 안의 모든 명령 */
   commands: readonly SimpleCommand[];
   dialect: Dialect;
+  /** origin의 호스트. 모르면 null */
+  originHost: () => string | null;
 }
 
 /** 그 셸이 읽는 글이 호출에 있는가 */
@@ -384,6 +386,17 @@ const CURL_DATA = /^(-d|--data(-ascii|-binary|-raw|-urlencode)?)$/;
 /** 본문을 보내는 다른 옵션. 셋 어디에도 없는 옵션은 요청의 경로를 바꿀 수 있다(`--request-target`) */
 const CURL_SENDS = /^(-F|-T|--json|--form|--form-string|--upload-file)$/;
 
+/**
+ * 증거가 있는 서버의 API일 수 있는 호스트인가. 증거는 origin이 있는 서버에만 있다: Enterprise는 이름이 무엇이든 될 수 있다.
+ * github.com의 API는 `api.` 호스트에만 있다(origin은 `ssh.github.com`일 수도 있다). origin을 모르면 그 서버로 본다
+ */
+function isApiHost(host: string, o: Call): boolean {
+  if (/^api\.github\./i.test(host)) return true;
+  const origin = o.originHost();
+  const name = host.toLowerCase().replace(/:\d*$/, '').replace(/\.$/, '');
+  return !origin || name === `api.${origin}` || (name === origin && origin !== 'github.com');
+}
+
 /** curl로 GitHub에 쓰는 요청. 읽는 요청으로 확인되지 않으면 막는다 */
 function curlPost(args: string[], o: Call): Post | null {
   const a = readArgs(args, CURL_VALUED);
@@ -413,9 +426,10 @@ function curlPost(args: string[], o: Call): Post | null {
       .replace(/^.*@/s, '');
     if (/^(localhost|127\.0\.0\.1|\[::1\])(:|$)/i.test(host)) return false;
     const to = target(u, inserted(u));
-    const unsure = inserted(host) || host.includes('%');
-    if (to === 'comment' || (to !== 'other' && (unsure || /github/i.test(host)))) return true;
-    return odd !== undefined && (unsure || /^api\.github\./i.test(host));
+    if (to === 'comment') return true;
+    if (to === 'other' && !odd) return false;
+    if (inserted(host) || host.includes('%') || isApiHost(host, o)) return true;
+    return to !== 'other' && /github/i.test(host);
   });
   // 주소가 글에 없다(설정 파일, PowerShell의 `(명령)`)
   const unknown = of('-K', '--config').length > 0 || (!urls.length && a.opts.length > 0);

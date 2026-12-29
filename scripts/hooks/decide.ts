@@ -5,7 +5,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { approvalPending, planRiskOf } from '../lib/approval.ts';
 import { resolveDbCommands, resolveMcpGuard, type DbCommandRule } from '../lib/config.ts';
-import { hasCommits, tryRepoInfo, type RepoInfo } from '../lib/git.ts';
+import { gitTry, hasCommits, tryRepoInfo, type RepoInfo } from '../lib/git.ts';
 import { findPlan, parseDoc } from '../lib/plan.ts';
 import { formatProblem } from '../lib/util.ts';
 import { evaluate, type GuardContext, type GuardInput } from './rules.ts';
@@ -145,6 +145,13 @@ export function planOwnerOf(root: string, id: string): string | null {
   }
 }
 
+/** origin의 호스트. 로컬 경로나 ssh 별칭(점이 없는 이름)이면 실제 호스트를 모르므로 null */
+function originHostOf(root: string): string | null {
+  const url = gitTry(['remote', 'get-url', 'origin'], root).stdout.trim();
+  const host = /^(?:\w+:\/\/)?(?:[^@/]*@)?([\w-]+(?:\.[\w-]+)+)(?::|\/)/.exec(url)?.[1];
+  return host?.toLowerCase() ?? null;
+}
+
 /** 판정 문맥. 작업자 이름 규칙은 new-task의 owner 기본값과 같다 */
 export function buildContext(
   cwd: string,
@@ -177,6 +184,7 @@ export function buildContext(
       }
       return local;
     },
+    originHost: () => (repo ? originHostOf(repo.mainRoot) : null),
     // MCP 규칙은 메인 체크아웃의 설정으로 판정한다(훅 코드도 그쪽 것이 돈다):
     // worktree에서 고친, 아직 병합되지 않은 설정으로 규칙을 풀 수 없다. MCP 호출 때만 읽고, 틀리면 던져서 막는다
     mcp: () => resolveMcpGuard(loadGuardConfig(repo?.mainRoot ?? null).mcp),

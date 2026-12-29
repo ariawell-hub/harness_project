@@ -855,7 +855,8 @@ test('승인 요청 규칙은 같은 명령 안의 금지 규칙(R…)을 가리
 
 // 훅은 이 두 이름을 따로 적는다(scripts/ci를 불러오지 않는다). 여기서 같은지 확인된다
 const MARKER = EVIDENCE_MARKER;
-const localCtx = (over: Partial<GuardContext> = {}) => ctx({ localReview: () => true, ...over });
+const localCtx = (over: Partial<GuardContext> = {}) =>
+  ctx({ localReview: () => true, originHost: () => 'github.com', ...over });
 
 test('로컬 판정 방식: 위험도와 관계없이 초안이 아닌 PR 생성을 막는다', () => {
   const c = localCtx({ planRisk: () => 'low' });
@@ -1134,11 +1135,66 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     'curl --version',
     'curl -s http://localhost:3000/a | xargs -n1 echo',
     'curl --proto =https --tlsv1.2 -sSfL https://raw.githubusercontent.com/o/r/main/install.sh',
+    'curl --proto =https -fLO https://github.com/o/r/releases/download/v1/a.tgz',
     `grep -rn harness-local-review scripts`,
     `cat ${dir}/evidence.md`,
     'node scripts/harness.ts pr-ready',
   ])
     assert.equal(bash(cmd, localCtx()), null, `허용되어야 한다: ${cmd}`);
+});
+
+test('로컬 판정 방식: origin이 있는 서버로 쓰는 curl 요청은 호스트 이름과 관계없이 막는다', () => {
+  const enterprise = localCtx({ originHost: () => 'ghe.example.com' });
+  for (const cmd of [
+    'curl --json @payload.json https://ghe.example.com/api/graphql',
+    'curl --json @payload.json ghe.example.com/api/graphql',
+    'curl --json @payload.json https://GHE.example.com:8443/api/graphql',
+    'curl --json @payload.json https://ghe.example.com./api/graphql',
+    'curl --json @payload.json https://u:p@ghe.example.com/api/graphql',
+    'curl --json @payload.json https://api.ghe.example.com/graphql',
+    'curl --json @payload.json "https://ghe.example.com/api/v3/$P"',
+    'curl --proto =https https://ghe.example.com/api/v3/x',
+  ]) {
+    assert.match(bash(cmd, enterprise)?.what ?? '', /curl/, `차단되어야 한다: ${cmd}`);
+    // origin을 모르면 그 서버일 수 있다
+    for (const originHost of [undefined, () => null])
+      assert.match(bash(cmd, localCtx({ originHost }))?.rule ?? '', /^R12/, cmd);
+    assert.equal(bash(cmd, localCtx()), null, `origin이 다른 서버면 허용한다: ${cmd}`);
+  }
+  for (const cmd of [
+    'curl -d "$BODY" https://shop.example.com/api/graphql',
+    'curl -d "$BODY" https://xghe.example.com/api/graphql',
+    'curl -d "$BODY" https://ghe.example.com.shop.example.com/api/graphql',
+    'curl -d "$BODY" "https://shop.example.com/api/v3/$P"',
+    'curl -d x https://ghe.example.com/api/v3/repos/o/r/issues/3/labels',
+    'curl -s https://ghe.example.com/api/v3/repos/o/r/issues/3/comments',
+    'curl -d "$BODY" http://localhost:3000/graphql',
+  ])
+    assert.equal(bash(cmd, enterprise), null, `허용되어야 한다: ${cmd}`);
+  // 443 포트의 SSH로 받은 리포
+  const ssh = localCtx({ originHost: () => 'ssh.github.com' });
+  assert.match(bash('curl --proto =https https://api.github.com/x', ssh)?.what ?? '', /--proto/);
+});
+
+test('훅의 문맥: origin의 호스트를 읽는다. 로컬 경로와 ssh 별칭은 모르는 것으로 본다', () => {
+  const dir = tmp();
+  gitInit(dir);
+  const host = () => buildContext(dir).originHost?.();
+  assert.equal(host(), null);
+  sh('git', ['remote', 'add', 'origin', 'https://github.com/o/r'], dir);
+  for (const [url, want] of [
+    ['https://github.com/o/r', 'github.com'],
+    ['https://user@GHE.example.com:8443/o/r.git', 'ghe.example.com'],
+    ['ssh://git@ghe.example.com:22/o/r.git', 'ghe.example.com'],
+    ['git@ghe.example.com:o/r.git', 'ghe.example.com'],
+    ['git@work:o/r.git', null],
+    ['C:/repos/a.b/r.git', null],
+    ['/srv/a.b/r.git', null],
+    ['../a.b/r.git', null],
+  ] as const) {
+    sh('git', ['remote', 'set-url', 'origin', url], dir);
+    assert.equal(host(), want, url);
+  }
 });
 
 test('로컬 판정 방식: 로컬 원장을 손으로 고치는 것을 막는다. 읽기는 막지 않는다', () => {
