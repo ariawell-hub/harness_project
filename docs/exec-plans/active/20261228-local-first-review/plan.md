@@ -112,6 +112,7 @@ claimed_at: 2026-12-28T16:21:39+09:00 # new-task가 채운다
 - test-effect 예외: `scripts/test/accept-cli.test.ts` @ `c8f95dbeb74244b12d737ba41b9d4d17ba310155` — 사유: 설정 폴더만 `ci`로 고정한 리팩터다(step5에서 이 리포의 설정을 `local`로 바꿔도 `ci`의 동작을 시험하게). 단언은 그대로다
 - test-effect 예외: `scripts/test/record.test.ts` @ `f06b1874472e37b3415980294577978836bf50a7` — 사유: 설정 폴더만 `ci`로 고정한 리팩터다(step5에서 이 리포의 설정을 `local`로 바꿔도 `ci`의 동작을 시험하게). 단언은 그대로다
 - test-effect 예외: `scripts/test/status-poster.test.ts` @ `bc75a2e067c915f872165e7e25c14de9521e073e` — 사유: 설정 폴더만 `ci`로 고정한 리팩터다(step5에서 이 리포의 설정을 `local`로 바꿔도 `ci`의 동작을 시험하게). 단언은 그대로다
+- test-effect 예외: `scripts/test/usage-limit-cli.test.ts` @ `b81cc2b8390d186c37ced13a78c16a5bebb6e48f` — 사유: 설정 폴더만 `ci`로 고정한 리팩터다(step5에서 이 리포의 설정을 `local`로 바꿔도 `ci`의 동작을 시험하게). 단언은 그대로다
 - test-effect 예외: `scripts/test/harness-guard.test.ts` @ `5d47955b51a5c5b42fde11a2b933c1e463498c0b` — 사유: 있던 신호(`ci` 키 변경)가 새 설정 `ci.reviewMode`에도 걸리는지 확인한다. `harness-guard`의 코드는 바꾸지 않았다
 
 ## 발견 사항
