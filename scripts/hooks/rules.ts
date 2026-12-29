@@ -973,8 +973,6 @@ export function evaluateBash(
             command,
             commands,
             dialect,
-            cwd,
-            home: ctx.home ?? homedir(),
           })
         : null) ??
       (c.argv.length ? dbRules(c, ctx, dbCommands) : null) ??

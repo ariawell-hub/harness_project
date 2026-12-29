@@ -1,7 +1,6 @@
 // 로컬 판정 방식(ci.reviewMode: local, ADR-0010)의 L1 규칙: 판정의 증거 댓글과 로컬 원장을 손으로 쓰는 명령을 막는다.
 // 빠른 피드백이지 보장이 아니다(B9): 셸로 쓰는 모든 길을 알 수는 없다. 증거의 내용은 gates가 git으로 다시 확인한다.
 import { readFileSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Problem } from '../lib/util.ts';
 import { commandName, type Dialect, type SimpleCommand } from './shell.ts';
@@ -25,8 +24,8 @@ const written = (): Problem =>
   );
 const unread = (why: string): Problem =>
   evidence(
-    `댓글의 본문을 읽지 못해 판정의 증거인지 알 수 없다(${why})`,
-    '본문을 먼저 파일에 쓰고, 다음 호출에서 그 파일의 절대 경로를 넘겨라: `gh pr comment <번호> --body-file <절대 경로>`. 그 파일을 만들거나 지우는 명령은 다른 호출로 나눈다',
+    `판정의 증거 댓글을 쓰거나 고칠 수 있는 명령이다(${why})`,
+    '댓글은 본문을 먼저 파일에 쓰고, 다음 호출에서 `gh pr comment <번호> --body-file <절대 경로>`로만 달아라(Windows에서는 `C:/…`). 댓글이 아니면 주소를 글자 그대로 적거나 gh의 하위 명령을 써라',
   );
 
 // ---------- 인자 ----------
@@ -71,10 +70,10 @@ export function readArgs(args: readonly string[], valued: readonly string[]): Ar
 }
 
 /**
- * 셸이 바꿔 넣는 글이 있는가: 변수, 명령 치환(분석기는 `$(…)`, `` `…` ``, `<(…)`로 남긴다). 작은따옴표 안의 `$x`도 같은
- * 꼴이라 구별하지 못한다. 그때도 막는다
+ * 셸이 바꿔 넣는 글이 있는가: 변수, 명령 치환(분석기는 `$(…)`, `` `…` ``, `<(…)`로 남긴다), `$'…'`, 중괄호 전개.
+ * 따옴표 안의 글자도 같은 꼴이라 구별하지 못한다. 그때도 막는다
  */
-const isOpaque = (s: string): boolean => /\$[\w{(@*#?!$-]|`…`|[<>]\(…\)/.test(s);
+const isOpaque = (s: string): boolean => /\$|`…`|[<>]\(…\)|\{[^{}]*(?:,|\.\.)[^{}]*\}/.test(s);
 /** cmd가 바꿔 넣는 글: `%이름%`, `%1`, 지연 확장 `!이름!` */
 const CMD_VAR = /%[^%\s]+%|%~?\w*\d|![^!\s]+!/;
 /** PowerShell의 인자 펼치기: `@이름` */
@@ -87,8 +86,6 @@ export interface Call {
   /** 그 안의 모든 명령 */
   commands: readonly SimpleCommand[];
   dialect: Dialect;
-  cwd: string;
-  home: string;
 }
 
 /** 그 셸이 읽는 글이 호출에 있는가 */
@@ -106,7 +103,7 @@ const isDynamic = (s: string, o: Call): boolean =>
 const READERS = new Set(
   (
     'cat head tail less more nl grep egrep fgrep rg jq cut wc ls stat file diff cmp cksum md5sum sha1sum sha256sum ' +
-    'sed find git ' +
+    'sed find git cd pushd popd sleep true ' +
     'test [ [[ echo printf gh ' +
     'get-content gc type select-string sls get-item gi get-childitem gci dir test-path get-filehash write-output write-host'
   ).split(' '),
@@ -118,7 +115,7 @@ const WRITE_OPTIONS: Record<string, RegExp> = {
   find: /^-(delete|exec|ok|fprint|fls)/,
   git: /^--output/,
   less: /^(-[a-zA-Z]*[oO]|--log-file)/i,
-  gh: /^(-O|--output)/,
+  gh: /^(-O|--output)|^(alias|checkout|clone|download|ext|extension)$/,
 };
 /** 작업 트리의 파일을 바꾸지 않는 git 하위 명령 */
 const GIT_READERS = new Set(
@@ -208,20 +205,37 @@ export const ledgerFileRule = (abs: string): Problem | null =>
 
 // ---------- 증거 댓글 ----------
 
-/** 이슈 댓글을 쓰는 REST 경로: `issues/<N>/comments`, `issues/comments/<id>`. 번호가 변수여도 맞는다 */
-const COMMENT_PATH = /(?:^|\/)issues\/.*comments/i;
-/** 변수가 든 주소의 끝이 다른 자원의 이름으로 보이는가(`…/$N/labels`). 끝이 변수나 번호면 댓글일 수 있다 */
-const OTHER_PATH = /\/(?!comments\b)[a-z][a-z-]*\/?(?:\?.*)?$/;
+// 통과시킬 꼴을 정하고 나머지를 막는다. 셸·curl·JSON이 본문을 바꾸는 길은 다 알 수 없다
 
+/**
+ * 요청 주소가 가리키는 것. maybe: 셸이나 curl이 넣는 부분이 있어 댓글일 수 있다. 끝이 다른 자원의 이름이면
+ * (`…/$N/labels`) 댓글이 아니다
+ */
+function target(url: string, dynamic: boolean): 'comment' | 'graphql' | 'maybe' | 'other' {
+  const p = url
+    .replace(/[?#].*$/s, '')
+    .replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  if (/(?:^|\/)graphql\/*$/i.test(p)) return 'graphql';
+  if (/(?:^|\/)issues\/.*comments/i.test(p)) return 'comment';
+  return dynamic && !/\/(?!comments\b)[a-z][a-z-]*\/?$/.test(p) ? 'maybe' : 'other';
+}
+
+/** 댓글을 쓰는 명령의 본문 */
 interface Post {
-  /** comment: 댓글을 쓰는 주소다. unknown: 주소를 모른다(표식이 보일 때만 막는다) */
-  to: 'comment' | 'unknown' | 'graphql';
   texts: string[];
-  /** 본문을 담은 파일. 표준 입력은 `-` */
   files: string[];
-  /** 본문을 정하는 다른 길이 있으면 그 이름(편집기, 설정 파일) */
+  /** 본문과 관계없이 막는 이유 */
   other?: string;
 }
+const deny = (other: string): Post => ({ texts: [], files: [], other });
+
+/** 명령에 적히지 않은 인자가 더해지는가: PowerShell의 펼치기, xargs(분석기는 xargs를 벗긴다) */
+const hiddenArgs = (args: readonly string[], o: Call): string | undefined =>
+  args.some((x) => isSplat(x, o))
+    ? '펼친 인자'
+    : /\bxargs\b/.test(o.command)
+      ? 'xargs가 넣는 인자'
+      : undefined;
 
 const GH_REPO = ['-R', '--repo'];
 
@@ -243,153 +257,149 @@ export const ghWords = (args: readonly string[]): string[] =>
   readArgs(args, GH_REPO).rest.slice(0, 2);
 
 function ghPost(args: string[], o: Call): Post | null {
-  // 펼친 인자에 본문이 있을 수 있다
-  const splat = args.some((x) => isSplat(x, o)) ? '펼친 인자' : undefined;
   const [g1, g2] = ghWords(args);
-  if ((g1 === 'pr' || g1 === 'issue') && g2 === 'comment') {
-    const a = readArgs(args, [...GH_REPO, '-b', '--body', '-F', '--body-file']);
-    const of = (...names: string[]) => a.opts.filter(([n]) => names.includes(n)).map(([, v]) => v);
-    const texts = of('-b', '--body');
-    const files = of('-F', '--body-file');
-    const editor = a.flags.find((f) => ['-e', '--editor', '-w', '--web'].includes(f));
-    // PowerShell의 `@args`, `xargs`가 붙이는 인자처럼 본문이 글에 없다
-    const none =
-      !texts.length && !files.length && !a.flags.some((f) => /^(-h|--help|--delete-last)$/.test(f));
-    return {
-      to: 'comment',
-      texts,
-      files,
-      other: editor ?? splat ?? (none ? '본문이 없다' : undefined),
-    };
-  }
-  if (g1 !== 'api') return null;
-  const a = readArgs(
-    args,
-    (
-      '-X --method -f --raw-field -F --field --input -H --header -q --jq -t --template --hostname --cache ' +
-      '-p --preview'
-    ).split(' '),
+  if (g1 === 'api') return ghApiPost(args, o);
+  if (!(g1 === 'pr' || g1 === 'issue') || !/^(comment|close|reopen)$/.test(g2 ?? '')) return null;
+  const inline = g2 === 'comment' ? ['-b', '--body'] : ['-c', '--comment'];
+  const file = g2 === 'comment' ? ['-F', '--body-file'] : [];
+  const a = readArgs(args, [...GH_REPO, ...inline, ...file, '-r', '--reason']);
+  if (a.flags.includes('--help') || a.flags.includes('-h')) return null;
+  const of = (names: string[]) => a.opts.filter(([n]) => names.includes(n)).map(([, v]) => v);
+  const texts = of(inline);
+  const files = of(file);
+  // 본문이 글에 없거나(편집기), 마지막 댓글을 바꾼다. 그 댓글이 증거일 수 있다
+  const other = [...a.flags, ...a.opts.map(([n]) => n)].find((f) =>
+    ['-e', '--editor', '-w', '--web', '--edit-last', '--delete-last'].includes(f),
   );
-  const post: Post = { to: 'unknown', texts: [], files: [], other: splat };
-  let method = '';
-  for (const [name, value] of a.opts) {
-    const field = value.slice(value.indexOf('=') + 1);
-    if (name === '-X' || name === '--method') method = value.toUpperCase();
-    else if (name === '--input') post.files.push(value);
-    else if (name === '-f' || name === '--raw-field') post.texts.push(field);
-    else if (name === '-F' || name === '--field')
-      (field.startsWith('@') ? post.files : post.texts).push(field.replace(/^@/, ''));
-  }
-  if (method === 'GET' || method === 'HEAD') return null;
-  const endpoint = a.rest[1] ?? '';
-  if (!post.texts.length && !post.files.length && !splat)
-    // 쓰는 요청인데 본문이 글에 없다(xargs가 붙이는 인자)
-    return /^(POST|PATCH)$/.test(method) && COMMENT_PATH.test(endpoint)
-      ? { ...post, to: 'comment', other: '본문이 없다' }
-      : null;
-  // 주소 전체를 줄 수도 있다(`https://api.github.com/graphql`)
-  if (/(?:^|\/)graphql\/?(?:\?|$)/i.test(endpoint)) return { ...post, to: 'graphql' };
-  if (COMMENT_PATH.test(endpoint) || (isOpaque(endpoint) && !OTHER_PATH.test(endpoint)))
-    return { ...post, to: 'comment' };
-  return null;
+  const none = g2 === 'comment' && !texts.length && !files.length ? '본문이 없다' : undefined;
+  return { texts, files, other: hiddenArgs(args, o) ?? other ?? none };
 }
+
+const GH_API_VALUED = (
+  '-X --method -f --raw-field -F --field --input -H --header -q --jq -t --template --hostname --cache ' +
+  '-p --preview'
+).split(' ');
+
+/** `gh api`로 쓰는 요청. 댓글이면 본문과 관계없이 막는다: `gh pr comment`로 달 수 있다 */
+function ghApiPost(args: string[], o: Call): Post | null {
+  const a = readArgs(args, GH_API_VALUED);
+  const of = (...names: string[]) => a.opts.filter(([n]) => names.includes(n)).map(([, v]) => v);
+  const hidden = hiddenArgs(args, o);
+  const url = a.rest[1] ?? '';
+  const to = target(url, isDynamic(url, o) || (!url && hidden !== undefined));
+  const method = of('-X', '--method').at(-1)?.toUpperCase();
+  const fields = of('-f', '--raw-field', '-F', '--field');
+  const input = of('--input').length > 0;
+  const writes = method ? !/^(GET|HEAD)$/.test(method) : fields.length > 0 || input;
+  if (to === 'other' || !(writes || hidden)) return null;
+  const key = (f: string) => f.split('=')[0];
+  const loose = hidden !== undefined || input || fields.some((f) => isDynamic(key(f), o));
+  if (to === 'graphql') {
+    const queries = a.opts.filter(
+      ([n, v]) => /^(-f|-F|--(raw-)?field)$/.test(n) && key(v) === 'query',
+    );
+    const safe = queries.every(([n, v]) => {
+      const text = v.slice(v.indexOf('=') + 1);
+      if (!text.startsWith('@') || !/^(-F|--field)$/.test(n)) return writesNoComment(text);
+      const read = readBody(text.slice(1), o);
+      return 'text' in read && writesNoComment(read.text);
+    });
+    return queries.length && safe && !loose
+      ? null
+      : deny(hidden ?? 'GraphQL 질의를 읽지 못했거나 댓글을 쓴다');
+  }
+  // 댓글일 수 있는 주소면 본문을 보낼 때만 막는다
+  return to === 'comment' || loose || fields.some((f) => /^body/.test(key(f)))
+    ? deny(hidden ?? 'gh api로 댓글을 쓰는 요청')
+    : null;
+}
+
+/** 댓글을 쓰지 않는 GraphQL 질의인가. 질의가 선언하지 않은 `$이름`은 셸의 변수다 */
+const writesNoComment = (query: string): boolean =>
+  !(/\bmutation\b/.test(query) && /comment/i.test(query)) &&
+  !/`…`|[<>]\(…\)/.test(query) &&
+  [...query.matchAll(/\$(\w*)/g)].every(
+    ([, name]) => name !== '' && new RegExp(`\\$${name}\\s*:`).test(query),
+  );
 
 const CURL_VALUED = [
   ...'AbcCdDeEFHKmoPQrtTuUwxXyYz'.split('').map((x) => `-${x}`),
   ...(
     '--data --data-ascii --data-binary --data-raw --data-urlencode --json --form --form-string --upload-file ' +
-    '--config --url --request --header --user --output'
+    '--config --url --request --header --user --output --connect-timeout --max-time --retry --retry-delay ' +
+    '--user-agent --write-out'
   ).split(' '),
 ];
+/** 쓰는 요청을 만들지 않는 curl 옵션. 줄여 쓴 이름(`--reques`)은 여기에 없어 쓰는 요청으로 본다 */
+const CURL_READS =
+  /^(-[#046AbcDfgGHiIjkLmnNoOqrRsSuUvwxX]|--(compressed|connect-timeout|fail|get|head|header|include|location|max-time|output|remote-name|request|retry|retry-delay|show-error|silent|url|user|user-agent|verbose|write-out))$/;
+const CURL_DATA = /^(-d|--data(-ascii|-binary|-raw|-urlencode)?)$/;
 
+/** curl로 GitHub에 쓰는 요청. 읽는 요청으로 확인되지 않으면 막는다 */
 function curlPost(args: string[], o: Call): Post | null {
   const a = readArgs(args, CURL_VALUED);
-  const post: Post = { to: 'unknown', texts: [], files: [] };
-  if (args.some((x) => isSplat(x, o))) post.other = '펼친 인자';
-  // `-G`는 자료를 주소에 붙여 읽는다. `--next`(`-:`)로 요청이 여럿이면 다른 요청이 쓸 수 있다
-  const many = a.flags.some((f) => f === '--next' || f === '-:');
-  const reads = (n: string, v: string) => /^(-X|--request)$/.test(n) && /^(GET|HEAD)$/i.test(v);
-  const get =
-    a.flags.some((f) => f === '-G' || f === '--get') || a.opts.some(([n, v]) => reads(n, v));
-  if (get && !many) return null;
-  const urls = [...a.rest];
-  for (const [name, value] of a.opts) {
-    const put = (file: RegExp) => {
-      const m = file.exec(value);
-      if (m) post.files.push(m[1]);
-      else post.texts.push(value);
-    };
-    if (/^(-d|--data|--data-ascii|--data-binary|--json)$/.test(name)) put(/^@(.*)$/s);
-    else if (name === '--data-urlencode') put(/^[^=]*?@(.*)$/s);
-    else if (name === '-F' || name === '--form') put(/^[^=]*=[@<]([^;]*)/s);
-    else if (name === '--data-raw' || name === '--form-string') post.texts.push(value);
-    else if (name === '-T' || name === '--upload-file') post.files.push(value);
-    else if (name === '-K' || name === '--config') post.other = name;
-    else if (name === '--url') urls.push(value);
-  }
-  if (!post.texts.length && !post.files.length && !post.other) return null;
-  if (urls.some((u) => COMMENT_PATH.test(u))) return { ...post, to: 'comment' };
-  if (urls.some((u) => /github[^/]*\/(?:api\/)?graphql/i.test(u)))
-    return { ...post, to: 'graphql' };
-  return post;
+  const of = (...names: string[]) => a.opts.filter(([n]) => names.includes(n)).map(([, v]) => v);
+  const hidden = hiddenArgs(args, o);
+  const names = [...a.flags, ...a.opts.map(([n]) => n)];
+  const methods = of('-X', '--request');
+  const get = methods.length > 0 || a.flags.includes('-G') || a.flags.includes('--get');
+  if (
+    !hidden &&
+    methods.every((m) => /^(GET|HEAD)$/i.test(m)) &&
+    names.every((n) => CURL_READS.test(n) || (get && CURL_DATA.test(n)))
+  )
+    return null;
+  const urls = [...a.rest, ...of('--url')];
+  const toComment = urls.some((u) => {
+    // curl도 주소의 `{a,b}`와 `[a-b]`를 펼친다
+    const inserted = (x: string) => isDynamic(x, o) || /\{|\[/.test(x);
+    const host = u.replace(/^\w+:\/\//, '').split(/[/?#]/)[0];
+    if (/^(localhost|127\.0\.0\.1|\[::1\])(:|$)/i.test(host)) return false;
+    return (/github|%/i.test(host) || inserted(host)) && target(u, inserted(u)) !== 'other';
+  });
+  // 주소가 글에 없다(설정 파일, PowerShell의 `(명령)`)
+  const unknown = of('-K', '--config').length > 0 || (!urls.length && a.opts.length > 0);
+  return hidden || toComment || unknown ? deny(hidden ?? 'curl로 GitHub에 쓰는 요청') : null;
 }
 
 /** 본문 파일의 내용. 정할 수 없으면 이유 */
 function readBody(file: string, o: Call): { text: string } | { why: string } {
   if (file === '-') return { why: '표준 입력' };
-  if (file === '' || isDynamic(file, o)) return { why: `파일 이름: ${file || '없음'}` };
-  let name = file.replace(/^~(?=[\\/])/, o.home);
-  if (process.platform === 'win32')
-    // Git Bash의 경로
-    name = name
-      .replace(/^\/([a-zA-Z])(?=\/|$)/, '$1:')
-      .replace(/^\/tmp(?=\/)/, tmpdir().replaceAll('\\', '/'));
-  const moves = o.commands.some((c) =>
-    /^(cd|pushd|popd|set-location|sl)$/i.test(commandName(c.argv[0] ?? '')),
-  );
-  if (!path.isAbsolute(name) && moves) return { why: `폴더를 옮긴 뒤의 상대 경로: ${file}` };
-  // 같은 파일을 달리 적을 수 있다(`./a.md`, 절대 경로). 이름만 견준다
-  if (o.commands.some((c) => mayWrite(c, file.split(/[\\/]/).pop()!, o.commands)))
-    return { why: `같은 호출에서 쓰는 파일: ${file}` };
+  if (isDynamic(file, o)) return { why: `파일 이름: ${file}` };
+  // 상대 경로의 기준은 cd, `env -C`, 감싼 셸이 바꾼다. Git Bash의 `/c/…`와 `/tmp/…`도 여기서 보는 경로와 다르다
+  if (!(process.platform === 'win32' ? /^[a-z]:[\\/]/i : /^\//).test(file))
+    return { why: `절대 경로가 아니다: ${file || '없음'}` };
+  const base = file.split(/[\\/]/).pop()!;
+  for (const c of o.commands) {
+    const args = c.args ?? c.argv;
+    if ((args.length && !readsOnly(args)) || mayWrite(c, base, o.commands))
+      return { why: `같은 호출에 파일을 바꿀 수 있는 명령이 있다: ${args[0] ?? '>'}` };
+  }
   try {
-    const abs = path.resolve(o.cwd, name);
-    const st = statSync(abs);
+    const st = statSync(file);
     if (!st.isFile() || st.size > MAX_BODY_BYTES)
       return { why: `보통 파일이 아니거나 크다: ${file}` };
-    return { text: readFileSync(abs, 'utf8') };
+    return { text: readFileSync(file, 'utf8') };
   } catch {
     return { why: `파일이 없거나 열리지 않는다: ${file}` };
   }
 }
 
-/** 글에 GraphQL 읽기 질의가 보이는가(`query … {`, `{ 필드`) */
-const READ_QUERY = /\bquery\b[^{]*\{|^\s*\{\s*\w/;
-
 function commentRule(c: SimpleCommand, o: Call): Problem | null {
   const [name, ...args] = c.args ?? c.argv;
-  const head = commandName(name ?? '');
+  const head = commandName(name ?? '').toLowerCase();
   const post = head === 'gh' ? ghPost(args, o) : head === 'curl' ? curlPost(args, o) : null;
   if (!post) return null;
   const read = post.files.map((f) => readBody(f, o));
   const texts = [...post.texts, ...read.flatMap((r) => ('text' in r ? [r.text] : []))];
-  const why = [
+  // heredoc의 본문은 인자에 없으므로 명령의 원문도 본다
+  if ([o.command, ...texts].some((t) => t.includes(MARK))) return written();
+  const [why] = [
     ...(post.other ? [post.other] : []),
     ...post.texts.filter((t) => isDynamic(t, o)).map((t) => `셸이 바꾸는 글: ${t.slice(0, 80)}`),
     ...read.flatMap((r) => ('why' in r ? [r.why] : [])),
-    // 분석기는 xargs를 벗긴다. 어느 인자에 무엇을 넣는지(`-I`, 끝에 붙이기) 알 수 없다
-    ...(/\bxargs\b/.test(o.command) ? ['xargs가 넣는 글'] : []),
   ];
-  let to = post.to;
-  if (to === 'graphql') {
-    const all = texts.join('\n');
-    // GraphQL의 `$이름`은 셸의 변수와 꼴이 같다. 읽기 질의가 보이고 mutation이 없으면 막지 않는다
-    if (/\bmutation\b/.test(all) ? !/comment/i.test(all) : texts.some((t) => READ_QUERY.test(t)))
-      return null;
-    to = 'comment';
-  }
-  // heredoc의 본문은 인자에 없으므로 명령의 원문도 본다
-  if ([o.command, ...texts].some((t) => t.includes(MARK))) return written();
-  return to === 'comment' && why.length ? unread(why[0]) : null;
+  return why ? unread(why) : null;
 }
 
 /** 로컬 판정 방식에서 명령 하나를 본다 */
