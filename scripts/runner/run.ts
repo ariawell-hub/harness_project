@@ -2393,7 +2393,7 @@ const STOP_NOTICE: Partial<Record<StopReason, string>> = {
   'time-limit': '실행 시간 상한(limits.runnerMaxHours)에 닿았다',
   'usage-limit':
     '사용량 한도나 환경 장애로 기다린 시간이 상한(limits.usageLimitMaxWaitMin)을 넘었다',
-  error: '오류가 연속으로 나서 멈췄다(runner 로그 runner.jsonl의 error 이벤트에 내용이 있다)',
+  error: '오류로 멈췄다(runner 로그 runner.jsonl의 error 이벤트에 내용이 있다)',
 };
 
 /**
@@ -2561,11 +2561,15 @@ export async function runRunner(o: RunnerOptions): Promise<StopReason> {
       syncMain(ctx);
       // 다른 PC가 판정 방식을 바꿨을 수 있다. 시작할 때 읽은 설정은 옛것이다
       const mode = remoteReviewMode(main.mainRoot, cfg);
-      if (mode !== 'ci') {
-        const why = mode
-          ? NO_LOCAL_RUN
-          : '원격 기본 브랜치에서 판정 방식(ci.reviewMode)을 읽지 못했다';
-        warn(`runner를 멈춘다: ${why}`);
+      if (mode === null) {
+        const detail = '원격 기본 브랜치에서 판정 방식(ci.reviewMode)을 읽지 못했다';
+        warn(`runner를 멈춘다: ${detail}`);
+        event(ctx, 'error', { detail });
+        stop = 'error';
+        break;
+      }
+      if (mode === 'local') {
+        warn(`runner를 멈춘다: ${NO_LOCAL_RUN}`);
         stop = 'local-review';
         break;
       }

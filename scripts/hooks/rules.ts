@@ -373,7 +373,7 @@ const SENSITIVE_API =
 
 function ghRules(c: SimpleCommand, cwd: string, ctx: GuardContext): Problem | null {
   const a = c.argv.slice(1);
-  const [g1, g2] = a;
+  const [g1, g2] = ghWords(a);
   const r20 = (what: string) =>
     v(
       'R20 제작자 권한',
@@ -406,7 +406,8 @@ function ghRules(c: SimpleCommand, cwd: string, ctx: GuardContext): Problem | nu
     let method = 'GET';
     let endpoint = '';
     let hasFields = false;
-    for (let i = 1; i < a.length; i++) {
+    for (let i = 0; i < a.length; i++) {
+      if (i === a.indexOf('api')) continue;
       const x = a[i];
       if (x === '-X' || x === '--method') {
         method = (a[i + 1] ?? 'GET').toUpperCase();
@@ -453,8 +454,7 @@ function ghRules(c: SimpleCommand, cwd: string, ctx: GuardContext): Problem | nu
         return r20(`gh api ${method} ${endpoint}로 리포 설정을 바꾸려 했다`);
     }
   }
-  const [w1, w2] = ghWords(a);
-  if (w1 === 'pr' && w2 === 'ready') {
+  if (g1 === 'pr' && g2 === 'ready') {
     return v(
       '승인 요청 순서',
       'gh pr ready를 직접 실행하려 했다. 초안 해제는 승인 요청이라 조건 확인이 먼저다',
@@ -463,7 +463,7 @@ function ghRules(c: SimpleCommand, cwd: string, ctx: GuardContext): Problem | nu
       APPROVAL_DOC,
     );
   }
-  if (w1 === 'pr' && (w2 === 'create' || w2 === 'new') && !createsDraft(a)) {
+  if (g1 === 'pr' && (g2 === 'create' || g2 === 'new') && !createsDraft(a)) {
     if (ctx.localReview?.())
       return v(
         '승인 요청 순서',

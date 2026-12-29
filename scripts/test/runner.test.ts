@@ -1678,21 +1678,27 @@ test('questionNotice: 질문의 글 없이 질문이 있는 곳과 답하는 법
 });
 
 test('run: 로컬 판정 방식(ci.reviewMode: local)이면 시작하지 않고 이유를 알린다', () => {
-  // 두 번째: 이 PC의 메인 체크아웃은 아직 ci인데 다른 PC가 main을 local로 바꿨다
+  // late: 이 PC의 메인 체크아웃은 아직 ci인데 다른 PC가 main을 local로 바꿨다. broken: main의 값을 읽지 못한다
   const local = setup({ ci: { reviewMode: 'local' } });
   const late = setup();
+  const broken = setup();
   const cfg = JSON.parse(readFileSync(path.join(late.fx.root, 'harness.config.json'), 'utf8'));
-  advanceRemote(
-    late.fx,
-    'harness.config.json',
-    JSON.stringify({ ...cfg, ci: { ...cfg.ci, reviewMode: 'local' } }),
-    { fetch: false },
-  );
+  for (const [t, reviewMode] of [
+    [late, 'local'],
+    [broken, 'both'],
+  ] as const)
+    advanceRemote(
+      t.fx,
+      'harness.config.json',
+      JSON.stringify({ ...cfg, ci: { ...cfg.ci, reviewMode } }),
+      { fetch: false },
+    );
   try {
-    for (const [t, args] of [
-      [local, []],
-      [local, ['--worker', 'runner-1']],
-      [late, ['--worker', 'runner-1']],
+    for (const [t, args, why] of [
+      [local, [], /reviewMode: local/],
+      [local, ['--worker', 'runner-1'], /reviewMode: local/],
+      [late, ['--worker', 'runner-1'], /reviewMode: local[\s\S]*runner 종료: local-review/],
+      [broken, ['--worker', 'runner-1'], /reviewMode\)을 읽지 못했다[\s\S]*runner 종료: error/],
     ] as const) {
       addFakeIssue(t.state, 'Demo feature', '데모');
       const before = readFileSync(t.state, 'utf8');
@@ -1711,7 +1717,7 @@ test('run: 로컬 판정 방식(ci.reviewMode: local)이면 시작하지 않고 
         { cwd: t.fx.root },
       );
       assert.equal(r.code, 1, r.stdout);
-      assert.match(r.stderr, /reviewMode[\s\S]*local/);
+      assert.match(r.stderr + r.stdout, why);
       // 세션을 띄우지 않았고 Issue도 선점하지 않았다
       assert.equal(t.prompts().length, 0);
       assert.equal(readFileSync(t.state, 'utf8'), before);
@@ -1720,5 +1726,6 @@ test('run: 로컬 판정 방식(ci.reviewMode: local)이면 시작하지 않고 
   } finally {
     local.fx.cleanup();
     late.fx.cleanup();
+    broken.fx.cleanup();
   }
 });

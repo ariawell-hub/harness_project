@@ -93,9 +93,9 @@ const speaks = (o: Call, dialect: Dialect, names: RegExp): boolean =>
   o.dialect === dialect || o.commands.some((c) => names.test(commandName(c.argv[0] ?? '')));
 const isSplat = (s: string, o: Call): boolean =>
   SPLAT.test(s) && speaks(o, 'powershell', /^(pwsh|powershell)$/i);
+const hasCmdVar = (s: string, o: Call): boolean => CMD_VAR.test(s) && speaks(o, 'cmd', /^cmd$/i);
 /** 이 호출에서 셸이 바꿔 넣는 글인가 */
-const isDynamic = (s: string, o: Call): boolean =>
-  isOpaque(s) || (CMD_VAR.test(s) && speaks(o, 'cmd', /^cmd$/i));
+const isDynamic = (s: string, o: Call): boolean => isOpaque(s) || hasCmdVar(s, o);
 
 // ---------- 파일을 쓸 수 있는 명령 ----------
 
@@ -160,6 +160,24 @@ const named = (file: string): RegExp =>
 /** 리다이렉션 하나. 한 낱말에 여럿이 붙을 수 있다(`>a<b`) */
 const REDIRECT = /(&>>?|>>|>\||>&|<>|>|<+)([^<>]*)/g;
 
+/** 쓰기 리다이렉션의 대상 */
+function writeTargets(c: SimpleCommand): string[] {
+  const args = c.args ?? c.argv;
+  // argv에서 셸이 넘기는 인자를 뺀 나머지가 리다이렉션이다(따옴표로 묶은 `>`는 인자다)
+  let k = 0;
+  const redirects = c.argv.flatMap((w) => {
+    const rest = w.startsWith(args[k] ?? '\0') ? w.slice(args[k].length) : null;
+    if (rest === null || !/^$|^&?[<>]/.test(rest)) return [w];
+    k++;
+    return rest ? [rest] : []; // 인자에 붙은 리다이렉션(`a>out`)
+  });
+  return redirects.flatMap((w, i) =>
+    [...w.matchAll(REDIRECT)].flatMap(([, op, to]) =>
+      op.includes('>') ? [to || (redirects[i + 1] ?? '')] : [],
+    ),
+  );
+}
+
 /** 이 명령이 그 파일을 쓸 수 있는가: 쓰기 리다이렉션의 대상이거나, 읽기만 하는 명령이 아닌데 인자에 그 이름이 있다 */
 function mayWrite(c: SimpleCommand, file: string, commands: readonly SimpleCommand[]): boolean {
   const args = c.args ?? c.argv;
@@ -169,22 +187,9 @@ function mayWrite(c: SimpleCommand, file: string, commands: readonly SimpleComma
     .flatMap((x) => Object.entries(x.assigns))
     .flatMap(([v, value]) => (name.test(value) ? [new RegExp(`\\$(${v}\\b|\\{${v}\\b)`)] : []));
   const hit = (w: string) => name.test(w) || vars.some((v) => v.test(w));
-  // argv에서 셸이 넘기는 인자를 뺀 나머지가 리다이렉션이다(따옴표로 묶은 `>`는 인자다)
-  let k = 0;
-  const redirects = c.argv.flatMap((w) => {
-    const rest = w.startsWith(args[k] ?? '\0') ? w.slice(args[k].length) : null;
-    if (rest === null || !/^$|^&?[<>]/.test(rest)) return [w];
-    k++;
-    return rest ? [rest] : []; // 인자에 붙은 리다이렉션(`a>out`)
-  });
-  const redirected = redirects.some((w, i) =>
-    [...w.matchAll(REDIRECT)].some(
-      ([, op, to]) => op.includes('>') && hit(to || (redirects[i + 1] ?? '')),
-    ),
-  );
   const others = /^curl$/i.test(commandName(args[0] ?? '')) ? curlOthers(args) : args;
   return (
-    redirected ||
+    writeTargets(c).some(hit) ||
     inSedProgram(args, file) ||
     (args.length > 0 && !readsOnly(args) && others.some(hit))
   );
@@ -228,6 +233,8 @@ interface Post {
   other?: string;
 }
 const deny = (other: string): Post => ({ texts: [], files: [], other });
+/** 쓰는 요청이지만 댓글은 아니다. 표식이 명령에 보일 때만 막는다 */
+const CLEAR: Post = { texts: [], files: [] };
 
 /** 명령에 적히지 않은 인자가 더해지는가: PowerShell의 펼치기, xargs(분석기는 xargs를 벗긴다) */
 const hiddenArgs = (args: readonly string[], o: Call): string | undefined =>
@@ -252,9 +259,19 @@ export function createsDraft(args: readonly string[]): boolean {
   return a.flags.includes('--help') || (values.length > 0 && values.every(Boolean));
 }
 
-/** `gh`의 하위 명령 두 낱말. 앞뒤의 `-R <리포>`는 건너뛴다 */
-export const ghWords = (args: readonly string[]): string[] =>
-  readArgs(args, GH_REPO).rest.slice(0, 2);
+/**
+ * `gh`의 하위 명령 두 낱말. gh(cobra)는 하위 명령보다 앞에 온 옵션을 값과 함께 건너뛴다(`gh -R o/r pr --body x comment`):
+ * `=`가 없는 `--이름`과 한 글자 옵션은 다음 인자를 값으로 본다
+ */
+export function ghWords(args: readonly string[]): string[] {
+  const words: string[] = [];
+  for (let i = 0; i < args.length && words.length < 2; i++) {
+    const x = args[i];
+    if (!x.startsWith('-')) words.push(x);
+    else if (/^(--[^=]+|-[^-])$/.test(x)) i++;
+  }
+  return words;
+}
 
 function ghPost(args: string[], o: Call): Post | null {
   const [g1, g2] = ghWords(args);
@@ -291,16 +308,21 @@ function ghApiPost(args: string[], o: Call): Post | null {
   const fields = of('-f', '--raw-field', '-F', '--field');
   const input = of('--input').length > 0;
   const writes = method ? !/^(GET|HEAD)$/.test(method) : fields.length > 0 || input;
-  if (to === 'other' || !(writes || hidden)) return null;
+  if (!(writes || hidden)) return null;
   const key = (f: string) => f.split('=')[0];
   const loose = hidden !== undefined || input || fields.some((f) => isDynamic(key(f), o));
-  if (to === 'graphql') {
-    const queries = a.opts.filter(
-      ([n, v]) => /^(-f|-F|--(raw-)?field)$/.test(n) && key(v) === 'query',
-    );
+  // 댓글일 수 있는 주소면 본문을 보낼 때만 막는다
+  const body = loose || fields.some((f) => /^body/.test(key(f)));
+  if (to === 'comment' || (to === 'maybe' && body))
+    return deny(hidden ?? 'gh api로 댓글을 쓰는 요청');
+  const queries = a.opts.filter(
+    ([n, v]) => /^(-f|-F|--(raw-)?field)$/.test(n) && key(v) === 'query',
+  );
+  if (to === 'graphql' || queries.length) {
     const safe = queries.every(([n, v]) => {
       const text = v.slice(v.indexOf('=') + 1);
-      if (!text.startsWith('@') || !/^(-F|--field)$/.test(n)) return writesNoComment(text);
+      if (!text.startsWith('@') || !/^(-F|--field)$/.test(n))
+        return !hasCmdVar(text, o) && writesNoComment(text);
       const read = readBody(text.slice(1), o);
       return 'text' in read && writesNoComment(read.text);
     });
@@ -308,10 +330,7 @@ function ghApiPost(args: string[], o: Call): Post | null {
       ? null
       : deny(hidden ?? 'GraphQL 질의를 읽지 못했거나 댓글을 쓴다');
   }
-  // 댓글일 수 있는 주소면 본문을 보낼 때만 막는다
-  return to === 'comment' || loose || fields.some((f) => /^body/.test(key(f)))
-    ? deny(hidden ?? 'gh api로 댓글을 쓰는 요청')
-    : null;
+  return CLEAR;
 }
 
 /** 댓글을 쓰지 않는 GraphQL 질의인가. 질의가 선언하지 않은 `$이름`은 셸의 변수다 */
@@ -334,6 +353,8 @@ const CURL_VALUED = [
 const CURL_READS =
   /^(-[#046AbcDfgGHiIjkLmnNoOqrRsSuUvwxX]|--(compressed|connect-timeout|fail|get|head|header|include|location|max-time|output|remote-name|request|retry|retry-delay|show-error|silent|url|user|user-agent|verbose|write-out))$/;
 const CURL_DATA = /^(-d|--data(-ascii|-binary|-raw|-urlencode)?)$/;
+/** 본문을 보내는 다른 옵션. 셋 어디에도 없는 옵션은 요청의 경로를 바꿀 수 있다(`--request-target`) */
+const CURL_SENDS = /^(-F|-T|--json|--form|--form-string|--upload-file)$/;
 
 /** curl로 GitHub에 쓰는 요청. 읽는 요청으로 확인되지 않으면 막는다 */
 function curlPost(args: string[], o: Call): Post | null {
@@ -342,9 +363,14 @@ function curlPost(args: string[], o: Call): Post | null {
   const hidden = hiddenArgs(args, o);
   const names = [...a.flags, ...a.opts.map(([n]) => n)];
   const methods = of('-X', '--request');
+  // `--` 뒤는 모두 주소다. readArgs는 옵션으로 읽는다
+  const odd =
+    args.includes('--') ||
+    names.some((n) => ![CURL_READS, CURL_DATA, CURL_SENDS].some((known) => known.test(n)));
   const get = methods.length > 0 || a.flags.includes('-G') || a.flags.includes('--get');
   if (
     !hidden &&
+    !odd &&
     methods.every((m) => /^(GET|HEAD)$/i.test(m)) &&
     names.every((n) => CURL_READS.test(n) || (get && CURL_DATA.test(n)))
   )
@@ -353,13 +379,18 @@ function curlPost(args: string[], o: Call): Post | null {
   const toComment = urls.some((u) => {
     // curl도 주소의 `{a,b}`와 `[a-b]`를 펼친다
     const inserted = (x: string) => isDynamic(x, o) || /\{|\[/.test(x);
-    const host = u.replace(/^\w+:\/\//, '').split(/[/?#]/)[0];
+    const host = u
+      .replace(/^\w+:\/\//, '')
+      .split(/[/?#]/)[0]
+      .replace(/^.*@/s, '');
     if (/^(localhost|127\.0\.0\.1|\[::1\])(:|$)/i.test(host)) return false;
-    return (/github|%/i.test(host) || inserted(host)) && target(u, inserted(u)) !== 'other';
+    return (
+      (/github|%/i.test(host) || inserted(host)) && (odd || target(u, inserted(u)) !== 'other')
+    );
   });
   // 주소가 글에 없다(설정 파일, PowerShell의 `(명령)`)
   const unknown = of('-K', '--config').length > 0 || (!urls.length && a.opts.length > 0);
-  return hidden || toComment || unknown ? deny(hidden ?? 'curl로 GitHub에 쓰는 요청') : null;
+  return hidden || toComment || unknown ? deny(hidden ?? 'curl로 GitHub에 쓰는 요청') : CLEAR;
 }
 
 /** 본문 파일의 내용. 정할 수 없으면 이유 */
@@ -372,7 +403,8 @@ function readBody(file: string, o: Call): { text: string } | { why: string } {
   const base = file.split(/[\\/]/).pop()!;
   for (const c of o.commands) {
     const args = c.args ?? c.argv;
-    if ((args.length && !readsOnly(args)) || mayWrite(c, base, o.commands))
+    const writes = mayWrite(c, base, o.commands) || writeTargets(c).some((t) => isDynamic(t, o));
+    if (writes || (args.length && !readsOnly(args)))
       return { why: `같은 호출에 파일을 바꿀 수 있는 명령이 있다: ${args[0] ?? '>'}` };
   }
   try {
