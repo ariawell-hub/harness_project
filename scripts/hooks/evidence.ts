@@ -213,8 +213,8 @@ export const ledgerFileRule = (abs: string): Problem | null =>
 // 통과시킬 꼴을 정하고 나머지를 막는다. 셸·curl·JSON이 본문을 바꾸는 길은 다 알 수 없다
 
 /**
- * 요청 주소가 가리키는 것. maybe: 셸이나 curl이 넣는 부분이 있어 댓글일 수 있다. 끝이 다른 자원의 이름이면
- * (`…/$N/labels`) 댓글이 아니다
+ * 요청 주소가 가리키는 것. maybe: 셸이나 curl이 넣는 부분이 있어 댓글일 수 있다. 다른 자원의 이름이
+ * 있으면(`…/$N/labels`, `…/git/refs/$B`) 댓글이 아니다
  */
 function target(url: string, dynamic: boolean): 'comment' | 'graphql' | 'maybe' | 'other' {
   const p = url
@@ -222,7 +222,9 @@ function target(url: string, dynamic: boolean): 'comment' | 'graphql' | 'maybe' 
     .replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
   if (/(?:^|\/)graphql\/*$/i.test(p)) return 'graphql';
   if (/(?:^|\/)issues\/.*comments/i.test(p)) return 'comment';
-  return dynamic && !/\/(?!comments\b)[a-z][a-z-]*\/?$/.test(p) ? 'maybe' : 'other';
+  const other =
+    /\/(?!comments\b)[a-z][a-z-]*\/?$|\/(actions|branches|commits|contents|git|pulls|releases|statuses)\//;
+  return dynamic && !other.test(p) ? 'maybe' : 'other';
 }
 
 /** 댓글을 쓰는 명령의 본문 */
@@ -236,13 +238,28 @@ const deny = (other: string): Post => ({ texts: [], files: [], other });
 /** 쓰는 요청이지만 댓글은 아니다. 표식이 명령에 보일 때만 막는다 */
 const CLEAR: Post = { texts: [], files: [] };
 
-/** 명령에 적히지 않은 인자가 더해지는가: PowerShell의 펼치기, xargs(분석기는 xargs를 벗긴다) */
-const hiddenArgs = (args: readonly string[], o: Call): string | undefined =>
-  args.some((x) => isSplat(x, o))
-    ? '펼친 인자'
-    : /\bxargs\b/.test(o.command)
-      ? 'xargs가 넣는 인자'
-      : undefined;
+/** xargs부터 그 명령의 끝까지. 따옴표로 묶거나 이스케이프한 구분 글자(`-d ';'`)는 지난다 */
+const XARGS = /\bxargs\b(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|[^'"\\|;&\n])*/g;
+
+/**
+ * 글에 없는 인자가 더해지는가: PowerShell의 펼치기, xargs(분석기는 xargs를 벗긴다), 옵션이 될 수 있는 변수.
+ * 변수로 시작하는 인자(rest: 옵션이 아닌 인자)는 따옴표로 묶은 하나뿐일 때만 주소나 번호로 본다
+ */
+function hiddenArgs(
+  args: readonly string[],
+  a: Args,
+  rest: readonly string[],
+  o: Call,
+): string | undefined {
+  if (args.some((x) => isSplat(x, o))) return '펼친 인자';
+  if ((o.command.match(XARGS) ?? []).some((x) => /\b(gh|curl)\b/i.test(x)))
+    return 'xargs가 넣는 인자';
+  const quoted = (x: string) => o.command.includes(`"${x.replace(/…[)`].*$/s, '')}`);
+  const loose =
+    [...a.flags, ...a.opts.map(([n]) => n)].find((n) => isDynamic(n, o)) ??
+    rest.find((x) => /^[$`{%!]/.test(x) && isDynamic(x, o) && (rest.length > 1 || !quoted(x)));
+  return loose && `옵션이 될 수 있는 변수: ${loose}`;
+}
 
 const GH_REPO = ['-R', '--repo'];
 
@@ -289,7 +306,7 @@ function ghPost(args: string[], o: Call): Post | null {
     ['-e', '--editor', '-w', '--web', '--edit-last', '--delete-last'].includes(f),
   );
   const none = g2 === 'comment' && !texts.length && !files.length ? '본문이 없다' : undefined;
-  return { texts, files, other: hiddenArgs(args, o) ?? other ?? none };
+  return { texts, files, other: hiddenArgs(args, a, a.rest.slice(2), o) ?? other ?? none };
 }
 
 const GH_API_VALUED = (
@@ -301,7 +318,7 @@ const GH_API_VALUED = (
 function ghApiPost(args: string[], o: Call): Post | null {
   const a = readArgs(args, GH_API_VALUED);
   const of = (...names: string[]) => a.opts.filter(([n]) => names.includes(n)).map(([, v]) => v);
-  const hidden = hiddenArgs(args, o);
+  const hidden = hiddenArgs(args, a, a.rest.slice(1), o);
   const url = a.rest[1] ?? '';
   const to = target(url, isDynamic(url, o) || (!url && hidden !== undefined));
   const method = of('-X', '--method').at(-1)?.toUpperCase();
@@ -311,9 +328,9 @@ function ghApiPost(args: string[], o: Call): Post | null {
   if (!(writes || hidden)) return null;
   const key = (f: string) => f.split('=')[0];
   const loose = hidden !== undefined || input || fields.some((f) => isDynamic(key(f), o));
-  // 댓글일 수 있는 주소면 본문을 보낼 때만 막는다
+  // 댓글일 수 있는 주소면 본문을 보내거나 지울 때만 막는다
   const body = loose || fields.some((f) => /^body/.test(key(f)));
-  if (to === 'comment' || (to === 'maybe' && body))
+  if (to === 'comment' || (to === 'maybe' && (body || method === 'DELETE')))
     return deny(hidden ?? 'gh api로 댓글을 쓰는 요청');
   const queries = a.opts.filter(
     ([n, v]) => /^(-f|-F|--(raw-)?field)$/.test(n) && key(v) === 'query',
@@ -360,13 +377,13 @@ const CURL_SENDS = /^(-F|-T|--json|--form|--form-string|--upload-file)$/;
 function curlPost(args: string[], o: Call): Post | null {
   const a = readArgs(args, CURL_VALUED);
   const of = (...names: string[]) => a.opts.filter(([n]) => names.includes(n)).map(([, v]) => v);
-  const hidden = hiddenArgs(args, o);
+  const hidden = hiddenArgs(args, a, a.rest, o);
   const names = [...a.flags, ...a.opts.map(([n]) => n)];
   const methods = of('-X', '--request');
   // `--` 뒤는 모두 주소다. readArgs는 옵션으로 읽는다
-  const odd =
-    args.includes('--') ||
-    names.some((n) => ![CURL_READS, CURL_DATA, CURL_SENDS].some((known) => known.test(n)));
+  const odd = args.includes('--')
+    ? '--'
+    : names.find((n) => ![CURL_READS, CURL_DATA, CURL_SENDS].some((known) => known.test(n)));
   const get = methods.length > 0 || a.flags.includes('-G') || a.flags.includes('--get');
   if (
     !hidden &&
@@ -377,20 +394,21 @@ function curlPost(args: string[], o: Call): Post | null {
     return null;
   const urls = [...a.rest, ...of('--url')];
   const toComment = urls.some((u) => {
-    // curl도 주소의 `{a,b}`와 `[a-b]`를 펼친다
+    // curl도 주소의 `{a,b}`와 `[a-b]`를 펼치고, 스킴 뒤의 슬래시는 몇 개든 받는다
     const inserted = (x: string) => isDynamic(x, o) || /\{|\[/.test(x);
     const host = u
-      .replace(/^\w+:\/\//, '')
+      .replace(/^\w+:\/+/, '')
       .split(/[/?#]/)[0]
       .replace(/^.*@/s, '');
     if (/^(localhost|127\.0\.0\.1|\[::1\])(:|$)/i.test(host)) return false;
-    return (
-      (/github|%/i.test(host) || inserted(host)) && (odd || target(u, inserted(u)) !== 'other')
-    );
+    const to = target(u, inserted(u));
+    const api = /^api\.github\.|%/i.test(host) || inserted(host);
+    return to === 'comment' || (api && (odd !== undefined || to !== 'other'));
   });
   // 주소가 글에 없다(설정 파일, PowerShell의 `(명령)`)
   const unknown = of('-K', '--config').length > 0 || (!urls.length && a.opts.length > 0);
-  return hidden || toComment || unknown ? deny(hidden ?? 'curl로 GitHub에 쓰는 요청') : CLEAR;
+  if (!hidden && !toComment && !unknown) return CLEAR;
+  return deny(hidden ?? (odd ? `확인하지 못한 curl 옵션: ${odd}` : 'curl로 GitHub에 쓰는 요청'));
 }
 
 /** 본문 파일의 내용. 정할 수 없으면 이유 */

@@ -182,7 +182,7 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
     - 그래서 뒤처진 사이 main이 PR 파일을 바꿨으면, 승인을 요청하기 전에 `origin/main`을 병합해 둔다. 승인 전의 이 갱신은 갱신 차례를 잡지 않는다(아래 "갱신 차례").
     - 승인 뒤 막혔으면 제작자에게 먼저 알리고 `node scripts/harness.ts pr-ready --undo`로 승인 요청을 거둔 뒤 갱신하고(`check`·push), `pr-ready`로 다시 승인을 요청한다. 이미 승인받은 PR이므로 갱신 차례는 쥔 채 한다.
   - 이 PR에 반영해야 하는 제작자 작업(App ID 같은 설정값)을 먼저 받아 반영했다.
-  - `pr-ready`는 완료 처리, 커밋하지 않은 변경, push 여부, main과의 충돌을 확인한다. 하나라도 안 되면 이유를 출력하고 PR은 그대로 둔다. 통과하면 초안을 해제하고 worktree에 승인 요청 표시(그때의 HEAD)를 남긴다.
+  - `pr-ready`는 완료 처리, 커밋하지 않은 변경, push 여부, main과의 충돌, 메인 체크아웃의 판정 방식(`ci.reviewMode`)이 원격 main과 같은지를 확인한다. 하나라도 안 되면 이유를 출력하고 PR은 그대로 둔다. 통과하면 초안을 해제하고 worktree에 승인 요청 표시(그때의 HEAD)를 남긴다.
   - L1 훅이 순서를 지키게 한다: `gh pr ready` 직접 실행, 위험도 높음 계획의 초안 아닌 `gh pr create`, 승인 요청 표시가 있는 브랜치에 새 커밋을 올리는 push를 막는다. PR의 변경은 그대로 두고 `origin/main`만 병합한 push는 PR이 바꾼 파일을 main이 건드리지 않았으면 막지 않는다. 그사이 main이 PR 파일을 바꿨으면 막으므로 아래 `pr-ready --undo` 절차를 밟는다.
   - 승인 요청 뒤에 꼭 커밋을 올려야 하면 제작자에게 먼저 알리고 `node scripts/harness.ts pr-ready --undo`로 초안으로 되돌린 뒤 push한다. 끝나면 `pr-ready`로 다시 요청한다.
 - **운영 단계의 보호 경로 PR**: `harness.config.json`의 `stage`가 `operation`이면(이 리포는 2026-11-18부터) 보호 경로(`protectedPaths`)를 하나라도 바꾼 PR은 계획의 `risk`와 무관하게 위험도 높음이고 제작자 승인 대상이다.
