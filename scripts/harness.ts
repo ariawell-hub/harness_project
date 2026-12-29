@@ -120,8 +120,9 @@ const HELP = `하네스 명령 (node scripts/harness.ts <명령>)
   complete-step                            계획 전용 커밋(현재 worktree의 step 완료 처리)
   pr-ready [--undo]                        승인 요청 전 조건 확인 뒤 PR 초안 해제(--undo: 초안으로 되돌림)
   pre-review --worktree <경로> [--reviewer claude|codex] [--timeout-min <분>] [--probe-only]
-                                           main 체크아웃에서: push 전에 그 worktree HEAD를 CI와 같은 판정(기본 Codex)으로
-                                           로컬에서 먼저 본다(참고. 0 차단 지적 없음, 1 있음, 2 판정 못 함, 절차서 5절)
+                                           main 체크아웃에서: push 전에 그 worktree HEAD를 CI와 같은 판정으로 로컬에서 먼저
+                                           본다(0 차단 지적 없음, 1 있음, 2 판정 못 함, 절차서 5절). 설정 ci.reviewMode가 ci면
+                                           참고이고, local이면 로컬 원장에 남아 병합 판단에 쓰인다
   pr-state [--pr <번호>]                   PR의 필수 체크를 출처와 함께 보이고 분류한다(읽기만. 번호가 없으면 현재 브랜치의 PR)
   update-turn [--release | --status]       뒤처진 PR의 갱신 차례를 잡는다(worktree 안, 절차서 5절. --release: 푼다,
                                            --status: 지금 차례만 본다)

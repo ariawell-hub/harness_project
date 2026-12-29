@@ -134,17 +134,21 @@ export function toEvidence(raw: unknown): Evidence | null {
     : null;
 }
 
+/** 등록한 뒤 바뀌지 않는 지적의 값 */
+const FIXED_KEYS = ['id', 'reviewer', 'severity', 'file', 'line', 'title', 'round'] as const;
+
 /**
  * to가 from에서 이어진 원장인가(같아도 참). 라운드는 뒤에만 붙고 라운드의 id는 직전 원장과 그 판정의 해시이므로, 앞쪽
- * 라운드가 모두 같으면 같은 판정을 거친 것이다. 지적은 견주지 않는다: 상태와 근거는 뒤 라운드에서 바뀌어 따로 판정한 것과
- * 가려지지 않는다. 라운드가 같은데 내용이 다르면 이어진 것이 아니다
+ * 라운드가 모두 같으면 같은 판정을 거친 것이다. 앞선 지적은 바뀌지 않는 값 그대로 남아 있어야 한다(손으로 고친 증거에서
+ * 열린 지적이 사라지지 않게). 라운드가 같은데 내용이 다르면 이어진 것이 아니다
  */
 export function continues(from: Ledger, to: Ledger): boolean {
   const n = from.rounds.length;
   if (n === to.rounds.length) return JSON.stringify(from) === JSON.stringify(to);
   return (
     from.promptBase === to.promptBase &&
-    JSON.stringify(from.rounds) === JSON.stringify(to.rounds.slice(0, n))
+    JSON.stringify(from.rounds) === JSON.stringify(to.rounds.slice(0, n)) &&
+    from.findings.every((a) => to.findings.some((b) => FIXED_KEYS.every((k) => a[k] === b[k])))
   );
 }
 
@@ -312,7 +316,7 @@ export function applyLocalRound(
   // 바뀐 파일을 모르면 지적한 파일이 모두 바뀐 것으로 본다: 상태도 원장도 새 지적을 동결하지 않는다(ci의 원장은 모두 동결한다)
   const changed =
     o.changed === null
-      ? o.verdict.findings.map((f) => f.file)
+      ? [...o.verdict.findings, ...ledger.findings].map((f) => f.file)
       : planOnly
         ? [...o.changed, ...o.outside]
         : o.changed;

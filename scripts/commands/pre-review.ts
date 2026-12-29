@@ -710,7 +710,7 @@ async function run(
       say(`해당 없음 — 위험도 ${r.risk}에서 ${NAME[o.reviewer]} 검증자는 돌지 않는다`);
       say(`이유: ${r.reasons.join('; ')}`);
       // 로컬 원장에 다른 검증자의 지적이 열려 있으면 알린다(ci의 원장은 아직 읽지 않았다)
-      const st = ledger ? ledgerStatus(ledger) : null;
+      const st = ledger && !o.probeOnly ? ledgerStatus(ledger) : null;
       if (st?.state === 'failure') say(`로컬 원장 — ${st.description}`);
       return { code: st?.state === 'failure' ? 1 : 0, lines };
     }

@@ -244,6 +244,8 @@ const absorbs = (e: Entry, severity: Severity, evidenceHash: string) =>
  * - 범위 밖: main 병합으로만 바뀐 파일(outsideSinceLastRound)의 새 P1은 재현됐어도 deferred다(Issue #262). P0은 그대로 받는다
  * - resolutions: 자기 지적의 fixed·rejected·open만 반영한다. 남의 P0에 대한 rejected는 동의로 기록한다
  * - accepted(제작자 승인)와 parked(구현 대기)인 지적은 deferred처럼 판정으로 바뀌지 않는다
+ * - 로컬 원장(local)에서만: 미룬 P1이 바뀐 파일에 그대로 있다고 판정하면(다시 지적하거나 resolutions로 open) 연다. 판정은
+ *   수정 요청인데 원장에 열린 지적이 없어, 다음 판정이 답하지 않고 승인하면 통과하는 일을 막는다
  * - 계획 전용 판정(planOnly)에서 새로 등록하는 지적에는 planRound를 적는다. 등록 상태를 정하는 규칙은 같다
  * - 닫힌 지적이 다시 열리면 openedAt을 지운다(게시 시각을 다시 확인해야 승인을 받을 수 있다)
  */
@@ -261,9 +263,14 @@ export function applyVerdict(l: Ledger, o: ApplyOptions): Ledger {
 
   for (const r of o.verdict.resolutions) {
     const e = out.findings.find((x) => x.id === r.id);
-    if (!e || e.status === 'deferred' || e.status === 'accepted' || e.status === 'parked') continue;
+    if (!e || e.status === 'accepted' || e.status === 'parked') continue;
     const own = e.reviewer === o.reviewer;
     const note = oneLine(r.note, LIMITS.note);
+    if (e.status === 'deferred') {
+      if (o.local && own && e.severity === 'P1' && r.status === 'open' && changed.has(e.file))
+        Object.assign(e, { status: 'open', note });
+      continue;
+    }
     if (e.severity === 'P0' && r.status === 'rejected') {
       if (!e.rejectedBy.includes(o.reviewer)) e.rejectedBy.push(o.reviewer);
       if (REVIEWERS.every((x) => e.rejectedBy.includes(x))) e.status = 'rejected';
@@ -304,8 +311,7 @@ export function applyVerdict(l: Ledger, o: ApplyOptions): Ledger {
         dup.evidenceHash = evidenceHash;
         dup.rejectedBy = [];
       }
-      // 닫힌 지적을 낸 검증자가 같은 지적을 다시 냈다: 회귀로 보고 다시 연다. deferred·accepted·parked는 그대로 둔다.
-      // 로컬 원장에서는 미룬 P1도 이번에 미룰 이유가 없으면(바뀐 파일이다) 연다: 판정은 수정 요청인데 원장에는 남지 않는 일이 없게 한다
+      // 닫힌 지적을 낸 검증자가 같은 지적을 다시 냈다: 회귀로 보고 다시 연다. deferred·accepted·parked는 그대로 둔다
       const due = o.local && dup.status === 'deferred' && status === 'open';
       if (dup.status === 'fixed' || dup.status === 'rejected' || due) {
         dup.status = 'open';

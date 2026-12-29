@@ -2246,6 +2246,7 @@ test('pre-review(local): 한 검증자가 기각하자고 한 P0은 다른 검�
     // 다른 검증자의 지적이 열려 있으면 리뷰가 끝난 것으로 보이지 않게 한다
     assert.match(named.lines.join('\n'), /로컬 원장 — 열린 차단 지적 1건: F1/);
     assert.equal(named.code, 1);
+    assert.equal((await s.run({}, { reviewer: 'claude', probeOnly: true })).code, 0);
   } finally {
     s.fx.cleanup();
   }

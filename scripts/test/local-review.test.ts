@@ -631,6 +631,28 @@ test('continues: 라운드를 뒤에 더한 원장만 이어진 것이다. 앞�
     assert.ok(!continues(two, add(theirs, { headSha: H('4') })));
     assert.ok(continues(theirs, add(theirs, { headSha: H('4') })));
   }
+  // 라운드는 이어지는데 앞선 지적이 빠졌거나 다른 지적으로 바뀌었다. 뒤 라운드에서 바뀔 수 있는 값은 달라도 된다
+  const later = (over: Partial<Entry>) => ({
+    ...two,
+    findings: two.findings.map((e) => ({ ...e, ...over })),
+  });
+  assert.ok(!continues(one, { ...two, findings: [] }), '앞선 지적이 없다');
+  for (const over of [
+    { id: 'F2' },
+    { reviewer: 'claude' },
+    { severity: 'P2' },
+    { file: 'src/other.ts' },
+    { line: 2 },
+    { title: '다른 지적' },
+    { round: 2 },
+  ] as Partial<Entry>[])
+    assert.ok(!continues(one, later(over)), JSON.stringify(over));
+  assert.ok(
+    continues(
+      one,
+      later({ status: 'fixed', note: '고침', evidenceHash: ROUND_ID, rejectedBy: [] }),
+    ),
+  );
   const closed = {
     ...one,
     findings: one.findings.map((e) => ({ ...e, status: 'fixed' as const })),
@@ -660,22 +682,44 @@ test('applyLocalRound: 미룬 P1을 바뀐 파일에서 다시 지적하면 연�
     // 다음 판정이 승인이어도 답하지 않은 지적은 남는다
     assert.deepEqual(of(step(back.evidence, verdict())), [['F1', 'P1', 'open']]);
   }
-  // P2는 바뀐 파일에서 다시 내도 미룬다
+  // 다시 지적하지 않고 앞선 지적이 그대로라고 답해도 같다. 미룰 자리이거나, 고쳤다고 하거나, 남의 지적이면 열지 않는다
+  const frozen1 = step(first, verdict([p1]));
+  const say = (status: Resolution['status'], over: Partial<LocalRound>, r = {}) =>
+    applyLocalRound(
+      frozen1,
+      round(verdict([], [{ id: 'F1', status, note: '확인했다' }]), { changed: [], ...over }, r),
+    ).evidence.ledger.findings.map((x) => [x.status, x.note]);
+  for (const over of [{ changed: ['src/a.ts'] }, { changed: null }])
+    assert.deepEqual(say('open', over), [['open', '확인했다']]);
+  const stays = [['deferred', frozen1.ledger.findings[0].note]];
+  assert.deepEqual(say('open', { changed: ['src/b.ts'] }), stays);
+  assert.deepEqual(say('open', { outside: ['src/a.ts'] }), stays);
+  assert.deepEqual(say('fixed', { changed: ['src/a.ts'] }), stays);
+  assert.deepEqual(say('open', { changed: ['src/a.ts'] }, { reviewer: 'claude' }), stays);
+  // P2는 바뀐 파일에서 다시 내거나 그대로라고 답해도 미룬다
   const minor = step(first, verdict([{ ...p1, severity: 'P2' }]));
   assert.deepEqual(
     of(step(minor, verdict([{ ...p1, severity: 'P2' }]), { changed: ['src/a.ts'] })),
     [['F1', 'P2', 'deferred']],
   );
-  const ci = (l: Ledger, changed: string[]) =>
+  assert.deepEqual(
+    of(
+      step(minor, verdict([], [{ id: 'F1', status: 'open', note: '' }]), { changed: ['src/a.ts'] }),
+    ),
+    [['F1', 'P2', 'deferred']],
+  );
+  const ci = (l: Ledger, changed: string[], v = verdict([p1])) =>
     applyVerdict(l, {
       reviewer: 'codex',
-      verdict: verdict([p1]),
+      verdict: v,
       headSha: H('1'),
       changedSinceLastRound: changed,
     });
   const frozen = ci(first.ledger, []);
   assert.equal(frozen.findings[0].status, 'deferred');
   assert.equal(ci(frozen, ['src/a.ts']).findings[0].status, 'deferred');
+  const open = verdict([], [{ id: 'F1', status: 'open', note: '' }]);
+  assert.equal(ci(frozen, ['src/a.ts'], open).findings[0].status, 'deferred');
 });
 
 test('applyLocalRound: 2라운드에 바뀐 파일을 모르면 새 P1을 동결하지 않는다. 다음 판정이 승인이어도 원장이 막는다', () => {
