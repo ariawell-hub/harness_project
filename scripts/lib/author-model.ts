@@ -185,9 +185,9 @@ function lastCommitAt(cwd: string): number {
 const SCISSORS = /^.+ -{24} >8 -{24}$/m;
 
 /**
- * 커밋 메시지 파일에 작성 모델 트레일러를 넣는다(commit-msg 훅). 이미 있으면(amend, cherry-pick) 가장 높은 등급의 값으로
- * 바꾼다. 어느 줄이 트레일러인지는 git이 정한다(본문에 적은 예시는 트레일러가 아니다). 자동으로 병합된 커밋과 내용이 없는
- * 메시지(git이 커밋을 취소한다)는 건드리지 않는다
+ * 커밋 메시지 파일에 작성 모델 트레일러를 넣는다(commit-msg 훅). 이미 있으면(amend, cherry-pick) 더 높은 등급의 값일
+ * 때만 더한다. 어느 줄이 트레일러인지는 git이 정한다(본문에 적은 예시는 트레일러가 아니다). 자동으로 병합된 커밋과 내용이
+ * 없는 메시지(git이 커밋을 취소한다)는 건드리지 않는다
  */
 export function stampAuthor(o: {
   file: string;
@@ -217,7 +217,8 @@ export function stampAuthor(o: {
   const now = sessionAuthors({ env: o.env, home: o.home, since: lastCommitAt(o.cwd) });
   const author = highestAuthor([...old, ...amended, ...now], o.levels) ?? UNKNOWN;
   const trailer = `${TRAILER}: ${authorText(author)}`;
-  trailers('--in-place', '--if-exists', 'replace', '--trailer', trailer);
+  // 있던 줄을 지우는 replace는 쓰지 않는다: git은 키의 앞부분만 같아도(`Harness:`) 같은 트레일러로 보고 지운다
+  trailers('--in-place', '--if-exists', 'addIfDifferent', '--trailer', trailer);
 }
 
 const HOOK_MARK = 'harness-author-hook';

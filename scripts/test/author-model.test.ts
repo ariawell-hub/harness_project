@@ -151,7 +151,7 @@ function repo() {
   return { root, h, stamp, future };
 }
 
-test('stampAuthor: 다른 트레일러와 한 묶음으로 넣고, 가장 높은 등급의 값만 남긴다', () => {
+test('stampAuthor: 다른 트레일러와 한 묶음으로 넣고, 지금 세션에서는 가장 높은 등급의 값만 적는다', () => {
   const r = repo();
   const text = r.stamp('제목\n\n본문\n---\n구분선 뒤\n\nCo-Authored-By: x <x@example.invalid>\n');
   assert.equal(
@@ -167,7 +167,7 @@ test('stampAuthor: 다른 트레일러와 한 묶음으로 넣고, 가장 높은
   assert.ok(!r.stamp('제목\n').includes(SECRET));
 });
 
-test('stampAuthor: 이미 있으면(amend) 둘 중 높은 등급의 값 하나만 남긴다', () => {
+test('stampAuthor: 이미 있으면(amend) 더 높은 등급의 값만 더하고, 있던 줄은 지우지 않는다', () => {
   const r = repo();
   const after = (old: string) =>
     r
@@ -177,13 +177,16 @@ test('stampAuthor: 이미 있으면(amend) 둘 중 높은 등급의 값 하나�
   assert.deepEqual(after('claude-opus-5-6/max'), ['Harness-Author: claude-opus-5-6/max']);
   assert.deepEqual(after('claude-haiku-5-5/low'), ['Harness-Author: claude-haiku-5-5/low']);
   // 모르는 값은 top이라 base인 지금 값보다 높다
-  assert.deepEqual(after('unknown'), ['Harness-Author: unknown/unknown']);
+  assert.deepEqual(after('unknown/unknown'), ['Harness-Author: unknown/unknown']);
   // 같은 top이면 표에 없는 모델을 남긴다. 아는 모델만 남기면 표를 고치라는 알림이 사라진다
   r.h.main(
     reply(r.future, 'claude-opus-5-6', 'xhigh'),
     reply(r.future + 1, 'claude-next-9', 'max'),
   );
-  assert.deepEqual(after('claude-opus-5-6/xhigh'), ['Harness-Author: claude-next-9/max']);
+  assert.deepEqual(after('claude-opus-5-6/xhigh'), [
+    'Harness-Author: claude-opus-5-6/xhigh',
+    'Harness-Author: claude-next-9/max',
+  ]);
   assert.deepEqual(after('claude-opus-5-6/max'), ['Harness-Author: claude-opus-5-6/max']);
 });
 
@@ -194,8 +197,11 @@ test('stampAuthor: 본문에 적은 트레일러 예시는 지우지도, 작성�
   // git은 키의 대소문자를 가리지 않는다
   assert.equal(
     r.stamp('제목\n\nharness-author: claude-opus-5-6/max\n'),
-    '제목\n\nHarness-Author: claude-opus-5-6/max\n',
+    '제목\n\nharness-author: claude-opus-5-6/max\n',
   );
+  // 키의 앞부분이 같은 남의 트레일러도 그대로 둔다
+  const others = '제목\n\nHarness: x\nHarness-Author-Note: y\n';
+  assert.equal(r.stamp(others), `${others}Harness-Author: claude-opus-5-6/high\n`);
 });
 
 test('stampAuthor: 세션을 모르면 unknown을 넣고, 내용이 없는 메시지는 건드리지 않는다', () => {
