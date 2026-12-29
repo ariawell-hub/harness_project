@@ -801,7 +801,7 @@ async function run(
     mode: pm.mode,
     ledger,
     local: local
-      ? { file: ledgerFile, accepts, patch: patchId(pr, base), planHash: pm.hash }
+      ? { file: ledgerFile, seen: ledger, accepts, patch: patchId(pr, base), planHash: pm.hash }
       : null,
     stateDir,
     lines,
@@ -906,6 +906,8 @@ interface Shared {
 /** 로컬 판정 방식(ADR-0010)에서 판정을 원장에 남길 때 쓰는 값. ci 방식이면 없다 */
 interface LocalState {
   file: string;
+  /** 검증자에게 입력으로 준 원장 */
+  seen: Ledger | null;
   accepts: LocalAccept[];
   patch: string;
   planHash: string;
@@ -1347,6 +1349,7 @@ function finish(
       outside: c.round.outside,
       promptBase: c.promptBase,
       accepts: c.local.accepts,
+      seen: c.local.seen,
       review: {
         reviewer,
         mode: c.mode,

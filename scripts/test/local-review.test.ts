@@ -601,6 +601,12 @@ test('applyLocalRound: P0의 근거가 바뀌면 앞선 근거에 대한 기각 
   ]);
   const moved = step(start, verdict([{ ...p0, evidence: '다른 결함' }]));
   assert.deepEqual(f1(moved), [['F1', 'open', []]]);
+  // 판정하는 동안 다른 검증자가 근거를 바꿨으면, 옛 근거를 보고 낸 동의는 새 근거에 적용하지 않는다
+  const late = (seen: Ledger | null) =>
+    f1(applyLocalRound(moved, round(no, { changed: [], seen }, other)).evidence);
+  assert.deepEqual(late(start.ledger), [['F1', 'open', []]]);
+  assert.deepEqual(late(null), [['F1', 'open', []]]);
+  assert.deepEqual(late(moved.ledger), [['F1', 'open', ['claude']]]);
   const half = step(moved, no);
   assert.deepEqual(f1(half), [['F1', 'open', ['codex']]]);
   assert.deepEqual(f1(step(half, no, other)), [['F1', 'rejected', ['codex', 'claude']]]);
@@ -691,6 +697,10 @@ test('applyLocalRound: 미룬 P1을 바뀐 파일에서 다시 지적하면 연�
     ).evidence.ledger.findings.map((x) => [x.status, x.note]);
   for (const over of [{ changed: ['src/a.ts'] }, { changed: null }])
     assert.deepEqual(say('open', over), [['open', '확인했다']]);
+  // 원장은 파일 이름의 연속 공백을 줄여 적는다. 바뀐 파일은 git의 이름 그대로다
+  const spaced = step(first, verdict([{ ...p1, file: 'src/a  b.ts' }]));
+  const answer = verdict([], [{ id: 'F1', status: 'open', note: '' }]);
+  assert.deepEqual(of(step(spaced, answer, { changed: ['src/a  b.ts'] })), [['F1', 'P1', 'open']]);
   const stays = [['deferred', frozen1.ledger.findings[0].note]];
   assert.deepEqual(say('open', { changed: ['src/b.ts'] }), stays);
   assert.deepEqual(say('open', { outside: ['src/a.ts'] }), stays);

@@ -294,6 +294,8 @@ export interface LocalRound {
   promptBase: string;
   /** 인정된 제작자 승인 댓글. PR이 없으면 빈 배열 */
   accepts: readonly LocalAccept[];
+  /** 검증자가 보고 판정한 원장. 그사이 다른 검증자가 고친 지적에 낸 답은 버린다. 없으면 before의 원장을 본 것이다 */
+  seen?: Ledger | null;
   /** 증거에 적을 값. verdict는 이 함수가 정한다 */
   review: Omit<LocalReview, 'verdict'>;
 }
@@ -335,11 +337,18 @@ export function applyLocalRound(
   );
   // 승인이 철회돼 이번에 다시 열린 지적은 같은 판정으로 닫지 않는다
   const reopened = new Set(accepted.reopened);
+  // 판정하는 동안 근거가 바뀐 지적에 낸 답도 쓰지 않는다: 옛 근거를 보고 낸 P0의 기각 동의가 새 근거에 적용되지 않게 한다
+  const printOf = (l: Ledger | null, id: string) => {
+    const e = l?.findings.find((x) => x.id === id);
+    return e && fingerprint(e);
+  };
+  const seen = o.seen === undefined ? ledger : o.seen;
+  const current = (id: string) => printOf(seen, id) === printOf(ledger, id);
   ledger = applyVerdict(ledger, {
     reviewer,
     verdict: {
       ...o.verdict,
-      resolutions: o.verdict.resolutions.filter((r) => !reopened.has(r.id)),
+      resolutions: o.verdict.resolutions.filter((r) => !reopened.has(r.id) && current(r.id)),
     },
     headSha,
     changedSinceLastRound: changed,

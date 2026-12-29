@@ -267,7 +267,9 @@ export function applyVerdict(l: Ledger, o: ApplyOptions): Ledger {
     const own = e.reviewer === o.reviewer;
     const note = oneLine(r.note, LIMITS.note);
     if (e.status === 'deferred') {
-      if (o.local && own && e.severity === 'P1' && r.status === 'open' && changed.has(e.file))
+      // 원장의 파일 이름은 줄여 적은 것이라 바뀐 파일도 같은 모양으로 견준다
+      const touched = () => [...changed].some((f) => oneLine(f, LIMITS.file) === e.file);
+      if (o.local && own && e.severity === 'P1' && r.status === 'open' && touched())
         Object.assign(e, { status: 'open', note });
       continue;
     }

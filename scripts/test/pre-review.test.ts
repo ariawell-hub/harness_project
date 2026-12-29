@@ -2247,6 +2247,27 @@ test('pre-review(local): 한 검증자가 기각하자고 한 P0은 다른 검�
     assert.match(named.lines.join('\n'), /로컬 원장 — 열린 차단 지적 1건: F1/);
     assert.equal(named.code, 1);
     assert.equal((await s.run({}, { reviewer: 'claude', probeOnly: true })).code, 0);
+    // 한 실행에서 Claude가 자기 P0의 근거를 바꾸면, 앞선 근거를 보고 낸 Codex의 동의는 남지 않는다
+    e.ledger.findings = [
+      entry({
+        severity: 'P0',
+        reviewer: 'claude',
+        file: 'src/x.ts',
+        line: 3,
+        title: '가짜 차단 지적',
+        evidenceHash: ROUND_ID,
+        rejectedBy: ['claude'],
+      }),
+    ];
+    writeFileSync(file, JSON.stringify(e));
+    s.env.FAKE_CLAUDE_JUDGE = 'p0';
+    const moved = await s.run({}, both);
+    assert.equal(moved.code, 1, moved.lines.join('\n'));
+    assert.match(moved.lines.join('\n'), /리뷰어: claude, codex — /);
+    assert.deepEqual(agreed(), [['open', []]]);
+    s.env.FAKE_CLAUDE_JUDGE = 'rejected';
+    assert.equal((await s.run({}, both)).code, 0);
+    assert.deepEqual(agreed(), [['rejected', ['claude', 'codex']]]);
   } finally {
     s.fx.cleanup();
   }
