@@ -93,6 +93,7 @@ const STOP_LABEL: Record<StopName, string> = {
   once: '한 번 실행',
   locked: '다른 runner 실행 중',
   'agent-missing': '에이전트 없음',
+  'local-review': '로컬 판정 방식',
   error: '오류',
   other: '그 밖',
 };

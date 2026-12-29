@@ -33,6 +33,7 @@ export const STOP_REASONS = [
   'once',
   'locked',
   'agent-missing',
+  'local-review',
   'error',
 ] as const satisfies readonly StopReason[];
 const ALL_STOP_REASONS: Exclude<StopReason, (typeof STOP_REASONS)[number]> extends never

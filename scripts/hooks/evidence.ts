@@ -164,22 +164,32 @@ const named = (file: string): RegExp =>
 const REDIRECT = /(&>>?|>>|>\||>&|<>|>|<+)([^<>]*)/g;
 
 /** 이 명령이 그 파일을 쓸 수 있는가: 쓰기 리다이렉션의 대상이거나, 읽기만 하는 명령이 아닌데 인자에 그 이름이 있다 */
-function mayWrite(c: SimpleCommand, file: string): boolean {
+function mayWrite(c: SimpleCommand, file: string, commands: readonly SimpleCommand[]): boolean {
   const args = c.args ?? c.argv;
   const name = named(file);
+  // 같은 호출에서 그 이름을 담은 변수(`F=….json; mv x "$F"`)도 그 파일이다
+  const vars = commands
+    .flatMap((x) => Object.entries(x.assigns))
+    .flatMap(([v, value]) => (name.test(value) ? [new RegExp(`\\$(${v}\\b|\\{${v}\\b)`)] : []));
+  const hit = (w: string) => name.test(w) || vars.some((v) => v.test(w));
   // argv에서 셸이 넘기는 인자를 뺀 나머지가 리다이렉션이다(따옴표로 묶은 `>`는 인자다)
   let k = 0;
-  const redirects = c.argv.filter((w) => w !== args[k] || (k++, false));
+  const redirects = c.argv.flatMap((w) => {
+    const rest = w.startsWith(args[k] ?? '\0') ? w.slice(args[k].length) : null;
+    if (rest === null || !/^$|^&?[<>]/.test(rest)) return [w];
+    k++;
+    return rest ? [rest] : []; // 인자에 붙은 리다이렉션(`a>out`)
+  });
   const redirected = redirects.some((w, i) =>
     [...w.matchAll(REDIRECT)].some(
-      ([, op, to]) => op.includes('>') && name.test(to || (redirects[i + 1] ?? '')),
+      ([, op, to]) => op.includes('>') && hit(to || (redirects[i + 1] ?? '')),
     ),
   );
-  const others = /^curl$/i.test(commandName(args[0] ?? '')) ? curlOthers(args) : args.slice(1);
+  const others = /^curl$/i.test(commandName(args[0] ?? '')) ? curlOthers(args) : args;
   return (
     redirected ||
     inSedProgram(args, file) ||
-    (args.length > 0 && !readsOnly(args) && others.some((w) => name.test(w)))
+    (args.length > 0 && !readsOnly(args) && others.some(hit))
   );
 }
 
@@ -277,7 +287,8 @@ function ghPost(args: string[], o: Call): Post | null {
     return /^(POST|PATCH)$/.test(method) && COMMENT_PATH.test(endpoint)
       ? { ...post, to: 'comment', other: '본문이 없다' }
       : null;
-  if (/^\/?graphql$/.test(endpoint)) return { ...post, to: 'graphql' };
+  // 주소 전체를 줄 수도 있다(`https://api.github.com/graphql`)
+  if (/(?:^|\/)graphql\/?(?:\?|$)/i.test(endpoint)) return { ...post, to: 'graphql' };
   if (COMMENT_PATH.test(endpoint) || (isOpaque(endpoint) && !OTHER_PATH.test(endpoint)))
     return { ...post, to: 'comment' };
   return null;
@@ -295,10 +306,12 @@ function curlPost(args: string[], o: Call): Post | null {
   const a = readArgs(args, CURL_VALUED);
   const post: Post = { to: 'unknown', texts: [], files: [] };
   if (args.some((x) => isSplat(x, o))) post.other = '펼친 인자';
-  // `-G`는 자료를 주소에 붙여 읽는다
+  // `-G`는 자료를 주소에 붙여 읽는다. `--next`(`-:`)로 요청이 여럿이면 다른 요청이 쓸 수 있다
+  const many = a.flags.some((f) => f === '--next' || f === '-:');
   const reads = (n: string, v: string) => /^(-X|--request)$/.test(n) && /^(GET|HEAD)$/i.test(v);
-  if (a.flags.some((f) => f === '-G' || f === '--get') || a.opts.some(([n, v]) => reads(n, v)))
-    return null;
+  const get =
+    a.flags.some((f) => f === '-G' || f === '--get') || a.opts.some(([n, v]) => reads(n, v));
+  if (get && !many) return null;
   const urls = [...a.rest];
   for (const [name, value] of a.opts) {
     const put = (file: RegExp) => {
@@ -336,7 +349,7 @@ function readBody(file: string, o: Call): { text: string } | { why: string } {
   );
   if (!path.isAbsolute(name) && moves) return { why: `폴더를 옮긴 뒤의 상대 경로: ${file}` };
   // 같은 파일을 달리 적을 수 있다(`./a.md`, 절대 경로). 이름만 견준다
-  if (o.commands.some((c) => mayWrite(c, file.split(/[\\/]/).pop()!)))
+  if (o.commands.some((c) => mayWrite(c, file.split(/[\\/]/).pop()!, o.commands)))
     return { why: `같은 호출에서 쓰는 파일: ${file}` };
   try {
     const abs = path.resolve(o.cwd, name);
@@ -363,6 +376,8 @@ function commentRule(c: SimpleCommand, o: Call): Problem | null {
     ...(post.other ? [post.other] : []),
     ...post.texts.filter((t) => isDynamic(t, o)).map((t) => `셸이 바꾸는 글: ${t.slice(0, 80)}`),
     ...read.flatMap((r) => ('why' in r ? [r.why] : [])),
+    // 분석기는 xargs를 벗긴다. 어느 인자에 무엇을 넣는지(`-I`, 끝에 붙이기) 알 수 없다
+    ...(/\bxargs\b/.test(o.command) ? ['xargs가 넣는 글'] : []),
   ];
   let to = post.to;
   if (to === 'graphql') {
@@ -379,5 +394,5 @@ function commentRule(c: SimpleCommand, o: Call): Problem | null {
 
 /** 로컬 판정 방식에서 명령 하나를 본다 */
 export function localReviewRules(c: SimpleCommand, o: Call): Problem | null {
-  return (mayWrite(c, LEDGER) ? ledgerProblem() : null) ?? commentRule(c, o);
+  return (mayWrite(c, LEDGER, o.commands) ? ledgerProblem() : null) ?? commentRule(c, o);
 }

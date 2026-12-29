@@ -5,6 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { patchId } from '../ci/binding.ts';
 import type { Reviewer } from '../ci/ledger.ts';
+import { COMMENTS_MAX } from '../ci/ledger-store.ts';
 import {
   LOCAL_LEDGER,
   readLocalLedger,
@@ -397,6 +398,13 @@ test('pr-ready(local): 게시한 뒤에 판정이 더해졌거나 다른 PC가 �
     await s.refused(/판정이 더해져/);
     await s.refused(/open-blocking/);
     s.judge('codex', { resolutions: [{ id: 'F1', status: 'fixed', note: '' }] });
+    // 마지막으로 PR을 확인하는 동안 끝났다
+    s.after.editComment = () => {
+      s.after.getPR = () =>
+        s.judge('codex', { findings: [{ ...P1, title: '늦게 나온 지적', line: 2 }] });
+    };
+    await s.refused(/판정이 더해져/);
+    s.judge('codex', { resolutions: [{ id: 'F2', status: 'fixed', note: '' }] });
     // 다른 PC가 같은 때에 게시해 이 PC의 판정이 PR에서 사라졌다. 남은 증거만 보면 통과한다
     const other = renderEvidence(s.judged(s.judged(null, 'codex'), 'claude'));
     s.after.editComment = () => s.gh.editCommentAs(s.pr, 0, 'harness-bot', other);
@@ -493,6 +501,29 @@ test('pr-ready(local): push하기 전에 고쳐 쓴 커밋의 판정은 인정�
     s.judge('claude');
     s.judge('codex');
     await s.ready();
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pr-ready(local): 댓글이 많아 gates가 끝까지 읽지 못하면 초안을 해제하지 않는다', async () => {
+  const s = await localSetup();
+  try {
+    s.judge('claude');
+    s.judge('codex');
+    s.gh.commentAs(s.pr, 'maker', '확인');
+    const file = path.join(s.fx.dir, 'gh.json');
+    const fill = (n: number) => {
+      const now = JSON.parse(readFileSync(file, 'utf8')) as FakeState;
+      const { comments } = now.issues.find((i) => i.number === s.pr)!;
+      const last = comments.at(-1)!;
+      while (comments.length < n) comments.push({ ...last, id: `9${comments.length}` });
+      writeFileSync(file, JSON.stringify(now));
+    };
+    // 증거를 더하면 상한이 된다
+    fill(COMMENTS_MAX - 1);
+    await s.refused(/댓글이 3000개라/);
+    assert.deepEqual(s.wrote, ['comment']);
   } finally {
     s.fx.cleanup();
   }

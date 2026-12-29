@@ -162,8 +162,7 @@ const isBlocking = (e: Entry) => e.severity === 'P0' || e.severity === 'P1';
 export const openEntries = (l: Ledger) =>
   l.findings.filter((e) => e.status === 'open' && isBlocking(e));
 const where = (e: Entry) => (e.line > 0 ? `${e.file}:${e.line}` : e.file) || '(위치 없음)';
-/** 제작자가 그대로 붙여 쓰는 승인 줄 */
-/** 제작자가 그 지적의 남은 위험을 받아들일 때 다는 댓글 */
+/** 제작자가 그 지적의 남은 위험을 받아들일 때 그대로 붙여 쓰는 승인 줄 */
 export const acceptLine = (e: Entry) => `/harness accept ${e.id} ${fingerprint(e)}`;
 
 /** 증거 댓글 본문. 기계는 끝의 숨은 자료(base64 JSON)만 읽는다. 댓글 상한을 넘으면 예외 */

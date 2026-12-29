@@ -101,7 +101,7 @@ import { secretScan } from './gates/secret-scan.ts';
 import { testEffect } from './gates/test-effect.ts';
 import { getGitHub, runIdOf } from './lib/github.ts';
 import { pickNext } from './runner/next.ts';
-import { runRunner } from './runner/run.ts';
+import { NO_LOCAL_RUN, runRunner } from './runner/run.ts';
 import { runWorkers, workerNames } from './runner/workers.ts';
 import { formatLive, LiveLaunchError, runLive } from './selftest/live.ts';
 import { formatSelfTest, runSelfTest, type SelfTestStats } from './selftest/run.ts';
@@ -1387,10 +1387,7 @@ async function main(argv: string[]): Promise<number> {
     }
     case 'run': {
       if (loadConfig(repoInfo(cwd).mainRoot).ci.reviewMode === 'local') {
-        process.stderr.write(
-          'run: 로컬 판정 방식(ci.reviewMode: local)은 무인 실행을 지원하지 않는다. runner는 초안 해제 전에 로컬 판정과 증거 게시를 하지 않는다(ADR-0010)\n' +
-            '고치는 법: 대화 세션에서 step을 진행하고 pre-review와 pr-ready로 끝내라. 무인 실행이 필요하면 제작자에게 판정 방식을 ci로 바꿔 달라고 요청하라\n',
-        );
+        process.stderr.write(`run: ${NO_LOCAL_RUN}\n`);
         return 1;
       }
       const tool = (str('tool') ?? 'claude') as 'claude' | 'codex' | 'fake';
@@ -1417,7 +1414,7 @@ async function main(argv: string[]): Promise<number> {
         noWait: flag('no-wait'),
       });
       log(`runner 종료: ${stop}`);
-      return stop === 'error' || stop === 'locked' || stop === 'agent-missing' ? 1 : 0;
+      return ['error', 'locked', 'agent-missing', 'local-review'].includes(stop) ? 1 : 0;
     }
     case 'self-test': {
       if (flag('live')) {

@@ -881,7 +881,14 @@ test('로컬 판정 방식: 위험도와 관계없이 초안이 아닌 PR 생성
     'gh pr create --draft=true --title x --body y',
     'gh pr create --help',
   ])
-    assert.equal(bash(cmd, c), null, cmd);
+    for (const planRisk of [() => 'low', () => 'high'] as const) {
+      assert.equal(bash(cmd, localCtx({ planRisk })), null, cmd);
+      assert.equal(bash(cmd, ctx({ planRisk })), null, cmd);
+    }
+  // 두 방식이 같은 눈으로 초안을 본다
+  const high = ctx({ planRisk: () => 'high' });
+  assert.match(bash('gh pr create --draft --draft=false -t x -b y', high)!.rule, /^승인 요청/);
+  assert.match(bash('gh -R o/r pr new -t x -b y', high)!.rule, /^승인 요청/);
   // ci 방식은 지금과 같다
   assert.equal(bash('gh pr create --title x --body y', ctx({ planRisk: () => 'low' })), null);
 });
@@ -945,6 +952,21 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     [`cat x > plain.md && gh pr comment 3 -F ./plain.md`, /읽지 못.*같은 호출/],
     [`curl --trace ${dir}/plain.md u; gh pr comment 3 -F ${dir}/plain.md`, /읽지 못.*같은 호출/],
     [`xargs gh api -X POST ${COMMENTS} < x`, /읽지 못.*본문이 없다/],
+    ['xargs -0 -IITEM gh pr comment 3 --body ITEM < x.md', /읽지 못.*xargs/],
+    [`cat x | xargs gh pr comment 3 -F ${dir}/plain.md`, /읽지 못.*xargs/],
+    [
+      `gh api https://api.github.com/graphql -f query='mutation { addComment(input:{subjectId:"x",body:"${MARKER}"}) { clientMutationId } }'`,
+      /직접 쓰거나/,
+    ],
+    ['gh api https://api.github.com/graphql --input -', /읽지 못.*표준 입력/],
+    [
+      `curl -X GET https://api.github.com/${COMMENTS} --next -d '{"body":"${MARKER}"}' https://api.github.com/${COMMENTS}`,
+      /직접 쓰거나/,
+    ],
+    [
+      `curl -G https://api.github.com/${COMMENTS} -: -d "$BODY" https://api.github.com/${COMMENTS}`,
+      /읽지 못/,
+    ],
     [`gh api ${COMMENTS} -f body="$BODY"`, /읽지 못/],
     [`gh api repos/o/r/issues/$N/comments --input -`, /읽지 못/],
     [`gh api -X PATCH "$ENDPOINT" -F body=@-`, /읽지 못/],
@@ -1033,6 +1055,7 @@ test('로컬 판정 방식: 로컬 원장을 손으로 고치는 것을 막는�
     `echo '{}' >${L}`,
     `jq '.x=1' in.json >> "${L}"`,
     `cat in.json >| ${L}`,
+    `cat in.json>${L}`,
     `cat in.json | tee ${L}`,
     `cp in.json ${L}`,
     `mv in.json ${L}`,
@@ -1049,6 +1072,8 @@ test('로컬 판정 방식: 로컬 원장을 손으로 고치는 것을 막는�
     `find .git -name review-ledger.json -delete`,
     `git diff --output=${L}`,
     `cat >${L}<in.json`,
+    `F="$(git rev-parse --git-dir)/harness/${LOCAL_LEDGER}"; jq '.x=1' "$F" > t.json && mv t.json "$F"`,
+    `F=${L}; echo '{}' > "\${F}"`,
     `cat in.json 2>&1>${L}`,
     `curl -so ${L} https://example.invalid/x`,
     `curl --trace-ascii ${L} https://example.invalid/x`,
@@ -1073,11 +1098,14 @@ test('로컬 판정 방식: 로컬 원장을 손으로 고치는 것을 막는�
   const ps = (command: string) =>
     evaluate({ kind: 'bash', command, cwd: '/work/repo', dialects: ['powershell'] }, localCtx());
   assert.match(ps(`Set-Content -Path ${L} -Value '{}'`)!.rule, /^R12/);
+  assert.match(ps(`[IO.File]::WriteAllText('${L}', '{}')`)!.rule, /^R12/);
   assert.equal(ps(`Get-Content ${L} -Encoding UTF8`), null);
   for (const cmd of [
     `cat ${L}`,
     `cat < ${L}`,
     `cat <${L}>out.json`,
+    `F=${L}; jq . "$F" > out.json; rm "$FILE"`,
+    `echo a>out.txt "x > ${LOCAL_LEDGER}"`,
     `curl -d @${L} http://127.0.0.1:3000/x`,
     `jq '.ledger.findings[] | select(.status=="open")' ${L}`,
     `jq . ${L} > /tmp/copy.json`,

@@ -9,7 +9,13 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { listAcceptComments, type Graphql } from '../ci/accept-load.ts';
 import { judgePlan } from '../ci/gates.ts';
-import { LOCAL_LEDGER, localReview, readLocalLedger } from '../ci/local-evidence.ts';
+import { COMMENTS_MAX } from '../ci/ledger-store.ts';
+import {
+  LOCAL_LEDGER,
+  localReview,
+  readLocalLedger,
+  updateLocalLedger,
+} from '../ci/local-evidence.ts';
 import {
   EVIDENCE_REASONS,
   continues,
@@ -17,6 +23,7 @@ import {
   evidenceFrom,
   renderEvidence,
   type Evidence,
+  type EvidenceSource,
 } from '../ci/local-review.ts';
 import { clearApprovalMarker, writeApprovalMarker } from '../lib/approval.ts';
 import { CONFIG_FILE, loadConfig, type HarnessConfig } from '../lib/config.ts';
@@ -29,8 +36,9 @@ import {
   showFile,
   type RepoInfo,
 } from '../lib/git.ts';
-import { getGitHub, type GitHubPort } from '../lib/github.ts';
+import { GitHubError, getGitHub, type GitHubPort } from '../lib/github.ts';
 import { findPlan, parseBranch, parseDoc, readIndex } from '../lib/plan.ts';
+import { remoteReviewMode } from '../lib/review-mode.ts';
 import { runCheck } from './check.ts';
 import { ghGraphql } from './pre-review.ts';
 import { TaskError } from './task.ts';
@@ -57,8 +65,12 @@ interface LocalPr {
 }
 
 /** PR 댓글을 gates가 읽는 꼴로 */
-const listOf = (o: LocalPr) =>
-  o.gh.prComments(o.pr).map((c) => ({ id: c.id, user: { login: c.author }, body: c.body }));
+function listOf(o: LocalPr) {
+  const list = o.gh.prComments(o.pr);
+  if (list.length >= COMMENTS_MAX)
+    stop(o, `댓글이 ${list.length}개라 gates가 끝까지 읽지 못한다. 새 PR로 옮겨라`);
+  return list.map((c) => ({ id: c.id, user: { login: c.author }, body: c.body }));
+}
 
 const authorsOf = (o: LocalPr) => [o.cfg.github.bot, o.cfg.github.owner];
 const ledgerFile = (o: LocalPr) => path.join(harnessStateDir(o.info, 'worktree'), LOCAL_LEDGER);
@@ -102,8 +114,8 @@ function publishEvidence(o: LocalPr): void {
   }
 }
 
-/** GitHub에 있는 증거를 gates와 같은 함수로 검사한다. 통과하지 못하면 이유와 고치는 법을 담아 던진다 */
-async function requireEvidence(o: LocalPr): Promise<void> {
+/** GitHub에 있는 증거를 gates와 같은 함수로 검사하고 그 증거를 돌려준다. 통과하지 못하면 이유와 고치는 법을 담아 던진다 */
+async function requireEvidence(o: LocalPr): Promise<EvidenceSource> {
   const { info, cfg, base, head } = o;
   const target = { root: info.root, cfg, base, branch: info.branch, headSha: head };
   const comments = listOf(o);
@@ -116,14 +128,7 @@ async function requireEvidence(o: LocalPr): Promise<void> {
     },
   });
   const failed = [...ev.results, await judgePlan(target, ev)].filter((r) => r.state !== 'success');
-  if (!failed.length) {
-    // 게시하고 검사하는 사이에 pre-review가 끝났거나 다른 작업 PC가 댓글을 덮었으면, 검사한 증거에 이 PC의 마지막 판정이 없다
-    const local = readLedger(o);
-    const posted = evidenceFrom(comments, authorsOf(o));
-    if (local?.reviews.length && !('ledger' in posted && continues(local.ledger, posted.ledger)))
-      stop(o, '검사하는 동안 판정이 더해져 PR의 증거에 없다. pr-ready를 다시 실행하라');
-    return;
-  }
+  if (!failed.length) return evidenceFrom(comments, authorsOf(o));
   const open = failed.some((r) => r.description.startsWith(EVIDENCE_REASONS.open));
   throw new TaskError(
     [
@@ -143,20 +148,31 @@ async function requireEvidence(o: LocalPr): Promise<void> {
 }
 
 /**
+ * 검사한 증거에 이 PC의 마지막 판정이 있을 때만 초안을 해제한다. 게시하고 검사하는 사이에 pre-review가 끝났거나 다른 작업
+ * PC가 댓글을 덮었을 수 있다. 원장을 잠근 채 해제해 그 사이에 끝나는 판정이 빠지지 않게 한다
+ */
+function release(o: LocalPr, checked: EvidenceSource): void {
+  try {
+    updateLocalLedger(ledgerFile(o), (mine) => {
+      if (mine?.reviews.length && !('ledger' in checked && continues(mine.ledger, checked.ledger)))
+        stop(o, '검사하는 동안 판정이 더해져 PR의 증거에 없다. pr-ready를 다시 실행하라');
+      o.gh.setDraft(o.pr, false);
+      return null;
+    });
+  } catch (e) {
+    if (e instanceof TaskError || e instanceof GitHubError) throw e;
+    stop(o, firstLine(e));
+  }
+}
+
+/**
  * 확인에 쓰는 메인 체크아웃의 설정(ours: 읽은 때의 원문)이 원격 기본 브랜치의 끝과 어긋났는가. 판정 방식이 다르거나 읽지
  * 못하면 어긋난 것이다. 로컬 판정 방식이면 등급·위험도 규칙도 gates와 같아야 하므로 파일 전체를 견준다
  */
-function configDiffers(root: string, baseRef: string, ours: string, local: boolean): boolean {
-  const theirs = showFile(root, baseRef, CONFIG_FILE);
-  if (theirs === null) return true;
-  const lf = (s: string) => s.replaceAll('\r\n', '\n');
-  if (local) return lf(theirs) !== lf(ours);
-  try {
-    const mode: unknown = JSON.parse(theirs)?.ci?.reviewMode;
-    return mode !== undefined && mode !== 'ci';
-  } catch {
-    return true;
-  }
+function configDiffers(root: string, baseRef: string, ours: string, cfg: HarnessConfig): boolean {
+  if (cfg.ci.reviewMode !== 'local') return remoteReviewMode(root, cfg) !== 'ci';
+  const lf = (s: string | null) => s?.replaceAll('\r\n', '\n');
+  return lf(showFile(root, baseRef, CONFIG_FILE)) !== lf(ours);
 }
 
 export async function prReady(
@@ -222,7 +238,7 @@ export async function prReady(
         `HEAD가 ${remote}/${info.branch}와 다르다(push하지 않은 커밋) → \`git push ${remote} ${info.branch}\``,
       );
     // gates는 원격 기본 브랜치의 설정으로 돈다. 메인 체크아웃이 뒤처졌으면 다른 방식으로 확인하게 된다
-    if (configDiffers(info.root, baseRef, cfgText, local))
+    if (configDiffers(info.root, baseRef, cfgText, cfg))
       problems.push(
         `메인 체크아웃의 판정 설정이 원격(${base})과 다르다 → \`node scripts/harness.ts start\`로 맞춘다`,
       );
@@ -264,10 +280,10 @@ export async function prReady(
     const graphql = opts.graphql ?? ghGraphql(info.root);
     const target: LocalPr = { info, cfg, gh, graphql, pr: pr.number, head, base: from };
     publishEvidence(target);
-    await requireEvidence(target);
+    const checked = await requireEvidence(target);
     unchanged();
-  }
-  if (pr.isDraft) gh.setDraft(pr.number, false);
+    release(target, checked);
+  } else if (pr.isDraft) gh.setDraft(pr.number, false);
   writeApprovalMarker(info, head);
   return { pr: pr.number, undone: false, sha: head };
 }

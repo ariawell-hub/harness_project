@@ -463,24 +463,21 @@ function ghRules(c: SimpleCommand, cwd: string, ctx: GuardContext): Problem | nu
       APPROVAL_DOC,
     );
   }
-  if (w1 === 'pr' && (w2 === 'create' || w2 === 'new') && !createsDraft(a) && ctx.localReview?.()) {
-    return v(
-      '승인 요청 순서',
-      '초안이 아닌 PR을 만들려 했다. 로컬 판정 방식에서는 준비가 끝난 뒤에만 초안을 해제한다(CI를 한 번만 돌린다)',
-      '`gh pr create --draft`로 올리고, 판정을 끝낸 뒤 `node scripts/harness.ts pr-ready`로 초안을 해제하라',
-      APPROVAL_DOC,
-    );
-  }
-  if (g1 === 'pr' && g2 === 'create' && ctx.planRisk) {
+  if (w1 === 'pr' && (w2 === 'create' || w2 === 'new') && !createsDraft(a)) {
+    if (ctx.localReview?.())
+      return v(
+        '승인 요청 순서',
+        '초안이 아닌 PR을 만들려 했다. 로컬 판정 방식에서는 준비가 끝난 뒤에만 초안을 해제한다(CI를 한 번만 돌린다)',
+        '`gh pr create --draft`로 올리고, 판정을 끝낸 뒤 `node scripts/harness.ts pr-ready`로 초안을 해제하라',
+        APPROVAL_DOC,
+      );
     let head: string | null = null;
-    let draft = false;
-    for (let i = 2; i < a.length; i++) {
+    for (let i = 0; i < a.length; i++) {
       const x = a[i];
       if (x === '--head' || x === '-H') head = a[++i] ?? null;
       else if (x.startsWith('--head=')) head = x.slice(7);
-      else if (x === '--draft' || x === '-d') draft = true;
     }
-    if (!draft && ctx.planRisk(cwd, head) === 'high') {
+    if (ctx.planRisk?.(cwd, head) === 'high') {
       return v(
         '승인 요청 순서',
         '위험도 높음 계획의 PR을 초안이 아닌 상태로 만들려 했다. 만들자마자 승인 요청이 된다',

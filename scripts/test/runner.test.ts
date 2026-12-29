@@ -1678,11 +1678,24 @@ test('questionNotice: 질문의 글 없이 질문이 있는 곳과 답하는 법
 });
 
 test('run: 로컬 판정 방식(ci.reviewMode: local)이면 시작하지 않고 이유를 알린다', () => {
-  const t = setup({ ci: { reviewMode: 'local' } });
+  // 두 번째: 이 PC의 메인 체크아웃은 아직 ci인데 다른 PC가 main을 local로 바꿨다
+  const local = setup({ ci: { reviewMode: 'local' } });
+  const late = setup();
+  const cfg = JSON.parse(readFileSync(path.join(late.fx.root, 'harness.config.json'), 'utf8'));
+  advanceRemote(
+    late.fx,
+    'harness.config.json',
+    JSON.stringify({ ...cfg, ci: { ...cfg.ci, reviewMode: 'local' } }),
+    { fetch: false },
+  );
   try {
-    addFakeIssue(t.state, 'Demo feature', '데모');
-    const before = readFileSync(t.state, 'utf8');
-    for (const args of [[], ['--worker', 'runner-1']]) {
+    for (const [t, args] of [
+      [local, []],
+      [local, ['--worker', 'runner-1']],
+      [late, ['--worker', 'runner-1']],
+    ] as const) {
+      addFakeIssue(t.state, 'Demo feature', '데모');
+      const before = readFileSync(t.state, 'utf8');
       const r = runSync(
         process.execPath,
         [
@@ -1699,12 +1712,13 @@ test('run: 로컬 판정 방식(ci.reviewMode: local)이면 시작하지 않고 
       );
       assert.equal(r.code, 1, r.stdout);
       assert.match(r.stderr, /reviewMode[\s\S]*local/);
+      // 세션을 띄우지 않았고 Issue도 선점하지 않았다
+      assert.equal(t.prompts().length, 0);
+      assert.equal(readFileSync(t.state, 'utf8'), before);
+      assert.equal(listWorktrees(t.fx.root).length, 1);
     }
-    // 세션을 띄우지 않았고 Issue도 선점하지 않았다
-    assert.equal(t.prompts().length, 0);
-    assert.equal(readFileSync(t.state, 'utf8'), before);
-    assert.equal(listWorktrees(t.fx.root).length, 1);
   } finally {
-    t.fx.cleanup();
+    local.fx.cleanup();
+    late.fx.cleanup();
   }
 });

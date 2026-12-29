@@ -500,6 +500,7 @@ const FULL: LocalMetrics = {
       once: 0,
       locked: 0,
       'agent-missing': 0,
+      'local-review': 0,
       error: 0,
       other: 1,
     },
