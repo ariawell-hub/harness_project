@@ -118,6 +118,19 @@ export function reviewLevel(o: { authors: Author[]; risk: Risk; levels: ReviewLe
   return { level: name, claude, codex, unknown: [...new Set(unknown)] };
 }
 
+/** 리뷰 모델이 그 등급이나 더 높은 등급의 값인가(표에 적힌 모델과 강도만 인정한다) */
+export function meetsLevel(
+  m: ReviewModel,
+  reviewer: 'claude' | 'codex',
+  level: string,
+  levels: ReviewLevel[],
+): boolean {
+  const i = levels.findIndex((l) => l.name === level);
+  return levels
+    .slice(0, i + 1)
+    .some((l) => l[reviewer].model === m.model && l[reviewer].effort === m.effort);
+}
+
 /** 모델 이름과 등급 이름에 받는 글자. 이 값은 CLI 인자와 job 출력으로 나간다 */
 export const MODEL_RE = /^[a-z0-9][a-z0-9.-]{0,59}$/;
 

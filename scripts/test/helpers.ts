@@ -1,5 +1,13 @@
 // 테스트 공용 도구: 임시 git 리포 + 로컬 bare 원격 + 하네스 파일 복사.
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,6 +95,18 @@ export function fixtureConfig(over: Record<string, unknown> = {}): Record<string
     agents: {},
   };
   return { ...base, ...over };
+}
+
+/**
+ * 이 리포의 설정에서 판정 방식(ci.reviewMode)만 정한 설정 폴더. 명령의 `--config-root`로 넘긴다: 판정 워크플로의 동작을
+ * 보는 테스트가 리포가 지금 쓰는 방식에 기대지 않게 한다
+ */
+export function configRootWith(reviewMode: 'ci' | 'local'): string {
+  const dir = tmp('harness-config-');
+  const cfg = JSON.parse(readFileSync(path.join(HARNESS_ROOT, 'harness.config.json'), 'utf8'));
+  cfg.ci.reviewMode = reviewMode;
+  writeFileSync(path.join(dir, 'harness.config.json'), JSON.stringify(cfg, null, 2));
+  return dir;
 }
 
 export interface Fixture {

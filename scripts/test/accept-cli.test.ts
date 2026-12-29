@@ -15,7 +15,7 @@ import {
   renderLedger,
   type Ledger,
 } from '../ci/ledger.ts';
-import { HARNESS_ROOT, commitAll, gitInit, sh, tmp, write } from './helpers.ts';
+import { HARNESS_ROOT, commitAll, configRootWith, gitInit, sh, tmp, write } from './helpers.ts';
 
 const BOT = 'harness-recorder[bot]';
 const OWNER = 'maker';
@@ -140,10 +140,11 @@ function reset(gql: Record<string, unknown>[] = [acceptNode()], gqlMode = 'ok') 
 
 /** 하네스 설정에서 제작자 계정만 바꾼 설정 폴더(기록 job의 --config-root) */
 function configRoot(owner: string): string {
-  const dir = tmp();
-  const cfg = JSON.parse(readFileSync(path.join(HARNESS_ROOT, 'harness.config.json'), 'utf8'));
+  const dir = configRootWith('ci');
+  const file = path.join(dir, 'harness.config.json');
+  const cfg = JSON.parse(readFileSync(file, 'utf8'));
   cfg.github.owner = owner;
-  writeFileSync(path.join(dir, 'harness.config.json'), JSON.stringify(cfg, null, 2));
+  writeFileSync(file, JSON.stringify(cfg, null, 2));
   return dir;
 }
 

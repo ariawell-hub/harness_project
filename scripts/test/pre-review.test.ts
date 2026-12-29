@@ -20,6 +20,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { emptyLedger, renderLedger, type Ledger } from '../ci/ledger.ts';
+import { LOCAL_LEDGER, localReview, promptHash, readLocalLedger } from '../ci/local-evidence.ts';
+import { fingerprint } from '../ci/owner-accept.ts';
 import { pinnedPrompt, promptFiles } from '../ci/review-round.ts';
 import {
   WIN_DENIED,
@@ -36,6 +38,7 @@ import {
 } from '../commands/pre-review.ts';
 import { claudeJudgeArgs } from '../commands/pre-review-claude.ts';
 import { newTask } from '../commands/task.ts';
+import { loadConfig } from '../lib/config.ts';
 import { repoInfo } from '../lib/git.ts';
 import { FakeGitHub, initFakeState } from '../lib/github-fake.ts';
 import {
@@ -48,6 +51,7 @@ import {
   write,
   type Fixture,
 } from './helpers.ts';
+import { comments } from './local-fixture.ts';
 
 const BOT = 'harness-recorder[bot]';
 const FAKE = path.join(HARNESS_ROOT, 'scripts/test/fixtures/fake-codex.ts');
@@ -1898,6 +1902,226 @@ test('pre-review: 잘못된 --reviewer는 2이고, revert 브랜치(revert/<sha>
     }
     assert.equal(s.claudeCalls().length, 0);
     assert.equal(s.calls().length, 0);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+// ---------- 로컬 판정 방식(ci.reviewMode: local, ADR-0010) ----------
+
+const LOCAL = { configOver: { ci: { recorderBot: BOT, reviewMode: 'local' } } };
+const ledgerFileOf = (wt: string) => path.join(stateDirOf(wt), LOCAL_LEDGER);
+const both = { reviewer: undefined };
+const statusesOf = (wt: string) =>
+  readLocalLedger(ledgerFileOf(wt))!.ledger.findings.map((e) => [e.id, e.status]);
+
+test('pre-review(local): 위험도 normal·규모 medium이어도 두 검증자를 모두 부르고 로컬 원장에 라운드를 남긴다. push하지 않고 고쳐 쓴 앞선 head로도 바뀐 파일을 가려 동결한다', async () => {
+  const s = await setup(LOCAL);
+  try {
+    const r = await s.run({}, both);
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    assert.ok(
+      r.lines.includes(
+        'pre-review: 리뷰어: claude, codex — 로컬 판정 방식, 위험도 normal의 검증자 모두',
+      ),
+      r.lines.join('\n'),
+    );
+    assert.equal(r.lines.at(-1), 'pre-review: 결과 — claude 차단 지적 없음, codex 차단 지적 없음');
+    const first = sh('git', ['rev-parse', 'HEAD'], s.t.worktree);
+    const main = sh('git', ['rev-parse', 'origin/main'], s.fx.root);
+    const one = readLocalLedger(ledgerFileOf(s.t.worktree))!;
+    assert.equal(one.ledger.promptBase, main);
+    assert.deepEqual(one.ledger.rounds, [
+      { reviewer: 'claude', head: first },
+      { reviewer: 'codex', head: first },
+    ]);
+    // 증거에는 요청한 모델과 실제로 준 프롬프트의 해시가 남는다
+    const judge = s.claudeCalls().find((c) => c.kind === 'judge')!;
+    const exec = s.calls().find((c) => c.kind === 'exec')!;
+    assert.deepEqual(
+      one.reviews.map((x) => [x.reviewer, x.mode, x.verdict, x.headSha, x.model, x.promptHash]),
+      [
+        ['claude', 'code', 'approve', first, 'claude-opus-5-6', promptHash(judge.prompt)],
+        ['codex', 'code', 'approve', first, 'gpt-6.3-astra', promptHash(exec.stdin!)],
+      ],
+    );
+
+    // 판정한 커밋을 고쳐 써서 브랜치에서 닿지 않게 한다. 새로 바뀐 파일은 src/y.ts뿐이다
+    write(s.t.worktree, 'src/y.ts', 'export const y = 1;\n');
+    sh('git', ['add', '-A'], s.t.worktree);
+    sh('git', ['commit', '-q', '--amend', '--no-edit'], s.t.worktree);
+    s.env.FAKE_CODEX_EXEC = 'p1';
+    const r2 = await s.run();
+    const out = r2.lines.join('\n');
+    // src/x.ts의 새 P1은 동결된다: CI의 기록 job과 같은 규칙이다
+    assert.equal(r2.code, 0, out);
+    assert.match(out, /\[codex\] 구현 판정, codex 2라운드/);
+    assert.match(out, /로컬 원장 — 차단 지적 없음 \(전체 1, 미룸 1, 그중 동결 P1 1\)/);
+    const second = s.calls().findLast((c) => c.kind === 'exec')!;
+    assert.match(second.ledgerMd ?? '', new RegExp(`네 직전 판정 head: ${first}`));
+    assert.equal(second.roundChanged, 'src/y.ts\n');
+    assert.deepEqual(statusesOf(s.t.worktree), [['F1', 'deferred']]);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review(local): 열린 P1은 그 검증자가 고쳤다고 할 때까지 남아 이번 판정이 승인이어도 종료 코드 1이다', async () => {
+  const s = await setup(LOCAL);
+  try {
+    s.env.FAKE_CODEX_EXEC = 'p1';
+    const r = await s.run();
+    assert.equal(r.code, 1, r.lines.join('\n'));
+    assert.deepEqual(statusesOf(s.t.worktree), [['F1', 'open']]);
+    write(s.t.worktree, 'src/x.ts', 'export const x = 2;\n');
+    commitAll(s.t.worktree, '수정');
+    // 새 지적 없이 승인했지만 F1에 답하지 않았다
+    s.env.FAKE_CODEX_EXEC = 'approve';
+    const r2 = await s.run();
+    assert.equal(r2.code, 1, r2.lines.join('\n'));
+    assert.match(r2.lines.join('\n'), /로컬 원장 — 열린 차단 지적 1건: F1/);
+    assert.equal(r2.lines.at(-1), 'pre-review: 결과 — codex 차단 지적 없음');
+    // 측정만 하는 실행은 원장을 쓰지도 보지도 않는다
+    const before = readFileSync(ledgerFileOf(s.t.worktree), 'utf8');
+    assert.equal((await s.run({}, { probeOnly: true })).code, 0);
+    assert.equal(readFileSync(ledgerFileOf(s.t.worktree), 'utf8'), before);
+    s.env.FAKE_CODEX_EXEC = 'fixed';
+    const r3 = await s.run();
+    assert.equal(r3.code, 0, r3.lines.join('\n'));
+    assert.deepEqual(statusesOf(s.t.worktree), [['F1', 'fixed']]);
+    assert.equal(readLocalLedger(ledgerFileOf(s.t.worktree))!.ledger.rounds.length, 3);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review(local): PR의 원장 댓글 대신 로컬 원장을 쓰고, 제작자 승인은 지문이 맞을 때만 인정한다. 댓글을 읽지 못하거나 원장이 깨졌으면 판정하지 않는다', async () => {
+  const s = await setup(LOCAL);
+  try {
+    s.env.FAKE_CODEX_EXEC = 'p1';
+    assert.equal((await s.run()).code, 1);
+    const [f1] = readLocalLedger(ledgerFileOf(s.t.worktree))!.ledger.findings;
+    const pr = s.gh.createPR({ head: s.t.branch, base: 'main', title: 't', body: 'Refs #5' });
+    const head = sh('git', ['rev-parse', 'HEAD'], s.t.worktree);
+    // 검증 App의 원장에는 다섯 번 판정한 것으로 적혀 있다
+    const ci: Ledger = {
+      ...emptyLedger(head),
+      rounds: Array.from({ length: 5 }, () => ({ reviewer: 'codex' as const, head })),
+    };
+    const get = async (p: string) =>
+      p.includes(`/issues/${pr.number}/comments`)
+        ? [{ id: 1, user: { login: BOT }, body: renderLedger(ci) }]
+        : { user: { login: 'bot' } };
+    const graphql = (body: string) => async () => ({
+      repository: {
+        pullRequest: {
+          comments: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [
+              {
+                fullDatabaseId: '7027568658',
+                author: { login: 'maker' },
+                body,
+                createdAt: '2026-11-29T00:00:00Z',
+                lastEditedAt: null,
+                editor: null,
+                userContentEdits: { totalCount: 0 },
+              },
+            ],
+          },
+        },
+      },
+    });
+    s.env.FAKE_CODEX_EXEC = 'approve';
+    const r = await s.run({ get, graphql: graphql('/harness accept F1') });
+    assert.equal(r.code, 1, r.lines.join('\n'));
+    assert.match(r.lines.join('\n'), /codex 2라운드/);
+    assert.match(r.lines.join('\n'), /인정하지 않은 제작자 승인 F1: 지문이 없다/);
+    const ok = await s.run({ get, graphql: graphql(`/harness accept F1 ${fingerprint(f1)}`) });
+    assert.equal(ok.code, 0, ok.lines.join('\n'));
+    assert.deepEqual(statusesOf(s.t.worktree), [['F1', 'accepted']]);
+
+    const saved = readFileSync(ledgerFileOf(s.t.worktree), 'utf8');
+    const judged = () => s.calls().filter((c) => c.kind === 'exec').length;
+    const n = judged();
+    // 기본 graphql은 던진다
+    const fail = await s.run({ get });
+    assert.equal(fail.code, 2);
+    assert.match(fail.lines.join('\n'), /로컬 원장이나 PR 댓글을 읽지 못했다/);
+    writeFileSync(ledgerFileOf(s.t.worktree), saved.slice(0, -20));
+    const broken = await s.run({ get, graphql: graphql('') });
+    assert.equal(broken.code, 2);
+    assert.match(broken.lines.join('\n'), /로컬 원장이 깨졌다/);
+    assert.equal(judged(), n, '검증자를 부르지 않는다');
+    assert.equal(readFileSync(ledgerFileOf(s.t.worktree), 'utf8'), saved.slice(0, -20));
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review: 원장에는 local일 때만 쓴다. 판정하지 못했거나 토큰처럼 보이는 글이 있으면 local이어도 쓰지 않는다', async () => {
+  for (const [over, exec, code, written] of [
+    [{}, 'p1', 1, false],
+    [LOCAL, 'limit', 2, false],
+    [LOCAL, 'token', 2, false],
+    [LOCAL, 'approve', 0, true],
+  ] as const) {
+    const s = await setup(over);
+    try {
+      s.env.FAKE_CODEX_EXEC = exec;
+      const r = await s.run();
+      assert.equal(r.code, code, r.lines.join('\n'));
+      assert.equal(existsSync(ledgerFileOf(s.t.worktree)), written, exec);
+      if (exec === 'token') assert.match(r.lines.join('\n'), /토큰처럼 보이는 문자열/);
+    } finally {
+      s.fx.cleanup();
+    }
+  }
+});
+
+test('pre-review(local) → gates: 계획 판정과 구현 판정을 남긴 로컬 원장이 증거로 통과하고, 그 뒤 코드를 바꾸면 거부된다', async () => {
+  // 첫 판정의 head는 계획 폴더만 바꿨다
+  const s = await setup({
+    ...LOCAL,
+    code: (wt) => write(wt, 'docs/exec-plans/active/20261129-pre/note.md', '메모\n'),
+  });
+  try {
+    const wt = s.t.worktree;
+    const check = () =>
+      localReview({
+        root: wt,
+        cfg: loadConfig(s.fx.root),
+        base: sh('git', ['merge-base', 'origin/main', 'HEAD'], wt),
+        branch: s.t.branch,
+        headSha: sh('git', ['rev-parse', 'HEAD'], wt),
+        comments: comments(readLocalLedger(ledgerFileOf(wt))),
+      });
+    const states = async () => (await check()).results.map((x) => x.state);
+    const r = await s.run({}, both);
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    assert.match(r.lines.join('\n'), /\[claude\] 계획 검증, claude 1라운드/);
+    assert.deepEqual(await states(), ['success', 'success', 'success']);
+
+    write(wt, 'src/x.ts', 'export const x = 1;\n');
+    commitAll(wt, 'code');
+    // 계획 판정만으로는 코드가 든 head가 통과하지 않는다
+    assert.deepEqual(await states(), ['failure', 'failure', 'success']);
+    assert.equal((await s.run({}, both)).code, 0);
+    const ok = await check();
+    assert.deepEqual(
+      ok.results.map((x) => x.state),
+      ['success', 'success', 'success'],
+      JSON.stringify(ok.results),
+    );
+    assert.deepEqual(ok.planReview?.approvals, ['claude', 'codex']);
+
+    write(wt, 'src/x.ts', 'export const x = 2;\n');
+    commitAll(wt, 'more');
+    const late = await check();
+    assert.deepEqual(
+      late.results.map((x) => x.description.split(':')[0]),
+      ['evidence-stale', 'evidence-stale', '로컬 원장'],
+    );
   } finally {
     s.fx.cleanup();
   }

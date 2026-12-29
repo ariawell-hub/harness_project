@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
+import { runGates } from '../ci/gates.ts';
+import { LOCAL_CONTEXTS, RECORDED_CONTEXTS } from '../ci/results.ts';
 import { cacheKey, CHECK_STEPS, runCheck } from '../commands/check.ts';
 import { loadConfig } from '../lib/config.ts';
 import { repoInfo } from '../lib/git.ts';
@@ -10,6 +12,7 @@ import { planGate } from '../gates/plan-gate.ts';
 import { revertCheck } from '../gates/revert-check.ts';
 import { gitignoreProblems } from '../gates/secret-scan.ts';
 import { commitAll, fixtureConfig, gitInit, sh, tmp, write } from './helpers.ts';
+import { BRANCH, comments, evidence, localRepo } from './local-fixture.ts';
 
 function repo(): string {
   const root = path.join(tmp(), 'r');
@@ -424,4 +427,80 @@ test('check(test-effect): 단언 실패가 아닌 이유로 실패한 테스트 
   assert.equal(r.ok, true);
   assert.match(r.results[0].output, /t\/neu\.test\.mjs: effective\(base에서 실패\(단언 실패 아님/);
   assert.match(r.results[0].output, /^참고: .*1개/m);
+});
+
+// ---------- 판정 방식(ci.reviewMode, ADR-0010) ----------
+
+test('runGates: main의 설정이 local일 때만 결과에 review/*와 review-ledger가 있다. PR 트리의 설정은 보지 않는다', async () => {
+  // PR 트리와 main의 설정이 서로 반대다
+  const inLocal = localRepo({ reviewMode: 'ci' });
+  const inCi = localRepo({ reviewMode: 'local' });
+  const other = (r: typeof inCi, reviewMode: 'ci' | 'local') => ({
+    ...r.cfg,
+    ci: { ...r.cfg.ci, reviewMode },
+  });
+  let read = 0;
+  const run = async (r: typeof inCi, reviewMode: 'ci' | 'local', withComments = true) => {
+    const c = comments(evidence(r));
+    const list = () => {
+      read++;
+      return c.list();
+    };
+    const got = await runGates({
+      root: r.root,
+      cfg: other(r, reviewMode),
+      base: r.base,
+      branch: BRANCH,
+      headSha: r.head,
+      comments: withComments ? { ...c, list } : undefined,
+    });
+    return got.results;
+  };
+  const local = await run(inLocal, 'local');
+  assert.deepEqual(
+    local.map((r) => r.context),
+    [...RECORDED_CONTEXTS, ...LOCAL_CONTEXTS],
+  );
+  assert.deepEqual(
+    local.slice(-3).map((r) => r.state),
+    ['success', 'success', 'success'],
+  );
+  assert.equal(read, 1);
+  // PR 번호를 몰라 댓글을 읽을 수 없으면 통과가 아니라 error다
+  for (const r of (await run(inLocal, 'local', false)).slice(-3)) {
+    assert.equal(r.state, 'error');
+    assert.match(r.description, /^evidence-unreadable: /);
+  }
+  read = 0;
+  const ci = await run(inCi, 'ci');
+  assert.deepEqual(
+    ci.map((r) => r.context),
+    [...RECORDED_CONTEXTS],
+  );
+  assert.equal(read, 0, 'ci에서는 증거를 읽지 않는다');
+});
+
+test('runGates(local): 확인된 revert PR은 증거 없이 통과하고, 확인되지 않은 revert 브랜치는 증거가 없으면 막힌다', async () => {
+  const r = localRepo();
+  sh('git', ['checkout', '-q', 'main'], r.root);
+  write(r.root, 'src/bad.ts', 'export {}\n');
+  const bad = commitAll(r.root, 'bad');
+  sh('git', ['update-ref', 'refs/remotes/origin/main', bad], r.root);
+  const branch = `revert/${bad}`;
+  sh('git', ['checkout', '-q', '-b', branch], r.root);
+  sh('git', ['revert', '--no-edit', bad], r.root);
+  const at = {
+    root: r.root,
+    cfg: r.cfg,
+    base: bad,
+    branch,
+    headSha: sh('git', ['rev-parse', 'HEAD'], r.root),
+    comments: comments(null),
+  };
+  const local = async (targetCheck: 'success' | 'failure') =>
+    (await runGates({ ...at, targetCheck: async () => targetCheck })).results
+      .slice(-3)
+      .map((x) => x.state);
+  assert.deepEqual(await local('failure'), ['success', 'success', 'success']);
+  assert.deepEqual(await local('success'), ['error', 'error', 'error']);
 });

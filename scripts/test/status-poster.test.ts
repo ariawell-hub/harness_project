@@ -10,7 +10,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import * as record from '../ci/record.ts';
 import { RECORDED_CONTEXTS, type StatusPayload } from '../ci/results.ts';
 import { parseReviewLog } from '../runner/review.ts';
-import { HARNESS_ROOT, tmp } from './helpers.ts';
+import { HARNESS_ROOT, configRootWith, tmp } from './helpers.ts';
 
 const HEAD = '1'.repeat(40);
 const TOKEN = 'status-token-51c0';
@@ -411,7 +411,7 @@ test('record-status 명령: 커밋 상태 쓰기가 HTTP 500을 한 번 받아�
     path.join(HARNESS_ROOT, 'scripts/harness.ts'),
     'record-status',
     ...['--results', f, '--head-sha', HEAD, '--repo-slug', 'o/r'],
-    ...['--target-url', 'https://example.invalid/run/1'],
+    ...['--target-url', 'https://example.invalid/run/1', '--config-root', configRootWith('ci')],
   ];
   const r = await new Promise<{ code: number; out: string }>((resolve) => {
     const p = spawn(process.execPath, args, {

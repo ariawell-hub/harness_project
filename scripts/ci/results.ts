@@ -36,6 +36,13 @@ export const REVIEW_CONTEXTS = ['review/claude', 'review/codex'] as const;
 /** 지적 원장 판정 context(R16). 판정 워크플로의 기록 job이 원장을 고친 뒤 쓴다 */
 export const LEDGER_CONTEXT = 'review-ledger';
 
+/** 로컬 판정 방식(설정 `ci.reviewMode`가 `local`, ADR-0010)에서 `gates`가 증거로 정하는 context */
+export const LOCAL_CONTEXTS = [...REVIEW_CONTEXTS, LEDGER_CONTEXT] as const;
+
+/** 기록 job이 쓰는 context. `review/*`와 `review-ledger`는 main의 설정이 local일 때만 쓴다(ci면 판정 워크플로가 쓴다) */
+export const recordedContexts = (reviewMode: 'ci' | 'local'): readonly string[] =>
+  reviewMode === 'local' ? [...RECORDED_CONTEXTS, ...LOCAL_CONTEXTS] : RECORDED_CONTEXTS;
+
 export type GateState = 'success' | 'failure' | 'error';
 const STATES: readonly string[] = ['success', 'failure', 'error'];
 
@@ -69,19 +76,21 @@ export function resultsBytes(r: GateResults): number {
 /**
  * 경고 판정이 결과 파일을 RESULTS_MAX_BYTES 너머로 키우지 않게 한다. 필수 판정의 결과는 건드리지 않는다.
  * 넘으면 경고 판정의 상세를 한 줄로 바꾸고, 그래도 넘으면 경고 판정을 결과에서 뺀다(기록 job이 그 context만 error로 쓴다).
- * 그래서 돌려주는 결과는 상한 이하이거나, 경고 판정이 없던 때의 결과와 같다
+ * 그래서 돌려주는 결과는 상한 이하이거나, 경고 판정이 없던 때의 결과와 같다.
+ * 로컬 판정 방식의 세 상태도 상세를 뺀다(상세는 요약에만 쓴다). 상태와 설명은 남긴다
  */
 export function fitWarnings(r: GateResults): GateResults {
   if (resultsBytes(r) <= RESULTS_MAX_BYTES) return r;
   const isWarn = (g: GateResult) => (WARN_CONTEXTS as readonly string[]).includes(g.context);
+  const isLocal = (g: GateResult) => (LOCAL_CONTEXTS as readonly string[]).includes(g.context);
   const slim: GateResults = {
     ...r,
     results: r.results.map((g) =>
-      isWarn(g) && g.details.length ? { ...g, details: [WARN_DETAILS_DROPPED] } : g,
+      (isWarn(g) || isLocal(g)) && g.details.length ? { ...g, details: [WARN_DETAILS_DROPPED] } : g,
     ),
   };
   if (resultsBytes(slim) <= RESULTS_MAX_BYTES) return slim;
-  return { ...r, results: r.results.filter((g) => !isWarn(g)) };
+  return { ...r, results: slim.results.filter((g) => !isWarn(g)) };
 }
 
 export interface StatusPayload {

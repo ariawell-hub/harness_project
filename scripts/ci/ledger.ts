@@ -1,6 +1,7 @@
 // 지적 원장(10.2절 (4)·(5)): PR마다 리뷰 지적의 등급과 처리 상태를 추적한다.
 // 이 파일은 순수 함수만 둔다(네트워크·git 호출 없음). 기록 job이 PR 댓글로 읽고 쓴다(step1).
 // 댓글에는 사람이 읽는 표와 기계가 읽는 숨은 자료가 함께 있고, 기계는 숨은 자료만 읽는다. 형식: scripts/cross-review/ledger.md
+import { createHash } from 'node:crypto';
 import { PLANS_DIR } from '../lib/plan.ts';
 import { PLAN_HASH_RE, SHA_RE } from './results.ts';
 import {
@@ -64,6 +65,11 @@ export interface Entry {
    * 원장도 그렇게 읽는다). 계획 검증이 판정해야 할 지적이라 구현 대기로 두지 않는다. 등록 상태는 바꾸지 않는다
    */
   planRound?: true;
+  /**
+   * 등록할 때의 근거를 해시한 앞 16자. 로컬 원장(ADR-0010)에만 있다: 제작자 승인의 지문(owner-accept.ts)이 쓴다.
+   * 판정마다 바뀌는 note와 달리 등록한 뒤로 바뀌지 않는다
+   */
+  evidenceHash?: string;
 }
 
 export interface Round {
@@ -139,6 +145,8 @@ export interface ApplyOptions {
   repro?: ReadonlyMap<number, ReproResult>;
   /** 계획 전용 판정(mode=plan)인가. 참이면 이 판정에서 새로 등록하는 지적에 planRound를 적는다 */
   planOnly?: boolean;
+  /** 로컬 원장인가. 참이면 새로 등록하는 지적에 근거 해시(evidenceHash)를 적는다 */
+  local?: boolean;
 }
 
 export const PARK_NOTE = '구현 대기: 계획만 담은 head에서는 판정하지 않는다';
@@ -299,6 +307,9 @@ export function applyVerdict(l: Ledger, o: ApplyOptions): Ledger {
       round,
       rejectedBy: [],
       ...(o.planOnly ? { planRound: true as const } : {}),
+      ...(o.local
+        ? { evidenceHash: createHash('sha256').update(f.evidence).digest('hex').slice(0, 16) }
+        : {}),
     });
     // 댓글 상한을 넘기는 비차단 지적은 등록하지 않는다. 차단 지적은 넘겨도 등록한다(쓰기 실패는 기록 job이 error로 남긴다)
     if (!blocking && renderLedger(out).length > MAX_BODY) {
@@ -449,9 +460,15 @@ function validEntry(raw: unknown): raw is Entry {
   if (!isObj(raw)) return false;
   // openedAt은 없어도 된다(이 필드가 생기기 전의 원장, 게시 시각을 아직 모르는 지적)
   // planRound도 없어도 된다(코드가 섞인 판정에서 등록된 지적, 이 필드가 생기기 전의 원장). 있으면 true뿐이다
-  const { openedAt, planRound, ...e } = raw;
+  // evidenceHash는 로컬 원장에만 있다
+  const { openedAt, planRound, evidenceHash, ...e } = raw;
   if ('openedAt' in raw && !validTime(openedAt)) return false;
   if ('planRound' in raw && planRound !== true) return false;
+  if (
+    'evidenceHash' in raw &&
+    !(typeof evidenceHash === 'string' && /^[0-9a-f]{16}$/.test(evidenceHash))
+  )
+    return false;
   if (
     !keysAre(e, [
       'id',
@@ -515,6 +532,11 @@ export function parseLedger(body: string): Ledger | null {
   } catch {
     return null;
   }
+  return toLedger(raw);
+}
+
+/** JSON으로 읽은 값이 원장 형식이면 원장으로, 아니면 null */
+export function toLedger(raw: unknown): Ledger | null {
   if (!isObj(raw)) return null;
   // planReview는 없어도 된다(계획 검증을 받지 않은 PR, 이 필드가 생기기 전의 원장)
   const { planReview, ...rest } = raw;

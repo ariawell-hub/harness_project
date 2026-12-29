@@ -126,10 +126,12 @@ export function planLevel(o: {
   cfg: HarnessConfig;
   base: string;
   risk: Risk;
+  /** 이 커밋까지의 작성 모델만 본다. 없으면 지금 HEAD */
+  head?: string;
 }): LevelPlan {
   let authors: Author[] = [];
   try {
-    authors = prAuthors(o.root, o.base);
+    authors = prAuthors(o.root, o.base, o.head);
   } catch {
     // 아래에서 작성자 없음으로 본다
   }

@@ -29,7 +29,7 @@ import { githubGet, githubGraphql, resolvePr } from './ci/pr.ts';
 import { RevertError, actRevert, parseRevertAction, planRevert } from './ci/revert.ts';
 import { compareRequiredChecks, toRequiredChecks } from './ci/protection.ts';
 import { parseReviews } from './gates/risk-gate.ts';
-import { readRoundLedger } from './ci/accept-load.ts';
+import { listAcceptComments, readRoundLedger } from './ci/accept-load.ts';
 import {
   REVIEWERS,
   ledgerData,
@@ -38,9 +38,15 @@ import {
   type Ledger,
   type Reviewer,
 } from './ci/ledger.ts';
-import { githubLedgerApi, loadLedger, recordCiFailure, recordLedger } from './ci/ledger-store.ts';
+import {
+  githubLedgerApi,
+  listComments,
+  loadLedger,
+  recordCiFailure,
+  recordLedger,
+} from './ci/ledger-store.ts';
 import { planHashes, planMode } from './ci/plan-hash.ts';
-import { PLAN_HASH_RE } from './ci/results.ts';
+import { PLAN_HASH_RE, recordedContexts } from './ci/results.ts';
 import {
   parseRebuttalData,
   rebuttalData,
@@ -145,7 +151,7 @@ CI(gates 워크플로, 10.4절):
                                            브랜치가 revert/<SHA>면 그 커밋의 main check 결론을 읽어 revert-check를 판정한다
                                            (10.3절. GITHUB_REPOSITORY, GH_TOKEN의 checks: read)
                                            GITHUB_OUTPUT이 있으면 selftest=<true|false>를 쓴다(보호 경로를 바꿨는가)
-  record-status --results <파일> --head-sha <sha> --repo-slug <owner/name> --target-url <url>
+  record-status --results <파일> --head-sha <sha> --repo-slug <owner/name> --target-url <url> [--config-root <dir>]
         [--selftest-needed <true|false>]
                                            결과 검사 뒤 커밋 상태 기록(기록 job, 토큰은 GH_TOKEN)
                                            --selftest-needed가 false가 아니면 자체 테스트 보고서(환경 변수
@@ -228,6 +234,19 @@ type OptionKind = 'string' | 'boolean';
 function writeReproOutput(verdict: unknown): void {
   const output = process.env.GITHUB_OUTPUT;
   if (output) appendFileSync(output, `repro=${reproOutputValue(verdict)}\n`);
+}
+
+/**
+ * main의 설정이 로컬 판정 방식인가(ci.reviewMode, ADR-0010). 설정을 읽지 못하면 아니라고 본다: 기록 명령이 지금처럼
+ * 이어 가다 error를 남기거나 실패한다(fail-closed)
+ */
+function localMode(configRoot: string | undefined): boolean {
+  if (configRoot === undefined) return false;
+  try {
+    return loadConfig(path.resolve(configRoot)).ci.reviewMode === 'local';
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -518,6 +537,10 @@ async function main(argv: string[]): Promise<number> {
       return r.ok ? 0 : 1;
     }
     case 'record-review': {
+      if (localMode(str('config-root'))) {
+        log('record-review: 로컬 판정 방식이다. review/*와 review-ledger는 gates가 쓴다(ADR-0010)');
+        return 0;
+      }
       const token = process.env.GH_TOKEN ?? '';
       if (!token) {
         process.stderr.write('record-review: 환경 변수 GH_TOKEN(검증 App 토큰)이 없다\n');
@@ -662,6 +685,12 @@ async function main(argv: string[]): Promise<number> {
           'review-plan: --base, --head-ref와 환경 변수 GITHUB_OUTPUT이 필요하다\n',
         );
         return 2;
+      }
+      if (cfg.ci.reviewMode === 'local') {
+        // 판정 job을 돌리지 않는다. 리뷰는 작업 PC에서 끝났고 gates가 그 증거를 본다
+        appendFileSync(output, 'claude=false\ncodex=false\n');
+        log('review-plan: 로컬 판정 방식이다. 검증자를 돌리지 않는다(ADR-0010)');
+        return 0;
       }
       // 확인된 revert PR(10.3절)은 검증자를 돌리지 않는다. 대상의 check를 조회하지 못하면 평소대로 검증한다
       const target = revertTarget(branch);
@@ -855,6 +884,10 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'ledger-ci-failure': {
+      if (localMode(str('config-root'))) {
+        log('ledger-ci-failure: 로컬 판정 방식이다. 원장은 작업 PC에 있다(ADR-0010)');
+        return 0;
+      }
       const token = process.env.LEDGER_TOKEN ?? '';
       if (!token) {
         process.stderr.write('ledger-ci-failure: 환경 변수 LEDGER_TOKEN(검증 App 토큰)이 없다\n');
@@ -1159,6 +1192,17 @@ async function main(argv: string[]): Promise<number> {
                 pr: number,
               })
           : undefined;
+      // 로컬 판정의 증거(ADR-0010). main 설정이 local일 때만 runGates가 읽는다
+      const where = { repo: process.env.GITHUB_REPOSITORY ?? '', number };
+      const token = process.env.GH_TOKEN ?? '';
+      const api = process.env.GITHUB_API_URL;
+      const comments =
+        Number.isInteger(number) && number > 0
+          ? {
+              list: () => listComments({ get: githubGet(token, api), ...where }),
+              accepts: () => listAcceptComments({ graphql: githubGraphql(token, api), ...where }),
+            }
+          : undefined;
       const r = await runGates({
         root,
         cfg,
@@ -1167,6 +1211,7 @@ async function main(argv: string[]): Promise<number> {
         headSha,
         reviews,
         prBody,
+        comments,
         planReview,
         targetCheck,
         dismissRule,
@@ -1193,11 +1238,14 @@ async function main(argv: string[]): Promise<number> {
       const raw = file && existsSync(file) ? readFileSync(file, 'utf8') : null;
       // 자체 테스트(12.4절): 값이 정확히 false일 때만 필요 없다고 본다(판정 job이 값을 남기지 못했으면 필요한 것으로 본다)
       const needed = str('selftest-needed');
+      // 이 스크립트는 main의 것이다. 워크플로가 설정 위치를 주지 않으면 스크립트가 있는 체크아웃의 설정을 본다
+      const root = str('config-root') ?? path.join(import.meta.dirname, '..');
       const r = await recordStatuses({
         raw,
         headSha,
         repo,
         targetUrl,
+        contexts: recordedContexts(localMode(root) ? 'local' : 'ci'),
         selfTest:
           needed === undefined
             ? undefined
