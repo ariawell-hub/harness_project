@@ -119,6 +119,7 @@ const HELP = `하네스 명령 (node scripts/harness.ts <명령>)
   new-task --plan <계획 id> --step <N>     다음 step의 브랜치·worktree
   complete-step                            계획 전용 커밋(현재 worktree의 step 완료 처리)
   pr-ready [--undo]                        승인 요청 전 조건 확인 뒤 PR 초안 해제(--undo: 초안으로 되돌림)
+                                           ci.reviewMode가 local이면 check와 로컬 판정의 증거도 확인하고 증거를 PR 댓글로 게시한다
   pre-review --worktree <경로> [--reviewer claude|codex] [--timeout-min <분>] [--probe-only]
                                            main 체크아웃에서: push 전에 그 worktree HEAD를 CI와 같은 판정으로 로컬에서 먼저
                                            본다(0 차단 지적 없음, 1 있음, 2 판정 못 함, 절차서 5절). 설정 ci.reviewMode가 ci면
@@ -1337,7 +1338,7 @@ async function main(argv: string[]): Promise<number> {
       return r.code;
     }
     case 'pr-ready': {
-      const r = prReady(cwd, { undo: flag('undo') });
+      const r = await prReady(cwd, { undo: flag('undo') });
       log(
         r.undone
           ? `pr-ready: PR #${r.pr}을 초안으로 되돌리고 승인 요청 표시를 지웠다`
@@ -1385,6 +1386,13 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'run': {
+      if (loadConfig(repoInfo(cwd).mainRoot).ci.reviewMode === 'local') {
+        process.stderr.write(
+          'run: 로컬 판정 방식(ci.reviewMode: local)은 무인 실행을 지원하지 않는다. runner는 초안 해제 전에 로컬 판정과 증거 게시를 하지 않는다(ADR-0010)\n' +
+            '고치는 법: 대화 세션에서 step을 진행하고 pre-review와 pr-ready로 끝내라. 무인 실행이 필요하면 제작자에게 판정 방식을 ci로 바꿔 달라고 요청하라\n',
+        );
+        return 1;
+      }
       const tool = (str('tool') ?? 'claude') as 'claude' | 'codex' | 'fake';
       const single = str('worker') ?? process.env.HARNESS_WORKER;
       if (!single) {

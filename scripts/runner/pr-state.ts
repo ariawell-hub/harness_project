@@ -72,6 +72,7 @@ export function gatesMissing(required: readonly RequiredState[]): string[] {
  * - review: 검증자의 수정 요청이나 원장의 열린 차단 지적
  * - infra-error: 판정을 내지 못한 체크가 있다(검증자 장애, 기록 실패). 기다린다
  * - wait-ci: 진행 중이거나 아직 없는 필수 체크가 있다
+ * - draft: 로컬 판정 방식(ADR-0010)의 초안이라 아직 없는 필수 체크가 돌지 않는다. `pr-ready`로 초안을 해제해야 돈다
  * - behind: 다른 조건은 갖췄고(risk-gate 포함) main에 뒤처졌다(승인을 이어받을 수 있을 때만 갱신한다)
  * - approval: 제작자의 head 승인만 남았다. 뒤처졌어도 승인 뒤에 갱신한다: main 병합만 더한 갱신은
  *   승인이 유지되므로(10.3절) 승인 전에 갱신할 까닭이 없다(ADR-0008 F3)
@@ -84,6 +85,7 @@ export type PrVerdict =
   | { kind: 'review' }
   | { kind: 'infra-error'; failing: RequiredState[] }
   | { kind: 'wait-ci'; waiting: string[] }
+  | { kind: 'draft' }
   | { kind: 'behind' }
   | { kind: 'approval' }
   | { kind: 'ready' };
@@ -99,6 +101,8 @@ export function classifyPr(i: {
   behind: boolean;
   /** 이 PR이 맡은 step이 completed인가. 아니면 계획 검증 중이거나 진행 중인 PR이다 */
   stepCompleted: boolean;
+  /** 로컬 판정 방식(`ci.reviewMode: local`)인가 */
+  local?: boolean;
 }): PrVerdict {
   if (i.pr.state !== 'open') return { kind: 'closed' };
   // 충돌한 PR은 pull_request 워크플로가 돌지 않아 아무것도 진행되지 않는다. 먼저 푼다
@@ -106,8 +110,12 @@ export function classifyPr(i: {
   // check가 실패하면 판정 워크플로가 돌지 않는다. 다른 체크를 기다리지 않는다
   const actionsFailed = i.required.filter((r) => r.source === 'actions' && r.state === 'failure');
   if (actionsFailed.length) return { kind: 'fix', failing: actionsFailed };
-  const waiting = i.required.filter((r) => r.state === 'pending' || r.state === 'missing');
+  const draft = i.local === true && i.pr.isDraft;
+  const waiting = i.required.filter(
+    (r) => r.state === 'pending' || (r.state === 'missing' && !draft),
+  );
   if (waiting.length) return { kind: 'wait-ci', waiting: waiting.map((r) => r.context) };
+  if (i.required.some((r) => r.state === 'missing')) return { kind: 'draft' };
 
   const failed = i.required.filter((r) => r.state === 'failure');
   const reviewFailed = failed.some((r) => isReview(r.context));
@@ -160,6 +168,8 @@ export function describeVerdict(v: PrVerdict): string {
       return `infra-error (판정 없음: ${v.failing.map((f) => f.context).join(', ')})`;
     case 'wait-ci':
       return `wait-ci (대기: ${v.waiting.join(', ')})`;
+    case 'draft':
+      return 'draft (준비 전이라 CI가 돌지 않는다: 판정을 끝내고 `node scripts/harness.ts pr-ready`로 초안을 해제한다)';
     case 'behind':
       return 'behind (main에 뒤처짐: origin/main을 병합해 갱신한다)';
     case 'approval':

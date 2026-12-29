@@ -1,14 +1,38 @@
 // pr-ready: 승인 요청 전 조건 확인 → 초안 해제 → 승인 요청 표시 (Issue #78 step2)
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { patchId } from '../ci/binding.ts';
+import type { Reviewer } from '../ci/ledger.ts';
+import {
+  LOCAL_LEDGER,
+  readLocalLedger,
+  updateLocalLedger,
+  writeLocalLedger,
+} from '../ci/local-evidence.ts';
+import {
+  applyLocalRound,
+  parseEvidence,
+  renderEvidence,
+  type Evidence,
+} from '../ci/local-review.ts';
+import {
+  fingerprint,
+  localAccepts,
+  type AcceptComment,
+  type LocalAccept,
+} from '../ci/owner-accept.ts';
+import type { Finding, Resolution } from '../ci/verdict.ts';
 import { prReady } from '../commands/pr-ready.ts';
 import { TaskError, completeStep, newTask } from '../commands/task.ts';
 import { approvalMarkerFile, readApprovalMarker } from '../lib/approval.ts';
-import { repoInfo } from '../lib/git.ts';
+import { loadConfig } from '../lib/config.ts';
+import { harnessStateDir, repoInfo } from '../lib/git.ts';
+import type { GitHubPort } from '../lib/github.ts';
 import { FakeGitHub, initFakeState, type FakeState } from '../lib/github-fake.ts';
-import { advanceRemote, commitAll, makeFixture, sh, write, type Fixture } from './helpers.ts';
+import { advanceRemote, commitAll, makeFixture, sh, tmp, write, type Fixture } from './helpers.ts';
+import { STEP, ownerComment, review, type LocalRepo } from './local-fixture.ts';
 
 const ID = '20261115-ready';
 
@@ -51,7 +75,7 @@ test('pr-ready: 조건이 모두 맞으면 초안을 해제하고 승인 요청 
     completeStep(wt);
     push(wt, branch);
     const pr = draftPr(gh, branch);
-    const r = prReady(wt, { github: gh });
+    const r = await prReady(wt, { github: gh });
     assert.equal(r.pr, pr.number);
     assert.equal(gh.findPRByBranch(branch)!.isDraft, false);
     const head = sh('git', ['rev-parse', 'HEAD'], wt);
@@ -59,10 +83,10 @@ test('pr-ready: 조건이 모두 맞으면 초안을 해제하고 승인 요청 
     // 표시는 git이 추적하지 않는 worktree별 상태 폴더에 있다
     assert.equal(sh('git', ['status', '--porcelain'], wt), '');
     // 되돌리기: 초안으로 돌리고 표시를 지운다. 두 번 해도 실패하지 않는다
-    prReady(wt, { github: gh, undo: true });
+    await prReady(wt, { github: gh, undo: true });
     assert.equal(gh.findPRByBranch(branch)!.isDraft, true);
     assert.equal(existsSync(approvalMarkerFile(repoInfo(wt))), false);
-    prReady(wt, { github: gh, undo: true });
+    await prReady(wt, { github: gh, undo: true });
   } finally {
     fx.cleanup();
   }
@@ -74,8 +98,8 @@ test('pr-ready: 조건이 안 되면 이유를 모두 알리고 GitHub은 건드
     const { wt, branch, gh } = await setup(fx);
     push(wt, branch);
     draftPr(gh, branch);
-    const fails = (re: RegExp) => {
-      assert.throws(
+    const fails = async (re: RegExp) => {
+      await assert.rejects(
         () => prReady(wt, { github: gh }),
         (e: unknown) => e instanceof TaskError && re.test(e.message),
       );
@@ -83,23 +107,23 @@ test('pr-ready: 조건이 안 되면 이유를 모두 알리고 GitHub은 건드
       assert.equal(existsSync(approvalMarkerFile(repoInfo(wt))), false);
     };
     // 완료 처리 전
-    fails(/complete-step/);
+    await fails(/complete-step/);
     completeStep(wt);
     // 완료 커밋을 push하지 않았다
-    fails(/push/);
+    await fails(/push/);
     push(wt, branch);
     // 커밋하지 않은 변경
     write(wt, 'src/y.ts', 'export const y = 2;\n');
-    fails(/커밋하지 않은/);
+    await fails(/커밋하지 않은/);
     commitAll(wt, 'more');
     push(wt, branch);
     // main과 충돌한다(DIRTY): 거부한다
     setMergeState(fx, branch, 'DIRTY');
-    fails(/충돌/);
+    await fails(/충돌/);
     // main이 앞서갔지만 충돌하지 않는다: 뒤처진 채 승인을 요청한다(승인 뒤에 갱신한다, ADR-0008 F3)
     advanceRemote(fx, 'other.txt', 'x\n');
     setMergeState(fx, branch, 'BEHIND');
-    prReady(wt, { github: gh });
+    await prReady(wt, { github: gh });
     assert.equal(gh.findPRByBranch(branch)!.isDraft, false);
     sh('git', ['fetch', '-q', 'origin'], wt);
     assert.throws(() => sh('git', ['merge-base', '--is-ancestor', 'origin/main', 'HEAD'], wt));
@@ -114,10 +138,341 @@ test('pr-ready: PR이 없거나 main 체크아웃이면 거부한다', async () 
     const { wt, branch, gh } = await setup(fx);
     completeStep(wt);
     push(wt, branch);
-    assert.throws(() => prReady(wt, { github: gh }), /PR/);
-    assert.throws(() => prReady(fx.root, { github: gh }), /worktree|계획 브랜치/);
+    await assert.rejects(() => prReady(wt, { github: gh }), /PR/);
+    await assert.rejects(() => prReady(fx.root, { github: gh }), /worktree|계획 브랜치/);
     assert.equal(readFileSync(path.join(fx.dir, 'gh.json'), 'utf8').includes('"prs": []'), true);
   } finally {
     fx.cleanup();
+  }
+});
+
+// ---------- 로컬 판정 방식(ci.reviewMode: local, ADR-0010) ----------
+
+const P1: Finding = {
+  severity: 'P1',
+  file: 'src/x.ts',
+  line: 1,
+  title: '값이 틀리다',
+  evidence: '근거',
+  suggestion: '제안',
+  repro: { path: '', content: '' },
+};
+
+/** 완료 처리까지 push한 초안 PR. 로컬 원장은 비어 있다 */
+async function localSetup(over: Record<string, unknown> = {}) {
+  const fx = makeFixture({ ci: { recorderBot: 'recorder[bot]', reviewMode: 'local' }, ...over });
+  const { wt, branch, gh } = await setup(fx);
+  // plan-gate가 보는 섹션과 step 지시서를 채운다
+  const dir = `docs/exec-plans/active/${ID}`;
+  const front = readFileSync(path.join(wt, dir, 'plan.md'), 'utf8').split(/^---$/m)[1];
+  const body = ['목표와 수용 기준', '범위 / 비범위', '검증 방법과 결과'].map(
+    (h) => `## ${h}\n- x\n`,
+  );
+  write(wt, `${dir}/plan.md`, `---${front}---\n# 준비\n\n${body.join('\n')}`);
+  for (const n of [0, 1]) write(wt, `${dir}/step${n}.md`, STEP().replace('Step 0', `Step ${n}`));
+  commitAll(wt, 'plan');
+  completeStep(wt);
+  push(wt, branch);
+  const pr = draftPr(gh, branch).number;
+  const file = path.join(harnessStateDir(repoInfo(wt), 'worktree'), LOCAL_LEDGER);
+  const head = () => sh('git', ['rev-parse', 'HEAD'], wt);
+  /** `pre-review`가 낸 것과 같은 판정 하나를 원장에 더한다(검증자를 띄우지 않는다) */
+  const judged = (
+    before: Evidence | null,
+    reviewer: Reviewer,
+    o: { findings?: Finding[]; resolutions?: Resolution[]; accepts?: LocalAccept[] } = {},
+  ): Evidence => {
+    const base = sh('git', ['merge-base', 'origin/main', 'HEAD'], wt);
+    const r: LocalRepo = { root: wt, cfg: loadConfig(wt), base, planHead: head(), head: head() };
+    const findings = o.findings ?? [];
+    return applyLocalRound(before, {
+      verdict: {
+        verdict: findings.length ? 'request_changes' : 'approve',
+        risk: 'normal',
+        summary: '',
+        findings,
+        resolutions: o.resolutions ?? [],
+      },
+      changed: null,
+      outside: [],
+      promptBase: base,
+      accepts: o.accepts ?? [],
+      review: review(r, reviewer, 'code', { patch: patchId(wt, base) }),
+    }).evidence;
+  };
+  const judge = (reviewer: Reviewer, o: Parameters<typeof judged>[2] = {}) =>
+    updateLocalLedger(file, (before) => judged(before, reviewer, o));
+  /** 제작자의 승인 댓글(편집 이력까지 읽는 GraphQL 응답) */
+  const accepts: AcceptComment[] = [];
+  const graphql = async () => ({
+    repository: {
+      pullRequest: {
+        comments: {
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: accepts.map(({ databaseId, ...c }) => ({
+            ...c,
+            fullDatabaseId: String(databaseId),
+          })),
+        },
+      },
+    },
+  });
+  /** GitHub에 쓴 순서 */
+  const wrote: string[] = [];
+  const github = new Proxy(gh, {
+    get(t, key) {
+      const f = Reflect.get(t, key) as unknown;
+      if (typeof f !== 'function') return f;
+      return (...a: unknown[]) => {
+        if (['comment', 'editComment', 'setDraft'].includes(String(key))) wrote.push(String(key));
+        return (f as (...x: unknown[]) => unknown).apply(t, a);
+      };
+    },
+  }) as GitHubPort;
+  const ready = () => prReady(wt, { github, graphql });
+  /** 거부하고 초안과 표시를 그대로 둔다 */
+  const refused = async (...res: RegExp[]) => {
+    await assert.rejects(ready, (e: unknown) => {
+      assert.ok(e instanceof TaskError, String(e));
+      for (const re of res) assert.match(e.message, re);
+      return true;
+    });
+    assert.equal(gh.getPR(pr)!.isDraft, true);
+    assert.equal(existsSync(approvalMarkerFile(repoInfo(wt))), false);
+    assert.ok(!wrote.includes('setDraft'));
+  };
+  const posted = () => gh.prComments(pr).map((c) => c.body);
+  return {
+    fx,
+    wt,
+    branch,
+    gh,
+    pr,
+    file,
+    head,
+    judged,
+    judge,
+    accepts,
+    wrote,
+    ready,
+    refused,
+    posted,
+  };
+}
+
+test('pr-ready(local): 증거가 없으면 거부한다. 두 판정이 모두 승인이면 증거 댓글을 먼저 쓰고 초안을 해제한다', async () => {
+  const s = await localSetup();
+  try {
+    await s.refused(/evidence-missing/, /pre-review --worktree/);
+    // 검증자 하나의 판정만 있다: 게시는 하지만 초안은 그대로다
+    s.judge('claude');
+    await s.refused(/review\/codex: review-missing/);
+    assert.deepEqual(s.wrote, ['comment']);
+    s.judge('codex');
+    const r = await s.ready();
+    assert.equal(r.sha, s.head());
+    assert.deepEqual(s.wrote, ['comment', 'editComment', 'setDraft']);
+    assert.equal(s.gh.getPR(s.pr)!.isDraft, false);
+    assert.equal(readApprovalMarker(repoInfo(s.wt)), s.head());
+    assert.equal(s.posted().length, 1);
+    assert.deepEqual(parseEvidence(s.posted()[0]), readLocalLedger(s.file));
+
+    // 되돌리기는 증거 댓글을 지우지 않는다. 다시 부르면 같은 증거라 댓글을 쓰지 않는다
+    await prReady(s.wt, { github: s.gh, undo: true });
+    assert.equal(s.gh.getPR(s.pr)!.isDraft, true);
+    assert.equal(s.posted().length, 1);
+    await s.ready();
+    assert.deepEqual(s.wrote, ['comment', 'editComment', 'setDraft', 'setDraft']);
+
+    // 판정 뒤 코드를 바꾸면 그 증거로는 통과하지 못한다
+    await prReady(s.wt, { github: s.gh, undo: true });
+    write(s.wt, 'src/x.ts', 'export const x = 2;\n');
+    commitAll(s.wt, 'more');
+    push(s.wt, s.branch);
+    s.wrote.length = 0;
+    await s.refused(/evidence-stale/);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pr-ready(local): 열린 P1이 있으면 증거만 게시한다. 제작자가 승인해도 그 검증자가 다시 판정해야 통과한다', async () => {
+  const s = await localSetup();
+  try {
+    s.judge('claude');
+    s.judge('codex', { findings: [P1] });
+    await s.refused(/open-blocking/, /review-changes/, /제작자/);
+    assert.deepEqual(s.wrote, ['comment']);
+    const [f1] = readLocalLedger(s.file)!.ledger.findings;
+    const line = `/harness accept F1 ${fingerprint(f1)}`;
+    assert.ok(s.posted()[0].includes(line));
+
+    // 승인: 지적은 닫히지만 codex의 마지막 판정은 수정 요청이다. 증거를 다시 쓰지 않는다
+    s.accepts.push(ownerComment(line));
+    await s.refused(/review\/codex: review-changes/, /--reviewer/);
+    assert.deepEqual(s.wrote, ['comment']);
+
+    // pre-review가 승인을 원장에 반영하고 codex가 새 차단 지적 없이 승인했다
+    s.judge('codex', { accepts: localAccepts(s.accepts, 'maker') });
+    assert.equal(readLocalLedger(s.file)!.ledger.findings[0].status, 'accepted');
+    await s.ready();
+    assert.deepEqual(s.wrote, ['comment', 'editComment', 'setDraft']);
+    assert.equal(s.gh.getPR(s.pr)!.isDraft, false);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+/** 표준 명령은 test 하나뿐인 설정. test는 작업 트리에서 이 스크립트를 돌린다 */
+function testCommand(script: string) {
+  const file = path.join(tmp(), 'test.cjs');
+  writeFileSync(file, script);
+  const none = ['setup', 'fmt', 'lint', 'build', 'dev', 'verify'].map((k) => [k, null] as const);
+  const test = { run: `node "${file.replaceAll('\\', '/')}"`, timeoutSec: 60 };
+  return { commands: { ...Object.fromEntries(none), test } };
+}
+
+test('pr-ready(local): check가 실패하면 증거를 게시하지 않고, 통과한 트리에서는 다시 돌리지 않는다', async () => {
+  const count = path.join(tmp(), 'count');
+  // 부를 때마다 한 글자를 남기고, src/x.ts의 값이 1이면 실패한다
+  const s = await localSetup(
+    testCommand(`const fs = require('node:fs');
+fs.appendFileSync(${JSON.stringify(count)}, 'x');
+process.exit(fs.readFileSync('src/x.ts', 'utf8').includes('= 1') ? 1 : 0);
+`),
+  );
+  try {
+    const runs = () => readFileSync(count, 'utf8').length;
+    s.judge('claude');
+    s.judge('codex');
+    await s.refused(/check/);
+    assert.deepEqual(s.wrote, []);
+    assert.equal(runs(), 1);
+    write(s.wt, 'src/x.ts', 'export const x = 2;\n');
+    commitAll(s.wt, 'fix');
+    push(s.wt, s.branch);
+    s.judge('claude');
+    s.judge('codex');
+    await s.ready();
+    assert.equal(runs(), 2);
+    await prReady(s.wt, { github: s.gh, undo: true });
+    await s.ready();
+    assert.equal(runs(), 2, '같은 트리의 통과는 캐시로 인정한다');
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pr-ready(local): check가 도는 동안 HEAD가 바뀌었으면 게시도 해제도 하지 않는다', async () => {
+  const s = await localSetup(
+    testCommand(
+      `require('node:child_process').execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'late']);\n`,
+    ),
+  );
+  try {
+    s.judge('claude');
+    s.judge('codex');
+    await s.refused(/HEAD/);
+    assert.deepEqual(s.wrote, []);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pr-ready(local): 댓글 쓰기가 실패하면 초안을 그대로 두고, 다시 부르면 이어서 끝낸다', async () => {
+  const s = await localSetup();
+  try {
+    s.judge('claude');
+    s.judge('codex', { findings: [P1] });
+    const fault = (f: 'reject' | 'lost') => {
+      const state = path.join(s.fx.dir, 'gh.json');
+      const now = JSON.parse(readFileSync(state, 'utf8')) as FakeState;
+      writeFileSync(state, JSON.stringify({ ...now, commentFaults: [f] }));
+    };
+    fault('reject');
+    await s.refused(/증거 댓글을 쓰지 못했다/);
+    assert.deepEqual(s.posted(), []);
+    // 댓글은 달렸는데 응답을 받지 못했다: 다시 부르면 그 댓글을 고친다(둘이 되지 않는다)
+    fault('lost');
+    await s.refused(/증거 댓글을 쓰지 못했다/);
+    s.judge('codex', { resolutions: [{ id: 'F1', status: 'fixed', note: '' }] });
+    fault('reject');
+    await s.refused(/증거 댓글을 쓰지 못했다/);
+    await s.ready();
+    assert.equal(s.posted().length, 1);
+    assert.deepEqual(parseEvidence(s.posted()[0]), readLocalLedger(s.file));
+    assert.deepEqual(s.wrote, ['comment', 'comment', 'editComment', 'editComment', 'setDraft']);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pr-ready(local): 게시한 증거가 로컬 원장보다 앞서면 덮어쓰지 않고, 갈라졌거나 깨졌으면 멈춘다', async () => {
+  const s = await localSetup();
+  try {
+    s.judge('claude');
+    const older = readLocalLedger(s.file)!;
+    s.judge('codex', { findings: [P1] });
+    await s.refused(/open-blocking/);
+    const [body] = s.posted();
+    // 다른 작업 PC에서 판정했다: 옛 원장으로 덮으면 열린 지적이 사라진다
+    writeLocalLedger(s.file, older);
+    await s.refused(/open-blocking/);
+    assert.deepEqual(s.posted(), [body]);
+    // 로컬 원장이 없으면 게시된 증거로 검사한다
+    rmSync(s.file);
+    await s.refused(/open-blocking/);
+    assert.deepEqual(s.posted(), [body]);
+    // 같은 자리에서 다른 판정을 했다
+    writeLocalLedger(s.file, s.judged(older, 'codex'));
+    await s.refused(/서로 다른 판정/);
+    assert.deepEqual(s.posted(), [body]);
+    // 로컬 원장이 깨졌다
+    writeFileSync(s.file, '{');
+    await s.refused(/로컬 원장이 깨졌다/);
+    assert.deepEqual(s.posted(), [body]);
+    // 게시된 증거가 깨졌다: 로컬 판정이 모두 승인이어도 덮어쓰지 않는다(그 안에 열린 지적이 있었을 수 있다)
+    writeLocalLedger(s.file, s.judged(older, 'codex'));
+    const broken = body.split('\n')[0];
+    s.gh.editCommentAs(s.pr, 0, 'harness-bot', broken);
+    await s.refused(/형식이 다르다.*제작자에게/);
+    assert.deepEqual(s.posted(), [broken]);
+    s.gh.editCommentAs(s.pr, 0, 'harness-bot', body);
+    // 증거 댓글이 둘이다
+    rmSync(s.file);
+    s.gh.comment(s.pr, body);
+    await s.refused(/증거 댓글이 2개다/);
+    assert.deepEqual(s.wrote, ['comment']);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pr-ready(local): 남이 단 증거는 세지 않고, 증거의 보이는 글을 고쳤으면 다시 쓴다', async () => {
+  const s = await localSetup();
+  try {
+    s.judge('claude');
+    s.judge('codex');
+    s.gh.commentAs(s.pr, 'stranger', renderEvidence(readLocalLedger(s.file)!));
+    await s.ready();
+    assert.deepEqual(s.wrote, ['comment', 'setDraft']);
+    await prReady(s.wt, { github: s.gh, undo: true });
+    s.gh.editCommentAs(s.pr, 1, 'harness-bot', s.posted()[1].replace('| 승인 |', '| 수정 요청 |'));
+    await s.ready();
+    assert.deepEqual(s.wrote, ['comment', 'setDraft', 'editComment', 'setDraft']);
+    assert.equal(s.posted()[1], renderEvidence(readLocalLedger(s.file)!));
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pr-ready(local): 계획 검증 대상인데 증거에 지금 계획의 승인이 없으면 거부한다(CI의 plan-gate와 같은 함수)', async () => {
+  const s = await localSetup({ planReview: { required: true } });
+  try {
+    s.judge('claude');
+    s.judge('codex');
+    await s.refused(/plan-gate: .*교차 검증 승인/);
+  } finally {
+    s.fx.cleanup();
   }
 });

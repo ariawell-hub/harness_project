@@ -207,6 +207,8 @@ export interface GitHubPort {
   /** 최근 댓글(오래된 것부터, 최대 100개)과 각 댓글의 편집 이력 */
   comments(n: number): Comment[];
   comment(n: number, body: string): void;
+  /** 댓글 하나의 본문을 바꾼다. id는 `prComments`가 준 번호다 */
+  editComment(id: number, body: string): void;
   /**
    * PR(또는 Issue)의 댓글 전체를 시간순으로. 지적 원장(10.2절 (4))을 읽는 데 쓴다.
    * 끝까지 읽지 못하면 예외다(일부만 읽고 "원장이 없다"고 판단하지 않는다)
@@ -603,6 +605,13 @@ export class GhCli implements GitHubPort {
   }
   comment(n: number, body: string): void {
     gh(['api', `repos/{owner}/{repo}/issues/${n}/comments`, '-F', 'body=@-'], this.cwd, body);
+  }
+  editComment(id: number, body: string): void {
+    gh(
+      ['api', '-X', 'PATCH', `repos/{owner}/{repo}/issues/comments/${id}`, '-F', 'body=@-'],
+      this.cwd,
+      body,
+    );
   }
   prComments(n: number): { id: number; author: string; body: string }[] {
     if (!Number.isInteger(n) || n <= 0) throw new GitHubError(`PR 번호 형식 오류: ${n}`);

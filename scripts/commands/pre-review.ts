@@ -230,7 +230,7 @@ const ghGet =
     return JSON.parse(r.stdout);
   };
 
-const ghGraphql =
+export const ghGraphql =
   (cwd: string): Graphql =>
   async (query, variables) => {
     const r = spawnSync('gh', ['api', 'graphql', '--input', '-'], {
@@ -656,7 +656,7 @@ async function run(
       const inherit = theirs !== null && !(stored && continues(theirs.ledger, stored.ledger));
       if (inherit && stored && !continues(stored.ledger, theirs.ledger))
         return stop(
-          `로컬 원장과 PR의 증거가 서로 다른 판정을 담고 있다(다른 작업 PC에서도 판정했다). 증거를 따르려면 로컬 원장을 지운다: ${ledgerFile}`,
+          `로컬 원장과 PR의 증거가 서로 다른 판정을 담고 있다(다른 작업 PC에서도 판정했다). 증거를 따르려면 제작자가 로컬 원장을 지운다: ${ledgerFile}`,
         );
       const from = (inherit ? theirs : stored)?.ledger.promptBase ?? baseTip;
       // 검증자에게 줄 프롬프트를 이 커밋에서 읽는다. 증거에 적힌 값이라 main의 커밋일 때만 쓴다(gates도 그것만 인정한다)

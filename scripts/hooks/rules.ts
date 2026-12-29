@@ -8,6 +8,7 @@ import type { RepoInfo } from '../lib/git.ts';
 import { PLANS_DIR, parseBranch } from '../lib/plan.ts';
 import { globToRegExp, type Problem } from '../lib/util.ts';
 import { matchDbCommand } from './db-commands.ts';
+import { ghWords, ledgerFileRule, localReviewRules } from './evidence.ts';
 import {
   baseName,
   commandName,
@@ -58,6 +59,8 @@ export interface GuardContext {
   approvalPending?: (dir: string, branch: string | null) => number | null;
   /** 브랜치 계획의 위험도(low|normal|high). 모르면 null */
   planRisk?: (dir: string, branch: string | null) => string | null;
+  /** 로컬 판정 방식(`ci.reviewMode`가 `ci`가 아니다, ADR-0010)인가. 없으면 아니다 */
+  localReview?: () => boolean;
   /** MCP 도구 규칙(`guard.mcp`). 없으면 기본값이다. 설정이 틀리면 던지고 훅이 막는다 */
   mcp?: () => McpGuardConfig;
 }
@@ -456,6 +459,20 @@ function ghRules(c: SimpleCommand, cwd: string, ctx: GuardContext): Problem | nu
       'gh pr ready를 직접 실행하려 했다. 초안 해제는 승인 요청이라 조건 확인이 먼저다',
       'worktree 안에서 `node scripts/harness.ts pr-ready`를 써라(완료 처리·push·main 병합을 확인하고 초안을 해제한다). ' +
         '초안으로 되돌릴 때는 `node scripts/harness.ts pr-ready --undo`',
+      APPROVAL_DOC,
+    );
+  }
+  const [w1, w2] = ghWords(a);
+  if (
+    w1 === 'pr' &&
+    (w2 === 'create' || w2 === 'new') &&
+    !a.some((x) => x === '--draft' || x === '-d' || x === '--help') &&
+    ctx.localReview?.()
+  ) {
+    return v(
+      '승인 요청 순서',
+      '초안이 아닌 PR을 만들려 했다. 로컬 판정 방식에서는 준비가 끝난 뒤에만 초안을 해제한다(CI를 한 번만 돌린다)',
+      '`gh pr create --draft`로 올리고, 판정을 끝낸 뒤 `node scripts/harness.ts pr-ready`로 초안을 해제하라',
       APPROVAL_DOC,
     );
   }
@@ -941,7 +958,8 @@ export function evaluateBash(
   const raw = rawRules(command);
   if (raw) return raw;
   let procedural: Problem | null = null;
-  for (const c of parseShell(command, dialect)) {
+  const commands = parseShell(command, dialect);
+  for (const c of commands) {
     // 분석기가 읽지 못한 명령은 통과시키지 않는다: 실행될 명령이 읽은 것과 다를 수 있다
     if (c.incomplete) {
       return v(
@@ -958,6 +976,9 @@ export function evaluateBash(
       secretRules(c, p, ctx) ??
       (head === 'git' ? gitRules(p, cwd, ctx) : null) ??
       (head === 'gh' ? ghRules(p, cwd, ctx) : null) ??
+      (ctx.localReview?.()
+        ? localReviewRules(c, { command, commands, cwd, home: ctx.home ?? homedir() })
+        : null) ??
       (c.argv.length ? dbRules(c, ctx, dbCommands) : null) ??
       (p.argv.length ? rmRule(p, cwd, ctx) : null) ??
       (p.argv.length ? externalRules(p) : null);
@@ -1024,6 +1045,8 @@ export function evaluateFile(
     );
   }
   if (kind === 'read') return null;
+  const ledger = ledgerFileRule(abs);
+  if (ledger && ctx.localReview?.()) return ledger;
   const cur = ctx.repo;
   if (!cur) return null;
   // 쓰기 대상이 같은 리포의 다른 worktree면 그 worktree 기준으로 판정한다(Issue #16).

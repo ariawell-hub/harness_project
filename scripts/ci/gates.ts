@@ -157,6 +157,34 @@ function planGateResult(o: RunGatesOptions, g1: PlanG1 | undefined): Omit<GateRe
   };
 }
 
+/** `plan-gate` 판정. 로컬 판정의 증거(ADR-0010)를 주면 원장 대신 그 증거의 계획 승인을 G1에 쓴다. 던지지 않는다 */
+export async function judgePlan(o: RunGatesOptions, ev?: EvidenceCheck): Promise<GateResult> {
+  try {
+    // 계획 승인을 본 때만 채운다(계획이 base와 같은 PR은 보지 않는다)
+    let notes: string[] = [];
+    const g1 = await planG1(
+      ev
+        ? {
+            ...o,
+            planReview: async () => {
+              if (ev.planError !== null) throw new Error(ev.planError);
+              notes = ev.planNotes;
+              return ev.planReview;
+            },
+          }
+        : o,
+    );
+    return guarded('plan-gate', () => {
+      const r = planGateResult(o, g1);
+      return r.state === 'success' ? r : { ...r, details: [...r.details, ...notes] };
+    });
+  } catch (e) {
+    return guarded('plan-gate', () => {
+      throw e;
+    });
+  }
+}
+
 /**
  * 이 PR에 자체 테스트(gates 워크플로 selftest job, 12.4절)가 필요한가: 보호 경로를 바꿨다(harness-guard와 같은 판단).
  * 판단하지 못하면 true다(fail-closed)
@@ -204,31 +232,7 @@ export async function runGates(o: RunGatesOptions): Promise<GateResults> {
             description: 'revert PR: 계획 불필요',
             details: [],
           };
-        try {
-          const ev = local;
-          // 계획 승인을 본 때만 채운다(계획이 base와 같은 PR은 보지 않는다)
-          let notes: string[] = [];
-          const g1 = await planG1(
-            ev
-              ? {
-                  ...o,
-                  planReview: async () => {
-                    if (ev.planError !== null) throw new Error(ev.planError);
-                    notes = ev.planNotes;
-                    return ev.planReview;
-                  },
-                }
-              : o,
-          );
-          return guarded('plan-gate', () => {
-            const r = planGateResult(o, g1);
-            return r.state === 'success' ? r : { ...r, details: [...r.details, ...notes] };
-          });
-        } catch (e) {
-          return guarded('plan-gate', () => {
-            throw e;
-          });
-        }
+        return judgePlan(o, local);
       },
       'harness-guard': () => {
         const g = guarded('harness-guard', () => {

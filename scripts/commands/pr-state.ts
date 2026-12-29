@@ -142,7 +142,13 @@ export function inspectVerdict(
   const { remote, defaultBranch } = cfg.github;
   const behind = behindOf(root, remote, defaultBranch, pr.headSha);
   const stepCompleted = stepCompletedOf(root, pr.head, pr.headSha);
-  const verdict = classifyPr({ pr, required, behind: behind === true, stepCompleted });
+  const verdict = classifyPr({
+    pr,
+    required,
+    behind: behind === true,
+    stepCompleted,
+    local: cfg.ci.reviewMode === 'local',
+  });
   return { required, behind, stepCompleted, verdict };
 }
 
@@ -191,8 +197,11 @@ export function prState(cwd: string, prNumber: number | null): number {
     return 0;
   }
   const { required, behind, stepCompleted, verdict } = inspectVerdict(info.root, cfg, gh, pr);
+  // 로컬 판정 방식의 초안에서는 CI가 돌지 않는다(ADR-0010)
+  const idle = cfg.ci.reviewMode === 'local' && pr.isDraft;
   for (const r of required) {
-    log(`- ${r.context} [${r.source}]: ${r.state}${r.description ? ` — ${r.description}` : ''}`);
+    const note = idle && r.state === 'missing' ? '준비 전이라 돌지 않는다' : r.description;
+    log(`- ${r.context} [${r.source}]: ${r.state}${note ? ` — ${note}` : ''}`);
   }
   const noGates = gatesMissing(required);
   if (noGates.length) log(gatesMissingLine(noGates, pr.head));

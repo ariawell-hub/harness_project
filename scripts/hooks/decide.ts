@@ -103,18 +103,21 @@ function loadGuardConfig(root: string | null): {
   dbClients: string[];
   dbCommands?: unknown;
   mcp?: unknown;
+  reviewMode?: unknown;
 } {
   if (!root) return { dbPatterns: [], dbClients: [] };
   const f = path.join(root, 'harness.config.json');
   if (!existsSync(f)) return { dbPatterns: [], dbClients: [] };
   const cfg = JSON.parse(readFileSync(f, 'utf8')) as {
     guard?: { dbPatterns?: string[]; dbClients?: string[]; dbCommands?: unknown; mcp?: unknown };
+    ci?: { reviewMode?: unknown };
   };
   return {
     dbPatterns: cfg.guard?.dbPatterns ?? [],
     dbClients: cfg.guard?.dbClients ?? [],
     dbCommands: cfg.guard?.dbCommands,
     mcp: cfg.guard?.mcp,
+    reviewMode: cfg.ci?.reviewMode,
   };
 }
 
@@ -152,6 +155,7 @@ export function buildContext(
   // guard.dbCommands도 guard.mcp처럼 메인 체크아웃의 설정으로 판정한다: worktree의 빈 목록이나 옛 설정이
   // 메인의 차단을 풀 수 없다. Bash 명령을 판정할 때만 읽고(한 번 읽어 다시 쓴다), 틀리면 던져서 그 호출을 막는다
   let dbCommands: DbCommandRule[] | null = null;
+  let local: boolean | null = null;
   return {
     repo,
     hasCommits: repo ? hasCommits(repo.root) : undefined,
@@ -165,6 +169,11 @@ export function buildContext(
     dbClients,
     dbCommands: () =>
       (dbCommands ??= resolveDbCommands(loadGuardConfig(repo?.mainRoot ?? null).dbCommands)),
+    // 판정 방식도 메인 체크아웃의 설정으로 정한다. 모르는 값이면 막는 쪽(로컬 판정 방식)으로 본다
+    localReview: () => {
+      const mode = loadGuardConfig(repo?.mainRoot ?? null).reviewMode;
+      return (local ??= mode !== undefined && mode !== 'ci');
+    },
     // MCP 규칙은 메인 체크아웃의 설정으로 판정한다(훅 코드도 그쪽 것이 돈다):
     // worktree에서 고친, 아직 병합되지 않은 설정으로 규칙을 풀 수 없다. MCP 호출 때만 읽고, 틀리면 던져서 막는다
     mcp: () => resolveMcpGuard(loadGuardConfig(repo?.mainRoot ?? null).mcp),

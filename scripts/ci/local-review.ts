@@ -261,14 +261,14 @@ const R = EVIDENCE_REASONS;
 export type EvidenceSource = Evidence | Problem;
 
 /**
- * PR 댓글에서 증거를 고른다. 허용된 작성자(봇·제작자 계정)의 댓글만 센다. 남이 단 표식 댓글은 건너뛴다: 공개 리포에서
- * 외부인이 댓글로 병합을 막지 못하게 한다. 허용된 작성자의 증거가 둘 이상이면 어느 것인지 정하지 않는다
+ * 증거 댓글을 고른다. 허용된 작성자(봇·제작자 계정)의 댓글만 센다. 남이 단 표식 댓글은 건너뛴다: 공개 리포에서 외부인이
+ * 댓글로 병합을 막지 못하게 한다
  */
-export function evidenceFrom(
+export const evidenceComments = (
   comments: readonly IssueComment[],
   authors: readonly string[],
-): EvidenceSource {
-  const mine = comments.filter((c) => {
+): IssueComment[] =>
+  comments.filter((c) => {
     const login = c?.user?.login;
     return (
       typeof login === 'string' &&
@@ -277,6 +277,13 @@ export function evidenceFrom(
       c.body.startsWith(EVIDENCE_MARKER)
     );
   });
+
+/** PR 댓글의 증거. 허용된 작성자의 증거가 둘 이상이면 어느 것인지 정하지 않는다 */
+export function evidenceFrom(
+  comments: readonly IssueComment[],
+  authors: readonly string[],
+): EvidenceSource {
+  const mine = evidenceComments(comments, authors);
   if (mine.length === 0) return { code: R.missing, why: '로컬 판정의 증거 댓글이 없다' };
   if (mine.length > 1)
     return { code: R.invalid, why: `증거 댓글이 ${mine.length}개다. 하나만 남긴다` };

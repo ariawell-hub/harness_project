@@ -276,7 +276,8 @@ function makeSample(
  * runner를 띄우는 시나리오의 설정: 대상 하네스의 설정에서 표준 명령을 끄고(샘플 리포에는 의존성이 없다)
  * 세션·AC 시간 제한과 대기를 줄인다. 대상의 설정에서 만들므로 그 하네스가 더한 항목이 빠지지 않는다.
  * 샘플 리포에는 대상 하네스의 문서가 일부만 있어, 복사한 문서(AGENTS.md 등)는 doc-lint에서 뺀다
- * (링크 대상이 없다). runner가 만드는 계획 폴더는 그대로 검사한다
+ * (링크 대상이 없다). runner가 만드는 계획 폴더는 그대로 검사한다. 판정 방식은 `ci`로 둔다: `local`에서는 runner가
+ * 시작하지 않는다(ADR-0010)
  */
 export function runnerConfig(
   harness: string,
@@ -286,6 +287,7 @@ export function runnerConfig(
     commands?: Record<string, unknown>;
     limits?: Record<string, unknown>;
     docLint?: { exclude?: string[] };
+    ci?: Record<string, unknown>;
   };
   return {
     commands: Object.fromEntries(Object.keys(cfg.commands ?? {}).map((k) => [k, null])),
@@ -294,6 +296,7 @@ export function runnerConfig(
       exclude: [...(cfg.docLint?.exclude ?? []), 'AGENTS.md', 'CLAUDE.md', 'docs/harness/**'],
     },
     ...over,
+    ci: { ...cfg.ci, ...(over.ci as Record<string, unknown> | undefined), reviewMode: 'ci' },
     limits: {
       ...cfg.limits,
       sessionTimeoutMin: 1,
