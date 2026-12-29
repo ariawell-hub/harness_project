@@ -149,15 +149,17 @@ export function planOwnerOf(root: string, id: string): string | null {
 }
 
 /**
- * 하네스가 쓰는 원격의 호스트. 원격의 이름은 메인 체크아웃의 설정에서 읽는다. 실제 이름 뒤에 `-<글자>`를 붙인 ssh 별칭
- * (`github.com-work`)은 앞부분을 호스트로 본다. 로컬 경로나 다른 별칭이면 실제 호스트를 모르므로 null
+ * 하네스가 쓰는 원격의 호스트. 원격의 이름은 메인 체크아웃의 설정에서 읽는다. ssh 주소의 이름은 별칭일 수 있다:
+ * `github.com-work`는 github.com으로 보고, 도메인 이름의 꼴이 아니면 모른다(null). 로컬 경로도 null이다
  */
 function remoteHostOf(root: string): string | null {
   const { remote = 'origin' } = loadGuardConfig(root);
   const url = gitTry(['remote', 'get-url', remote], root).stdout.trim();
-  const host =
-    /^(?:\w+:\/\/)?(?:[^@/]*@)?(?![^/]*@)((?:[\w-]+\.)+(?:[a-z]+|\d+))(?:-[\w-]+)?[:/]/i.exec(url);
-  return host?.[1].toLowerCase() ?? null;
+  const [, scheme, name] = /^(?:(\w+):\/\/)?(?:[^@/]*@)?([\w.-]+)[:/]/.exec(url) ?? [];
+  const host = name?.toLowerCase();
+  if (!host || /^https?$/i.test(scheme ?? '')) return host ?? null;
+  if (host.startsWith('github.com-')) return 'github.com';
+  return /\.([a-z]+|\d+)$/.test(host) ? host : null;
 }
 
 /** 판정 문맥. 작업자 이름 규칙은 new-task의 owner 기본값과 같다 */

@@ -407,10 +407,9 @@ function curlPost(args: string[], o: Call): Post | null {
   const hidden = hiddenArgs(args, a, urls, o);
   const names = [...a.flags, ...a.opts.map(([n]) => n)];
   const methods = of('-X', '--request');
+  const isKnown = (n: string) => [CURL_READS, CURL_DATA, CURL_SENDS].some((x) => x.test(n));
   // `--` 뒤는 모두 주소다. readArgs는 옵션으로 읽는다
-  const odd = args.includes('--')
-    ? '--'
-    : names.find((n) => ![CURL_READS, CURL_DATA, CURL_SENDS].some((known) => known.test(n)));
+  const odd = args.includes('--') ? '--' : names.find((n) => !isKnown(n));
   const get = methods.length > 0 || a.flags.includes('-G') || a.flags.includes('--get');
   if (
     !hidden &&
@@ -420,7 +419,9 @@ function curlPost(args: string[], o: Call): Post | null {
   )
     return null;
   const write = odd ? `확인하지 못한 curl 옵션: ${odd}` : 'curl로 GitHub에 쓰는 요청';
-  const whys = urls.map((u) => {
+  // 모르는 옵션의 값도 주소일 수 있다(`--request-target=/…`). 공백 뒤에 온 값은 rest에 있다
+  const values = a.opts.flatMap(([n, v]) => (isKnown(n) ? [] : [v]));
+  const whys = [...urls, ...values].map((u) => {
     // curl도 주소의 `{a,b}`와 `[a-b]`를 펼치고, 스킴 뒤의 슬래시는 몇 개든 받는다
     const inserted = (x: string) => isDynamic(x, o) || /\{|\[/.test(x);
     const host = u
@@ -433,9 +434,7 @@ function curlPost(args: string[], o: Call): Post | null {
     if (to === 'other' && !odd) return undefined;
     const remote = o.remoteHost();
     if (inserted(host) || host.includes('%') || isApiHost(host, remote)) return write;
-    if (to === 'other') return undefined;
-    if (/github/i.test(host)) return write;
-    return remote ? undefined : UNKNOWN_SERVER;
+    return to === 'other' || remote ? undefined : UNKNOWN_SERVER;
   });
   const why = whys.find((x) => x !== undefined);
   // 주소가 글에 없다(설정 파일, PowerShell의 `(명령)`)

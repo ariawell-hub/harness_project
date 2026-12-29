@@ -1044,7 +1044,6 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     [`curl "$OPT" x ${API}/${COMMENTS}`, /옵션이 될 수 있는 변수/],
     ['curl $ARGS', /옵션이 될 수 있는 변수/],
     [`curl "$OPT" --url ${API}/${COMMENTS}`, /옵션이 될 수 있는 변수/],
-    ['curl --json @x https://github.example.com/api/graphql', /curl/],
     [`curl --data-binary @x "$API/${COMMENTS}"`, /curl/],
     [`curl -d x "https://api.git{hub,x}.com/${COMMENTS}"`, /curl/],
     [`curl -d x "${API}/repos/o/r/issues/3/com[m-m]ents"`, /curl/],
@@ -1136,6 +1135,7 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     'curl -s http://localhost:3000/a | xargs -n1 echo',
     'curl --proto =https --tlsv1.2 -sSfL https://raw.githubusercontent.com/o/r/main/install.sh',
     'curl --proto =https -fLO https://github.com/o/r/releases/download/v1/a.tgz',
+    'curl --proto =https -sSfL "https://raw.githubusercontent.com/o/r/$V/install.sh"',
     `grep -rn harness-local-review scripts`,
     `cat ${dir}/evidence.md`,
     'node scripts/harness.ts pr-ready',
@@ -1154,13 +1154,28 @@ test('로컬 판정 방식: 리포가 있는 서버로 쓰는 curl 요청은 호
     'curl --json @payload.json https://u:p@ghe.example.com/api/graphql',
     'curl --json @payload.json https://api.ghe.example.com/graphql',
     'curl --json @payload.json "https://ghe.example.com/api/v3/$P"',
+    // 모르는 옵션의 값도 주소일 수 있다
+    'curl --json @payload.json --request-target=/api/graphql https://ghe.example.com',
+    'curl --json @payload.json --request-target /api/graphql https://ghe.example.com',
   ]) {
-    assert.match(what(cmd, enterprise), /curl로 GitHub에/, `차단되어야 한다: ${cmd}`);
+    assert.match(
+      what(cmd, enterprise),
+      /curl로 GitHub에|--request-target/,
+      `차단되어야 한다: ${cmd}`,
+    );
     // 원격의 호스트를 모르면 그 서버일 수 있다
     for (const remoteHost of [undefined, () => null])
       assert.match(what(cmd, localCtx({ remoteHost })), /원격 주소/, cmd);
     assert.equal(bash(cmd, localCtx()), null, `다른 서버면 허용한다: ${cmd}`);
   }
+  // 댓글의 주소는 어느 서버든 막는다
+  const path = '/api/v3/repos/o/r/issues/3/comments';
+  for (const c of [enterprise, localCtx(), localCtx({ remoteHost: () => null })])
+    for (const to of [`=${path}`, ` ${path}`])
+      assert.match(
+        what(`curl --json @x --request-target${to} https://ghe.example.com`, c),
+        /--request-target/,
+      );
   const odd = 'curl --proto =https https://ghe.example.com/api/v3/x';
   assert.match(what(odd, enterprise), /--proto/);
   // 모르는 옵션만으로는 막지 않는다. 설치 스크립트를 받는 평범한 명령이다
@@ -1192,11 +1207,15 @@ test('훅의 문맥: 설정된 원격의 호스트를 읽는다. 알 수 없으�
     ['https://user@GHE.example.com:8443/o/r.git', 'ghe.example.com'],
     ['ssh://git@ghe.example.com:22/o/r.git', 'ghe.example.com'],
     ['git@ghe.example.com:o/r.git', 'ghe.example.com'],
-    ['https://10.0.0.5/o/r', '10.0.0.5'],
+    ['git@10.0.0.5:o/r.git', '10.0.0.5'],
+    ['https://git.corp-internal/o/r', 'git.corp-internal'],
+    ['https://first.last:pw@ghe/o/r', 'ghe'],
     // 계정마다 키를 나눌 때 쓰는 ssh 별칭
     ['git@github.com-work:o/r.git', 'github.com'],
+    ['ssh://git@github.com-work/o/r.git', 'github.com'],
+    // 실제 이름인지 별칭인지 알 수 없다
+    ['git@ghe.example.com-work:o/r.git', null],
     ['git@work:o/r.git', null],
-    ['https://first.last:pw@ghe/o/r', null],
     ['C:/repos/a.b/r.git', null],
     ['/srv/a.b/r.git', null],
     ['../a.b/r.git', null],
