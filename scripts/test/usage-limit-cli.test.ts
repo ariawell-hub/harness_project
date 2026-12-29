@@ -9,7 +9,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { HARNESS_ROOT, tmp } from './helpers.ts';
+import { HARNESS_ROOT, configRootWith, tmp } from './helpers.ts';
 
 const HARNESS = path.join(HARNESS_ROOT, 'scripts/harness.ts');
 const HEAD = '1'.repeat(40);
@@ -100,7 +100,7 @@ async function chain(message: string) {
     [
       'record-review',
       ...['--context', 'review/codex', '--needed', 'true', '--verdict', verdict],
-      ...['--head-sha', HEAD, '--repo-slug', 'o/r'],
+      ...['--head-sha', HEAD, '--repo-slug', 'o/r', '--config-root', configRootWith('ci')],
       ...['--target-url', 'https://github.com/o/r/actions/runs/1', '--unavailable', value],
     ],
     dir,

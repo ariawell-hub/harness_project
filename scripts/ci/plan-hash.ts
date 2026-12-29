@@ -104,6 +104,28 @@ export function planHashes(root: string, base: string, branch: string): PlanHash
   return { hash, baseHash: baseRef?.dir ? planHashAt(root, base, baseRef.dir) : null };
 }
 
+/**
+ * 그 커밋이 merge-base 대비 이 계획의 폴더만 바꿨는가와, 그 커밋에 있는 계획의 해시(planMode를 지금 체크아웃이 아니라
+ * 커밋으로 본 것). 로컬 판정의 증거가 계획 승인을 묶을 때 쓴다(ADR-0010). 계획 폴더가 없거나 읽지 못하면 null
+ */
+export function planAt(
+  root: string,
+  base: string,
+  rev: string,
+  id: string,
+): { planOnly: boolean; hash: string } | null {
+  const ref = findPlanAt((f) => showFile(root, rev, f), id);
+  const hash = ref?.dir ? planHashAt(root, rev, ref.dir) : null;
+  const d = gitTry(['diff', '--name-only', '-z', '--no-renames', `${base}...${rev}`], root);
+  if (hash === null || !d.ok) return null;
+  const files = d.stdout.split('\0').filter(Boolean);
+  const dirs = planCandidates(id).flatMap((c) => (c.dir ? [`${c.dir}/`] : []));
+  return {
+    planOnly: files.length > 0 && files.every((f) => dirs.some((dir) => f.startsWith(dir))),
+    hash,
+  };
+}
+
 export interface PlanMode {
   /** plan: PR이 바꾼 파일이 이 브랜치 계획의 폴더 안뿐이다(코드 변경 없음). 그 밖은 code */
   mode: 'plan' | 'code';

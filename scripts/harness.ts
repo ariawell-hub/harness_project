@@ -4,7 +4,12 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { STANDARD_COMMANDS, loadConfig, type StandardName } from './lib/config.ts';
+import {
+  STANDARD_COMMANDS,
+  loadConfig,
+  type HarnessConfig,
+  type StandardName,
+} from './lib/config.ts';
 import { defaultBase, git, repoInfo } from './lib/git.ts';
 import { formatProblem, log } from './lib/util.ts';
 import { adopt } from './adopt/apply.ts';
@@ -29,7 +34,7 @@ import { githubGet, githubGraphql, resolvePr } from './ci/pr.ts';
 import { RevertError, actRevert, parseRevertAction, planRevert } from './ci/revert.ts';
 import { compareRequiredChecks, toRequiredChecks } from './ci/protection.ts';
 import { parseReviews } from './gates/risk-gate.ts';
-import { readRoundLedger } from './ci/accept-load.ts';
+import { listAcceptComments, readRoundLedger } from './ci/accept-load.ts';
 import {
   REVIEWERS,
   ledgerData,
@@ -38,9 +43,15 @@ import {
   type Ledger,
   type Reviewer,
 } from './ci/ledger.ts';
-import { githubLedgerApi, loadLedger, recordCiFailure, recordLedger } from './ci/ledger-store.ts';
+import {
+  githubLedgerApi,
+  listComments,
+  loadLedger,
+  recordCiFailure,
+  recordLedger,
+} from './ci/ledger-store.ts';
 import { planHashes, planMode } from './ci/plan-hash.ts';
-import { PLAN_HASH_RE } from './ci/results.ts';
+import { PLAN_HASH_RE, recordedContexts } from './ci/results.ts';
 import {
   parseRebuttalData,
   rebuttalData,
@@ -109,8 +120,9 @@ const HELP = `하네스 명령 (node scripts/harness.ts <명령>)
   complete-step                            계획 전용 커밋(현재 worktree의 step 완료 처리)
   pr-ready [--undo]                        승인 요청 전 조건 확인 뒤 PR 초안 해제(--undo: 초안으로 되돌림)
   pre-review --worktree <경로> [--reviewer claude|codex] [--timeout-min <분>] [--probe-only]
-                                           main 체크아웃에서: push 전에 그 worktree HEAD를 CI와 같은 판정(기본 Codex)으로
-                                           로컬에서 먼저 본다(참고. 0 차단 지적 없음, 1 있음, 2 판정 못 함, 절차서 5절)
+                                           main 체크아웃에서: push 전에 그 worktree HEAD를 CI와 같은 판정으로 로컬에서 먼저
+                                           본다(0 차단 지적 없음, 1 있음, 2 판정 못 함, 절차서 5절). 설정 ci.reviewMode가 ci면
+                                           참고이고, local이면 로컬 원장에 남아 병합 판단에 쓰인다
   pr-state [--pr <번호>]                   PR의 필수 체크를 출처와 함께 보이고 분류한다(읽기만. 번호가 없으면 현재 브랜치의 PR)
   update-turn [--release | --status]       뒤처진 PR의 갱신 차례를 잡는다(worktree 안, 절차서 5절. --release: 푼다,
                                            --status: 지금 차례만 본다)
@@ -145,7 +157,7 @@ CI(gates 워크플로, 10.4절):
                                            브랜치가 revert/<SHA>면 그 커밋의 main check 결론을 읽어 revert-check를 판정한다
                                            (10.3절. GITHUB_REPOSITORY, GH_TOKEN의 checks: read)
                                            GITHUB_OUTPUT이 있으면 selftest=<true|false>를 쓴다(보호 경로를 바꿨는가)
-  record-status --results <파일> --head-sha <sha> --repo-slug <owner/name> --target-url <url>
+  record-status --results <파일> --head-sha <sha> --repo-slug <owner/name> --target-url <url> [--config-root <dir>]
         [--selftest-needed <true|false>]
                                            결과 검사 뒤 커밋 상태 기록(기록 job, 토큰은 GH_TOKEN)
                                            --selftest-needed가 false가 아니면 자체 테스트 보고서(환경 변수
@@ -228,6 +240,35 @@ type OptionKind = 'string' | 'boolean';
 function writeReproOutput(verdict: unknown): void {
   const output = process.env.GITHUB_OUTPUT;
   if (output) appendFileSync(output, `repro=${reproOutputValue(verdict)}\n`);
+}
+
+/**
+ * main의 설정이 정한 판정 방식(ci.reviewMode, ADR-0010). 설정 위치를 주지 않으면 이 스크립트가 있는 체크아웃의 설정을
+ * 본다(기록 job의 스크립트는 main의 것이다). 설정을 읽지 못하면 null이다
+ */
+function reviewModeOf(
+  configRoot = path.join(import.meta.dirname, '..'),
+): HarnessConfig['ci']['reviewMode'] | null {
+  try {
+    return loadConfig(path.resolve(configRoot)).ci.reviewMode;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 판정 워크플로의 기록 명령이 쓰지 않고 끝낼 종료 코드. 쓰는 방식(ci)이면 null이다. 방식을 모르면 실패한다: local에서
+ * gates가 막은 상태를 덮어쓸 수 있다
+ */
+function skipRecord(command: string, configRoot: string | undefined): 0 | 1 | null {
+  const mode = reviewModeOf(configRoot);
+  if (mode === 'ci') return null;
+  log(
+    mode === 'local'
+      ? `${command}: 로컬 판정 방식이다. review/*와 review-ledger는 gates가 증거로 쓴다(ADR-0010)`
+      : `${command}: 설정을 읽지 못해 판정 방식을 알 수 없어 쓰지 않는다`,
+  );
+  return mode === 'local' ? 0 : 1;
 }
 
 /**
@@ -518,6 +559,8 @@ async function main(argv: string[]): Promise<number> {
       return r.ok ? 0 : 1;
     }
     case 'record-review': {
+      const skip = skipRecord('record-review', str('config-root'));
+      if (skip !== null) return skip;
       const token = process.env.GH_TOKEN ?? '';
       if (!token) {
         process.stderr.write('record-review: 환경 변수 GH_TOKEN(검증 App 토큰)이 없다\n');
@@ -662,6 +705,12 @@ async function main(argv: string[]): Promise<number> {
           'review-plan: --base, --head-ref와 환경 변수 GITHUB_OUTPUT이 필요하다\n',
         );
         return 2;
+      }
+      if (cfg.ci.reviewMode === 'local') {
+        // 판정 job을 돌리지 않는다. 리뷰는 작업 PC에서 끝났고 gates가 그 증거를 본다
+        appendFileSync(output, 'claude=false\ncodex=false\n');
+        log('review-plan: 로컬 판정 방식이다. 검증자를 돌리지 않는다(ADR-0010)');
+        return 0;
       }
       // 확인된 revert PR(10.3절)은 검증자를 돌리지 않는다. 대상의 check를 조회하지 못하면 평소대로 검증한다
       const target = revertTarget(branch);
@@ -855,6 +904,8 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'ledger-ci-failure': {
+      const skip = skipRecord('ledger-ci-failure', str('config-root'));
+      if (skip !== null) return skip;
       const token = process.env.LEDGER_TOKEN ?? '';
       if (!token) {
         process.stderr.write('ledger-ci-failure: 환경 변수 LEDGER_TOKEN(검증 App 토큰)이 없다\n');
@@ -1159,6 +1210,17 @@ async function main(argv: string[]): Promise<number> {
                 pr: number,
               })
           : undefined;
+      // 로컬 판정의 증거(ADR-0010). main 설정이 local일 때만 runGates가 읽는다
+      const where = { repo: process.env.GITHUB_REPOSITORY ?? '', number };
+      const token = process.env.GH_TOKEN ?? '';
+      const api = process.env.GITHUB_API_URL;
+      const comments =
+        Number.isInteger(number) && number > 0
+          ? {
+              list: () => listComments({ get: githubGet(token, api), ...where }),
+              accepts: () => listAcceptComments({ graphql: githubGraphql(token, api), ...where }),
+            }
+          : undefined;
       const r = await runGates({
         root,
         cfg,
@@ -1167,6 +1229,9 @@ async function main(argv: string[]): Promise<number> {
         headSha,
         reviews,
         prBody,
+        comments,
+        // actions/checkout이 만드는 원격은 설정(작업 PC의 원격 이름)과 관계없이 origin이다
+        main: `refs/remotes/origin/${cfg.github.defaultBranch}`,
         planReview,
         targetCheck,
         dismissRule,
@@ -1198,6 +1263,8 @@ async function main(argv: string[]): Promise<number> {
         headSha,
         repo,
         targetUrl,
+        // 설정을 읽지 못하면 세 상태를 모르는 context로 본다: local의 결과 파일이면 전부 error가 된다
+        contexts: recordedContexts(reviewModeOf(str('config-root')) ?? 'ci'),
         selfTest:
           needed === undefined
             ? undefined

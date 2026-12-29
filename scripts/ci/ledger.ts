@@ -1,6 +1,7 @@
 // 지적 원장(10.2절 (4)·(5)): PR마다 리뷰 지적의 등급과 처리 상태를 추적한다.
 // 이 파일은 순수 함수만 둔다(네트워크·git 호출 없음). 기록 job이 PR 댓글로 읽고 쓴다(step1).
 // 댓글에는 사람이 읽는 표와 기계가 읽는 숨은 자료가 함께 있고, 기계는 숨은 자료만 읽는다. 형식: scripts/cross-review/ledger.md
+import { createHash } from 'node:crypto';
 import { PLANS_DIR } from '../lib/plan.ts';
 import { PLAN_HASH_RE, SHA_RE } from './results.ts';
 import {
@@ -64,11 +65,21 @@ export interface Entry {
    * 원장도 그렇게 읽는다). 계획 검증이 판정해야 할 지적이라 구현 대기로 두지 않는다. 등록 상태는 바꾸지 않는다
    */
   planRound?: true;
+  /**
+   * 근거를 해시한 앞 16자. 로컬 원장(ADR-0010)에만 있다: 제작자 승인의 지문(owner-accept.ts)이 쓴다. 판정마다 바뀌는
+   * note와 달리, 검증자가 같은 지적을 다른 근거로 다시 낼 때만 바뀐다
+   */
+  evidenceHash?: string;
 }
 
 export interface Round {
   reviewer: Reviewer;
   head: string;
+  /**
+   * 직전 원장과 이 판정을 함께 해시한 앞 16자. 로컬 원장(ADR-0010)에만 있다: 같은 head를 두 곳에서 따로 판정한 원장을
+   * 가린다(local-review.ts의 continues)
+   */
+  id?: string;
 }
 
 export interface CiFailure {
@@ -139,6 +150,8 @@ export interface ApplyOptions {
   repro?: ReadonlyMap<number, ReproResult>;
   /** 계획 전용 판정(mode=plan)인가. 참이면 이 판정에서 새로 등록하는 지적에 planRound를 적는다 */
   planOnly?: boolean;
+  /** 로컬 원장이면 그 라운드의 id. 라운드에 id를, 새로 등록하는 지적에 근거 해시(evidenceHash)를 적는다 */
+  local?: { id: string };
 }
 
 export const PARK_NOTE = '구현 대기: 계획만 담은 head에서는 판정하지 않는다';
@@ -217,18 +230,29 @@ export function newEntryStatus(
 }
 
 /**
+ * 로컬 원장(ADR-0010)에서 위치·제목이 같은 새 지적을 이 항목의 재등록으로 볼 것인가. 제작자 승인은 등급과 근거까지
+ * 묶으므로(지문) 그 둘이 다르면 승인된 항목에 묻지 않는다. 그 밖의 항목은 등급이 올랐을 때만 따로 등록한다
+ */
+const absorbs = (e: Entry, severity: Severity, evidenceHash: string) =>
+  e.status === 'accepted'
+    ? e.severity === severity && e.evidenceHash === evidenceHash
+    : SEVERITIES.indexOf(severity) >= SEVERITIES.indexOf(e.severity);
+
+/**
  * 판정 하나를 원장에 반영한 새 원장을 돌려준다(입력은 바꾸지 않는다).
  * - 새 지적: P0·P1은 open, P2·P3은 deferred. 그 검증자의 2라운드부터는 바뀌지 않은 파일의 P1을 deferred로 등록한다(동결)
  * - 범위 밖: main 병합으로만 바뀐 파일(outsideSinceLastRound)의 새 P1은 재현됐어도 deferred다(Issue #262). P0은 그대로 받는다
  * - resolutions: 자기 지적의 fixed·rejected·open만 반영한다. 남의 P0에 대한 rejected는 동의로 기록한다
  * - accepted(제작자 승인)와 parked(구현 대기)인 지적은 deferred처럼 판정으로 바뀌지 않는다
+ * - 로컬 원장(local)에서만: 미룬 P1이 바뀐 파일에 그대로 있다고 판정하면(다시 지적하거나 resolutions로 open) 연다. 판정은
+ *   수정 요청인데 원장에 열린 지적이 없어, 다음 판정이 답하지 않고 승인하면 통과하는 일을 막는다
  * - 계획 전용 판정(planOnly)에서 새로 등록하는 지적에는 planRound를 적는다. 등록 상태를 정하는 규칙은 같다
  * - 닫힌 지적이 다시 열리면 openedAt을 지운다(게시 시각을 다시 확인해야 승인을 받을 수 있다)
  */
 export function applyVerdict(l: Ledger, o: ApplyOptions): Ledger {
   const out: Ledger = {
     ...l,
-    rounds: [...l.rounds, { reviewer: o.reviewer, head: o.headSha }],
+    rounds: [...l.rounds, { reviewer: o.reviewer, head: o.headSha, ...o.local }],
     findings: l.findings.map((e) => ({ ...e, rejectedBy: [...e.rejectedBy] })),
     ciFailures: [...l.ciFailures],
   };
@@ -239,9 +263,16 @@ export function applyVerdict(l: Ledger, o: ApplyOptions): Ledger {
 
   for (const r of o.verdict.resolutions) {
     const e = out.findings.find((x) => x.id === r.id);
-    if (!e || e.status === 'deferred' || e.status === 'accepted' || e.status === 'parked') continue;
+    if (!e || e.status === 'accepted' || e.status === 'parked') continue;
     const own = e.reviewer === o.reviewer;
     const note = oneLine(r.note, LIMITS.note);
+    if (e.status === 'deferred') {
+      // 원장의 파일 이름은 줄여 적은 것이라 바뀐 파일도 같은 모양으로 견준다
+      const touched = () => [...changed].some((f) => oneLine(f, LIMITS.file) === e.file);
+      if (o.local && own && e.severity === 'P1' && r.status === 'open' && touched())
+        Object.assign(e, { status: 'open', note });
+      continue;
+    }
     if (e.severity === 'P0' && r.status === 'rejected') {
       if (!e.rejectedBy.includes(o.reviewer)) e.rejectedBy.push(o.reviewer);
       if (REVIEWERS.every((x) => e.rejectedBy.includes(x))) e.status = 'rejected';
@@ -263,11 +294,28 @@ export function applyVerdict(l: Ledger, o: ApplyOptions): Ledger {
     e.title === oneLine(f.title, LIMITS.title);
   for (const [index, f] of o.verdict.findings.entries()) {
     const repro = o.repro?.get(index) ?? '';
-    const dup = out.findings.find((e) => same(e, f));
+    const { severity, status, note } = newEntryStatus(f, {
+      round,
+      changed,
+      outside: outsideFiles,
+      repro,
+    });
+    const evidenceHash = o.local
+      ? createHash('sha256').update(f.evidence).digest('hex').slice(0, 16)
+      : undefined;
+    const dup = out.findings.find(
+      (e) => same(e, f) && (evidenceHash === undefined || absorbs(e, severity, evidenceHash)),
+    );
     if (dup) {
       if (repro) dup.repro = repro;
+      // 근거가 바뀌었다: 제작자가 볼 지문이 지금 근거의 것이 되게 하고, 옛 근거를 기각하자던 동의는 지운다
+      if (evidenceHash !== undefined && dup.evidenceHash !== evidenceHash) {
+        dup.evidenceHash = evidenceHash;
+        dup.rejectedBy = [];
+      }
       // 닫힌 지적을 낸 검증자가 같은 지적을 다시 냈다: 회귀로 보고 다시 연다. deferred·accepted·parked는 그대로 둔다
-      if (dup.status === 'fixed' || dup.status === 'rejected') {
+      const due = o.local && dup.status === 'deferred' && status === 'open';
+      if (dup.status === 'fixed' || dup.status === 'rejected' || due) {
         dup.status = 'open';
         delete dup.openedAt;
         dup.rejectedBy = dup.rejectedBy.filter((x) => x !== o.reviewer);
@@ -275,12 +323,6 @@ export function applyVerdict(l: Ledger, o: ApplyOptions): Ledger {
       }
       continue;
     }
-    const { severity, status, note } = newEntryStatus(f, {
-      round,
-      changed,
-      outside: outsideFiles,
-      repro,
-    });
     const blocking = BLOCKING.includes(severity);
     if (!blocking && out.findings.length >= MAX_ENTRIES) {
       out.dropped++;
@@ -299,6 +341,7 @@ export function applyVerdict(l: Ledger, o: ApplyOptions): Ledger {
       round,
       rejectedBy: [],
       ...(o.planOnly ? { planRound: true as const } : {}),
+      ...(evidenceHash === undefined ? {} : { evidenceHash }),
     });
     // 댓글 상한을 넘기는 비차단 지적은 등록하지 않는다. 차단 지적은 넘겨도 등록한다(쓰기 실패는 기록 job이 error로 남긴다)
     if (!blocking && renderLedger(out).length > MAX_BODY) {
@@ -442,6 +485,7 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
 const keysAre = (o: object, keys: readonly string[]) =>
   Object.keys(o).length === keys.length && keys.every((k) => k in o);
 const isReviewer = (v: unknown): v is Reviewer => (REVIEWERS as readonly unknown[]).includes(v);
+const HASH16_RE = /^[0-9a-f]{16}$/;
 const validTime = (v: unknown) =>
   typeof v === 'string' && v.length <= 40 && !Number.isNaN(Date.parse(v));
 
@@ -449,9 +493,12 @@ function validEntry(raw: unknown): raw is Entry {
   if (!isObj(raw)) return false;
   // openedAt은 없어도 된다(이 필드가 생기기 전의 원장, 게시 시각을 아직 모르는 지적)
   // planRound도 없어도 된다(코드가 섞인 판정에서 등록된 지적, 이 필드가 생기기 전의 원장). 있으면 true뿐이다
-  const { openedAt, planRound, ...e } = raw;
+  // evidenceHash는 로컬 원장에만 있다
+  const { openedAt, planRound, evidenceHash, ...e } = raw;
   if ('openedAt' in raw && !validTime(openedAt)) return false;
   if ('planRound' in raw && planRound !== true) return false;
+  if ('evidenceHash' in raw && !(typeof evidenceHash === 'string' && HASH16_RE.test(evidenceHash)))
+    return false;
   if (
     !keysAre(e, [
       'id',
@@ -515,6 +562,11 @@ export function parseLedger(body: string): Ledger | null {
   } catch {
     return null;
   }
+  return toLedger(raw);
+}
+
+/** JSON으로 읽은 값이 원장 형식이면 원장으로, 아니면 null */
+export function toLedger(raw: unknown): Ledger | null {
   if (!isObj(raw)) return null;
   // planReview는 없어도 된다(계획 검증을 받지 않은 PR, 이 필드가 생기기 전의 원장)
   const { planReview, ...rest } = raw;
@@ -528,10 +580,11 @@ export function parseLedger(body: string): Ledger | null {
   for (const r of raw.rounds as unknown[])
     if (
       !isObj(r) ||
-      !keysAre(r, ['reviewer', 'head']) ||
+      !keysAre(r, 'id' in r ? ['reviewer', 'head', 'id'] : ['reviewer', 'head']) ||
       !isReviewer(r.reviewer) ||
       typeof r.head !== 'string' ||
-      !SHA_RE.test(r.head)
+      !SHA_RE.test(r.head) ||
+      ('id' in r && !(typeof r.id === 'string' && HASH16_RE.test(r.id)))
     )
       return null;
   if (!Array.isArray(raw.findings) || !raw.findings.every(validEntry)) return null;

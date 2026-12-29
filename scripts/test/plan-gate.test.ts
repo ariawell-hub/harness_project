@@ -1,7 +1,7 @@
 // plan-gate의 G1(계획 교차 검증 확인, 4.1·10.3절): merge-base와 같은 해시, 원장의 계획 승인, 그 밖은 실패.
 // 계획 20261115-review-ledger step4.
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { runGates } from '../ci/gates.ts';
@@ -10,6 +10,7 @@ import { planHash } from '../ci/plan-hash.ts';
 import { planGate, type PlanG1 } from '../gates/plan-gate.ts';
 import { loadConfig, type HarnessConfig } from '../lib/config.ts';
 import { commitAll, fixtureConfig, gitInit, sh, tmp, write } from './helpers.ts';
+import * as local from './local-fixture.ts';
 
 const ID = '20261111-demo';
 const DIR = `docs/exec-plans/active/${ID}`;
@@ -242,4 +243,74 @@ test('runGates: 계획이 merge-base와 같으면 원장을 읽지 않고 통과
   const same = await planGateOf({ ...o, base }, load, S1);
   assert.equal(same.state, 'success', same.details.join('\n'));
   assert.equal(calls, 0);
+});
+
+// ---------- 로컬 판정 방식(ci.reviewMode: local, ADR-0010) ----------
+
+/** 원장에는 두 검증자의 계획 승인이 있다. local은 이것을 보지 않아야 한다 */
+const localGate = async (r: local.LocalRepo, e: Parameters<typeof local.comments>[0]) => {
+  const got = await runGates({
+    root: r.root,
+    cfg: r.cfg,
+    base: r.base,
+    branch: local.BRANCH,
+    headSha: r.head,
+    planReview: async () => ({ hash: planHash(r.root, local.DIR), approvals: [...BOTH] }),
+    comments: local.comments(e),
+  });
+  return got.results.find((x) => x.context === 'plan-gate')!;
+};
+
+test('runGates(local): G1은 원장 대신 증거의 계획 승인을 본다. 증거가 없으면 실패, 깨졌으면 error다', async () => {
+  const r = local.localRepo();
+  const ok = await localGate(r, local.evidence(r));
+  assert.equal(ok.state, 'success', ok.details.join('\n'));
+  const code = [local.review(r, 'claude'), local.review(r, 'codex')];
+  const none = await localGate(r, local.evidence(r, { reviews: code }));
+  assert.equal(none.state, 'failure');
+  assert.match(none.description, /G1/);
+  assert.match(none.details.join('\n'), /로컬 증거\(claude\) review-missing: /);
+  assert.equal((await localGate(r, null)).state, 'failure');
+  const twice = await runGates({
+    root: r.root,
+    cfg: r.cfg,
+    base: r.base,
+    branch: local.BRANCH,
+    headSha: r.head,
+    comments: {
+      ...local.comments(null),
+      list: async () =>
+        [local.comment(''), local.comment('')].map((c) => ({
+          ...c,
+          body: '<!-- harness-local-review:v1 -->',
+        })),
+    },
+  });
+  const broken = twice.results.find((x) => x.context === 'plan-gate')!;
+  assert.equal(broken.state, 'error');
+  assert.match(broken.description, /evidence-invalid/);
+});
+
+test('runGates(local): 위험도 low인 중규모 계획은 작성 도구와 다른 검증자 하나의 승인으로 G1을 통과한다. normal이면 둘 다 있어야 한다', async () => {
+  const codexOnly = (r: local.LocalRepo) =>
+    local.evidence(r, { reviews: [local.review(r, 'codex', 'plan'), local.review(r, 'codex')] });
+  const low = local.localRepo({ risk: 'low' });
+  const ok = await localGate(low, codexOnly(low));
+  assert.equal(ok.state, 'success', ok.details.join('\n'));
+  const normal = local.localRepo();
+  const no = await localGate(normal, codexOnly(normal));
+  assert.equal(no.state, 'failure');
+  assert.match(no.details.join('\n'), /로컬 증거\(claude\) review-missing/);
+});
+
+test('runGates(local): 계획 승인이 필요 없는 PR(계획이 base와 같다)은 다른 이유로 실패해도 계획 증거의 안내를 붙이지 않는다', async () => {
+  const r = local.localRepo();
+  const index = `${local.DIR}/index.json`;
+  const text = readFileSync(path.join(r.root, index), 'utf8');
+  write(r.root, index, text.replace('completed', 'pending'));
+  r.head = commitAll(r.root, '완료 처리 전');
+  const reviews = [local.review(r, 'claude'), local.review(r, 'codex')];
+  const got = await localGate({ ...r, base: r.planHead }, local.evidence(r, { reviews }));
+  assert.equal(got.state, 'failure');
+  assert.doesNotMatch(got.details.join('\n'), /로컬 증거/);
 });

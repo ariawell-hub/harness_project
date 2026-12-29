@@ -36,8 +36,15 @@ export default {
     '선점 → 계획 초안 PR → 계획 승인 → step → 필수 체크 → 자동 병합 → Issue 닫힘, 승인은 main 병합 갱신에서만 이어받는다',
   timeoutSec: 300,
   async run(ctx) {
+    // 판정 워크플로와 runner의 흐름이다. 대상 하네스가 로컬 판정 방식(ADR-0010)이어도 ci로 본다
+    const own = JSON.parse(readFileSync(path.join(ctx.harness, 'harness.config.json'), 'utf8')) as {
+      ci?: Record<string, unknown>;
+    };
     const s = ctx.sample({
-      config: runnerConfig(ctx.harness, { planReview: { required: true } }),
+      config: runnerConfig(ctx.harness, {
+        planReview: { required: true },
+        ci: { ...own.ci, reviewMode: 'ci' },
+      }),
     });
     const dir = path.dirname(s.root);
     const cfg = JSON.parse(readFileSync(path.join(s.root, 'harness.config.json'), 'utf8')) as {

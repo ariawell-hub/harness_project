@@ -27,6 +27,8 @@ import {
   type RiskSignal,
 } from '../gates/risk-gate.ts';
 import { REVIEWERS, type PlanReview } from './ledger.ts';
+import { localReview, type PrComments } from './local-evidence.ts';
+import type { EvidenceCheck } from './local-review.ts';
 import { planHashes } from './plan-hash.ts';
 import {
   GATE_CONTEXTS,
@@ -58,7 +60,14 @@ export interface RunGatesOptions {
    * 원장(검증 App 봇 댓글)의 계획 승인을 읽는다(G1). 없으면 null. 계획이 merge-base와 다를 때만 부른다.
    * 주지 않으면(PR 번호를 모른다) 승인이 없는 것으로 본다
    */
-  planReview?: () => Promise<PlanReview | null>;
+  planReview?: () => Promise<Pick<PlanReview, 'hash' | 'approvals'> | null>;
+  /**
+   * 로컬 판정의 증거와 제작자 승인을 읽을 PR 댓글(ADR-0010). main 설정 `ci.reviewMode`가 `local`일 때만 읽고, 그때는
+   * 원장(planReview) 대신 증거의 계획 승인을 G1에 쓴다. 주지 않으면(PR 번호를 모른다) 증거를 읽지 못한 것이다
+   */
+  comments?: PrComments;
+  /** 증거를 다시 잴 때 볼 main의 ref(local-evidence.ts의 localReview). 없으면 설정의 원격 이름으로 정한다 */
+  main?: string;
   /**
    * revert 대상 커밋의 main `check` 결론(10.3절 revert-check). 브랜치가 `revert/<SHA>` 꼴일 때만 부른다.
    * 주지 않으면 조회하지 못한 것(null)으로 본다
@@ -165,6 +174,8 @@ export async function runGates(o: RunGatesOptions): Promise<GateResults> {
   let risk: Risk | undefined;
   // 확인된 revert PR이면 plan-gate는 계획을 요구하지 않고 harness-guard는 작성자 체크리스트를 보지 않는다
   let revert: RevertCheck | undefined;
+  // 로컬 판정 방식의 증거(ADR-0010). revert-check의 결과를 보므로 plan-gate에서 읽는다. ci 방식이면 없다
+  let local: EvidenceCheck | undefined;
   const byContext: Record<(typeof GATE_CONTEXTS)[number], () => GateResult | Promise<GateResult>> =
     {
       'revert-check': async () => {
@@ -185,6 +196,7 @@ export async function runGates(o: RunGatesOptions): Promise<GateResults> {
         }
       },
       'plan-gate': async () => {
+        if (o.cfg.ci.reviewMode === 'local') local = await localReview({ ...o, revert });
         if (revert?.verified)
           return {
             context: 'plan-gate',
@@ -193,8 +205,25 @@ export async function runGates(o: RunGatesOptions): Promise<GateResults> {
             details: [],
           };
         try {
-          const g1 = await planG1(o);
-          return guarded('plan-gate', () => planGateResult(o, g1));
+          const ev = local;
+          // 계획 승인을 본 때만 채운다(계획이 base와 같은 PR은 보지 않는다)
+          let notes: string[] = [];
+          const g1 = await planG1(
+            ev
+              ? {
+                  ...o,
+                  planReview: async () => {
+                    if (ev.planError !== null) throw new Error(ev.planError);
+                    notes = ev.planNotes;
+                    return ev.planReview;
+                  },
+                }
+              : o,
+          );
+          return guarded('plan-gate', () => {
+            const r = planGateResult(o, g1);
+            return r.state === 'success' ? r : { ...r, details: [...r.details, ...notes] };
+          });
         } catch (e) {
           return guarded('plan-gate', () => {
             throw e;
@@ -284,6 +313,7 @@ export async function runGates(o: RunGatesOptions): Promise<GateResults> {
         ? { context: c, state: 'success', description: 'revert PR: 보지 않는다', details: [] }
         : guarded(c, warn[c]),
     );
+  if (local) results.push(...local.results);
   return { version: 1, headSha: o.headSha, results, ...(risk ? { risk } : {}) };
 }
 

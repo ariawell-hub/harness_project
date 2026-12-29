@@ -5,8 +5,8 @@
 // 받은 체크아웃(CI의 PR 트리)에서는 링크가 대상 경로를 담은 일반 파일이라 작업 트리만으로는 알 수 없다.
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { gitTry } from './git.ts';
-import { planCandidates, type PlanRef } from './plan.ts';
+import { gitTry, showFile } from './git.ts';
+import { findPlanAt, planCandidates, type PlanRef } from './plan.ts';
 
 /** 계획 자리가 일반 파일·폴더가 아니다(심볼릭 링크·서브모듈·다른 종류). place는 리포 기준 경로 */
 export class PlanPathError extends Error {
@@ -16,6 +16,13 @@ export class PlanPathError extends Error {
     this.name = 'PlanPathError';
     this.place = place;
   }
+}
+
+/** 그 커밋에 있는 계획 파일의 글. 없으면 null. 커밋의 내용만 읽으므로 링크를 따라가지 않는다(링크면 대상 경로가 글이 된다) */
+export function planTextAt(root: string, rev: string, id: string): string | null {
+  const read = (f: string) => showFile(root, rev, f);
+  const ref = findPlanAt(read, id);
+  return ref ? read(ref.file) : null;
 }
 
 export interface PlanReader {

@@ -8,8 +8,8 @@ import { spawnSync } from 'node:child_process';
 import { gitTry } from '../lib/git.ts';
 import { DESCRIPTION_MAX, SHA_RE } from './results.ts';
 
-/** merge-base 대비 diff의 patch-id. 변경이 없으면 '' */
-export function patchId(root: string, base: string): string {
+/** merge-base 대비 diff의 patch-id. 변경이 없으면 ''. head는 지금 체크아웃 말고 다른 커밋을 잴 때 준다 */
+export function patchId(root: string, base: string, head = 'HEAD'): string {
   // 문자열로 바꾸지 않고 바이트 그대로 넘긴다(UTF-8이 아닌 텍스트의 차이가 사라지지 않게).
   // --binary --full-index: 바이너리 파일의 내용과 전체 blob id가 patch에 들어가게 한다
   const opts = { cwd: root, maxBuffer: 256 * 1024 * 1024, windowsHide: true } as const;
@@ -22,7 +22,7 @@ export function patchId(root: string, base: string): string {
       '--no-color',
       '--binary',
       '--full-index',
-      `${base}...HEAD`,
+      `${base}...${head}`,
     ],
     opts,
   );
@@ -51,6 +51,9 @@ export function withPatch(description: string, patch: string): string {
   const tag = ` patch:${patch}`;
   return description.slice(0, DESCRIPTION_MAX - tag.length) + tag;
 }
+
+/** 로컬 판정(ADR-0010)의 승인 설명은 이 말로 시작한다 */
+export const LOCAL_APPROVAL = '로컬 승인';
 
 export function patchOf(description: string): string | null {
   return /(?:^| )patch:([0-9a-f]{40})$/.exec(description)?.[1] ?? null;
@@ -119,6 +122,29 @@ export interface CarryOptions {
   context: string;
 }
 
+/**
+ * 옛 head의 변경이 지금 head의 변경과 같은가(지금 head는 옛 head에 main 병합만 더한 갱신이다). 같으면 null, 아니면 이유.
+ * CI 승인의 이어받기와 로컬 판정의 결속(local-review.ts)이 함께 쓴다
+ */
+export function changeDiffers(
+  o: Pick<CarryOptions, 'patch' | 'prFiles' | 'changedOnBaseSince' | 'samePrContent'> & {
+    oldHead: string;
+    /** 옛 head의 patch-id. 모르면 null */
+    oldPatch: string | null;
+  },
+): string | null {
+  if (o.oldPatch !== o.patch) return '앞선 승인의 patch가 다르다(또는 적혀 있지 않다)';
+  const changed = o.changedOnBaseSince(o.oldHead);
+  if (changed === null)
+    return '그사이 main 변경을 조회하지 못했다(앞선 head가 조상이 아닐 수 있다)';
+  const mineFiles = new Set(o.prFiles);
+  const overlap = changed.filter((f) => mineFiles.has(f));
+  if (overlap.length) return `그사이 main에서 바뀐 파일이 PR 파일과 겹친다: ${overlap[0]}`;
+  if (!o.samePrContent(o.oldHead))
+    return 'PR 파일의 내용이 다르다(patch-id는 공백 차이를 보지 않는다)';
+  return null;
+}
+
 export function carryOver(o: CarryOptions): { from: string } | { no: string } {
   if (!o.recorderBot) return { no: 'ci.recorderBot 설정이 없어 상태의 작성자를 확인할 수 없다' };
   // 위험도는 보지 않는다: 위험도 높음도 아래 조건을 모두 만족하면 이어받는다(ADR-0008 F4, Issue #277).
@@ -133,18 +159,11 @@ export function carryOver(o: CarryOptions): { from: string } | { no: string } {
     // 가장 최근에 판정된 head의 마지막 상태만 근거로 쓴다
     const last = mine[0];
     if (last.state !== 'success') return { no: `앞선 head의 마지막 판정이 success가 아니다` };
-    if (patchOf(last.description) !== o.patch)
-      return { no: '앞선 승인의 patch가 다르다(또는 적혀 있지 않다)' };
-    const changed = o.changedOnBaseSince(c.sha);
-    if (changed === null)
-      return { no: '그사이 main 변경을 조회하지 못했다(앞선 head가 조상이 아닐 수 있다)' };
-    const mineFiles = new Set(o.prFiles);
-    const overlap = changed.filter((f) => mineFiles.has(f));
-    if (overlap.length)
-      return { no: `그사이 main에서 바뀐 파일이 PR 파일과 겹친다: ${overlap[0]}` };
-    if (!o.samePrContent(c.sha))
-      return { no: 'PR 파일의 내용이 다르다(patch-id는 공백 차이를 보지 않는다)' };
-    return { from: c.sha };
+    // 설정을 local에서 ci로 되돌린 뒤: 로컬 판정의 승인을 CI 판정으로 이어받지 않는다(보장 수준이 다르다, ADR-0010)
+    if (last.description.startsWith(LOCAL_APPROVAL))
+      return { no: '앞선 승인이 로컬 판정이다(CI가 다시 판정한다)' };
+    const no = changeDiffers({ ...o, oldHead: c.sha, oldPatch: patchOf(last.description) });
+    return no === null ? { from: c.sha } : { no };
   }
   return { no: '앞선 head에 검증 App의 판정이 없다' };
 }

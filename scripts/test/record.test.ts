@@ -23,12 +23,23 @@ import {
 } from '../ci/results.ts';
 import * as reviewRound from '../ci/review-round.ts';
 import { decodeSelfTest, mergeSelfTest, validateSelfTest } from '../ci/selftest-result.ts';
-import { HARNESS_ROOT, commitAll, fixtureConfig, gitInit, sh, tmp, write } from './helpers.ts';
+import {
+  HARNESS_ROOT,
+  commitAll,
+  configRootWith,
+  fixtureConfig,
+  gitInit,
+  sh,
+  tmp,
+  write,
+} from './helpers.ts';
 
 const BOT = 'harness-recorder[bot]';
 const BASE = 'a'.repeat(40);
 const HEAD = '1'.repeat(40);
 const HARNESS = path.join(HARNESS_ROOT, 'scripts/harness.ts');
+/** 판정 워크플로가 상태와 원장을 쓰는 방식(ci) */
+const CONFIG = configRootWith('ci');
 
 interface Comment {
   id: number;
@@ -200,12 +211,12 @@ const recordArgs = (file: string, extra: string[] = []) => [
   '',
   ...extra,
 ];
-const ledgerArgs = ['--config-root', HARNESS_ROOT, '--pr-number', '7', '--prompt-base', BASE];
+const ledgerArgs = ['--config-root', CONFIG, '--pr-number', '7', '--prompt-base', BASE];
 const tokens = { GH_TOKEN: 'status-token', LEDGER_TOKEN: 'ledger-token' };
 
 test('record-review: PR 번호가 없으면 원장을 건드리지 않는다(기존 동작)', async () => {
   reset();
-  const r = await run(recordArgs(verdictFile({})), tokens);
+  const r = await run(recordArgs(verdictFile({}), ['--config-root', CONFIG]), tokens);
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(
     state.statuses.map((s) => s.context),
@@ -665,7 +676,7 @@ test('review-plan: plan job은 원장을 읽어 출력으로 넘기고, 판정 j
   write(
     root,
     'harness.config.json',
-    readFileSync(path.join(HARNESS_ROOT, 'harness.config.json'), 'utf8'),
+    readFileSync(path.join(CONFIG, 'harness.config.json'), 'utf8'),
   );
   write(root, 'src/a.ts', 'a\n');
   const base = commitAll(root, 'base');
@@ -679,7 +690,7 @@ test('review-plan: plan job은 원장을 읽어 출력으로 넘기고, 판정 j
     '--repo',
     root,
     '--config-root',
-    HARNESS_ROOT,
+    CONFIG,
     '--base',
     base,
     '--head-ref',
@@ -1265,6 +1276,8 @@ const statusArgs = (file: string, needed?: string) => [
   'o/r',
   '--target-url',
   'https://example.invalid/run/1',
+  '--config-root',
+  CONFIG,
   ...(needed === undefined ? [] : ['--selftest-needed', needed]),
 ];
 const b64 = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64');

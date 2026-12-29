@@ -6,7 +6,7 @@ import { assessRisk, type Risk, type RiskSignal } from '../gates/risk-gate.ts';
 import { prAuthors } from '../lib/author-model.ts';
 import type { HarnessConfig } from '../lib/config.ts';
 import { parseBranch, parseDoc } from '../lib/plan.ts';
-import { planReader } from '../lib/plan-read.ts';
+import { planReader, planTextAt } from '../lib/plan-read.ts';
 import { authorText, reviewLevel, type Author, type ReviewModel } from '../lib/review-level.ts';
 import { tinyChange } from './tiny-change.ts';
 
@@ -126,10 +126,12 @@ export function planLevel(o: {
   cfg: HarnessConfig;
   base: string;
   risk: Risk;
+  /** 이 커밋까지의 작성 모델만 본다. 없으면 지금 HEAD */
+  head?: string;
 }): LevelPlan {
   let authors: Author[] = [];
   try {
-    authors = prAuthors(o.root, o.base);
+    authors = prAuthors(o.root, o.base, o.head);
   } catch {
     // 아래에서 작성자 없음으로 본다
   }
@@ -141,4 +143,32 @@ export function planLevel(o: {
   if (r.unknown.length)
     lines.push(`등급을 모르는 작성 모델(top으로 본다): ${r.unknown.join(', ')}`);
   return { level: r.level, claude: r.claude, codex: r.codex, lines };
+}
+
+/**
+ * 계획만 담은 그 커밋에서 필요했던 검증자와 등급. 로컬 판정의 계획 승인(ADR-0010)을 다시 잴 때 쓴다: 계획 승인은 그 뒤의
+ * 구현이 위험도를 올려도 유지되므로(CI의 원장과 같다) 지금 head가 아니라 판정한 커밋의 위험도로 정한다. 계산하지 못하면
+ * 높음이다. harness-guard의 신호는 보지 않는다: 체크아웃만 볼 수 있고, 계획 폴더만 바꾼 커밋에서는 계획 폴더를 보호 경로로
+ * 둔 리포가 `.md`가 아닌 파일에 위험 플래그를 더한 때만 난다
+ */
+export function planHeadReview(o: {
+  root: string;
+  cfg: HarnessConfig;
+  /** 그 커밋의 merge-base */
+  base: string;
+  branch: string;
+  head: string;
+}): { need: { claude: boolean; codex: boolean }; level: string } {
+  let risk: Risk = 'high';
+  let author = '';
+  try {
+    const b = parseBranch(o.branch);
+    const text = b ? planTextAt(o.root, o.head, b.id) : null;
+    const fm = text === null ? null : parseDoc(text).frontmatter;
+    author = typeof fm?.author === 'string' ? fm.author : '';
+    risk = assessRisk({ ...o, signals: [] }).risk;
+  } catch {
+    // 높음으로 둔다
+  }
+  return { need: reviewersFor(risk, author), level: planLevel({ ...o, risk }).level };
 }

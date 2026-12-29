@@ -1,6 +1,8 @@
 // 제작자 승인으로 열린 P0·P1 지적을 닫는다(10.2절 (4) accepted, B11): 제작자 계정이 PR에 단 승인 댓글을 가려 원장에 반영한다.
 // 검증자(LLM)의 판단을 거치지 않는다. 이 파일은 순수 함수만 둔다(네트워크·파일·환경 변수·시계 없음).
 // 댓글은 편집 이력 필드와 함께 읽은 것(GraphQL)을 받는다. 고쳐지지 않은 것이 확인되지 않으면 버린다(TD-26).
+// 로컬 판정 방식(ADR-0010)은 게시 시각 대신 지적의 지문으로 승인을 묶는다(아래 "로컬 판정 방식").
+import { createHash } from 'node:crypto';
 import type { Entry, Ledger } from './ledger.ts';
 
 /** GraphQL로 읽은 PR 댓글 하나. 읽지 못한 필드는 undefined나 null이다 */
@@ -54,7 +56,7 @@ export function acceptIds(body: string): string[] {
 }
 
 /** 같은 계정인가: 대소문자를 가리지 않는다. 빈 문자열은 어느 것과도 같지 않다(runner/next.ts의 sameLogin과 같은 규칙) */
-const sameLogin = (a: string, b: string) => a !== '' && a.toLowerCase() === b.toLowerCase();
+export const sameLogin = (a: string, b: string) => a !== '' && a.toLowerCase() === b.toLowerCase();
 
 /**
  * 고쳐지지 않은 것이 확인되는가. 마지막 편집 시각·편집자가 null이고 편집 기록이 0건이어야 한다.
@@ -71,12 +73,15 @@ function unedited(c: AcceptComment): boolean {
 }
 
 /**
- * 제작자 계정이 달았고 한 번도 고쳐지지 않은 것이 확인된 댓글의 승인만 고른다. 쓰기 권한 계정(봇)은 남의 댓글을
- * 고칠 수 있으므로 고쳐진 댓글은 누가 고쳤든 버린다. 같은 지적의 승인이 여럿이면 가장 늦게 단 것을 쓴다
+ * 제작자 계정이 달았고 한 번도 고쳐지지 않은 것이 확인된 댓글만 고른다. 쓰기 권한 계정(봇)은 남의 댓글을
+ * 고칠 수 있으므로 고쳐진 댓글은 누가 고쳤든 버린다
  */
-export function ownerAccepts(comments: readonly AcceptComment[], owner: string): Accept[] {
-  const latest = new Map<string, Accept>();
-  if (!owner) return [];
+function ownerComments(
+  comments: readonly AcceptComment[],
+  owner: string,
+): { commentId: number; at: string; body: string }[] {
+  const out: { commentId: number; at: string; body: string }[] = [];
+  if (!owner) return out;
   for (const c of comments) {
     const login = c?.author?.login;
     if (typeof login !== 'string' || !sameLogin(login, owner)) continue;
@@ -86,7 +91,16 @@ export function ownerAccepts(comments: readonly AcceptComment[], owner: string):
     if (typeof at !== 'string' || Number.isNaN(Date.parse(at))) continue;
     if (!unedited(c)) continue;
     if (typeof c.body !== 'string') continue;
-    for (const id of acceptIds(c.body)) {
+    out.push({ commentId, at, body: c.body });
+  }
+  return out;
+}
+
+/** 제작자의 고쳐지지 않은 댓글에서 승인을 고른다. 같은 지적의 승인이 여럿이면 가장 늦게 단 것을 쓴다 */
+export function ownerAccepts(comments: readonly AcceptComment[], owner: string): Accept[] {
+  const latest = new Map<string, Accept>();
+  for (const { commentId, at, body } of ownerComments(comments, owner)) {
+    for (const id of acceptIds(body)) {
       const prev = latest.get(id);
       const newer =
         !prev ||
@@ -115,6 +129,14 @@ function refusal(e: Entry | undefined, a: Accept): string | null {
  * 같은 입력에 두 번 적용해도 결과가 같다
  */
 export function applyOwnerAccepts(l: Ledger, accepts: readonly Accept[]): AcceptOutcome {
+  return applyAccepts(l, accepts, refusal);
+}
+
+function applyAccepts<A extends Accept>(
+  l: Ledger,
+  accepts: readonly A[],
+  refuse: (e: Entry | undefined, a: A) => string | null,
+): AcceptOutcome {
   const findings = l.findings.map((e) => ({ ...e, rejectedBy: [...e.rejectedBy] }));
   const applied: Accept[] = [];
   const ignored: AcceptOutcome['ignored'] = [];
@@ -122,7 +144,7 @@ export function applyOwnerAccepts(l: Ledger, accepts: readonly Accept[]): Accept
   const kept = new Set<string>();
   for (const a of accepts) {
     const e = findings.find((x) => x.id === a.id);
-    const reason = refusal(e, a);
+    const reason = refuse(e, a);
     if (reason || !e) {
       ignored.push({ id: a.id, commentId: a.commentId, reason: reason ?? '' });
       continue;
@@ -148,4 +170,53 @@ export function needsAccepts(l: Ledger): boolean {
       (e.severity === 'P0' || e.severity === 'P1') &&
       (e.status === 'open' || e.status === 'accepted'),
   );
+}
+
+// ---------- 로컬 판정 방식(ADR-0010) ----------
+// 로컬 원장에는 GitHub이 정한 게시 시각이 없다. 대신 승인 줄에 지적의 지문을 함께 적게 해서, 지적을 본 뒤에만 승인할 수 있고
+// 번호가 다른 지적으로 바뀌면 맞지 않게 한다. 작성자와 "고쳐지지 않음"의 규칙은 위와 같다.
+
+/** 지적의 지문: 등급·파일·제목·근거 해시를 해시한 앞 12자. 판정마다 바뀌는 note는 넣지 않는다 */
+export function fingerprint(e: Entry): string {
+  return createHash('sha256')
+    .update(JSON.stringify([e.severity, e.file, e.title, e.evidenceHash ?? '']))
+    .digest('hex')
+    .slice(0, 12);
+}
+
+export interface LocalAccept extends Accept {
+  /** 승인 줄에 적힌 지문. 없으면 null(인정하지 않고 이유를 알린다) */
+  fingerprint: string | null;
+}
+
+const LOCAL_ACCEPT_LINE = /^\/harness accept (F[1-9]\d{0,5})(?: ([0-9a-f]{12}))?[ \t]*$/;
+
+/** 제작자의 고쳐지지 않은 댓글에서 승인 줄을 모두 고른다. 본문이 승인 줄뿐이어야 하는 규칙은 acceptIds와 같다 */
+export function localAccepts(comments: readonly AcceptComment[], owner: string): LocalAccept[] {
+  return ownerComments(comments, owner).flatMap(({ commentId, at, body }) => {
+    const lines = body
+      .split('\n')
+      .map((l) => l.replace(/\r$/, ''))
+      .filter((l) => !/^\s*$/.test(l))
+      .map((l) => LOCAL_ACCEPT_LINE.exec(l));
+    return lines.some((m) => !m)
+      ? []
+      : lines.map((m) => ({ id: m![1], commentId, at, fingerprint: m![2] ?? null }));
+  });
+}
+
+function localRefusal(e: Entry | undefined, a: LocalAccept): string | null {
+  if (!e) return '원장에 없는 지적';
+  if (e.severity !== 'P0' && e.severity !== 'P1') return '차단 지적(P0·P1)이 아니다';
+  if (e.status !== 'open' && e.status !== 'accepted') return '열린 지적이 아니다';
+  if (a.fingerprint === null) return '지문이 없다(증거 댓글의 승인 줄을 그대로 붙인다)';
+  // 근거 해시가 없는 지적은 지문이 근거를 묶지 못한다
+  if (e.evidenceHash === undefined) return '근거 해시가 없는 지적';
+  if (a.fingerprint !== fingerprint(e)) return '지문이 지금 지적의 것과 다르다';
+  return null;
+}
+
+/** 로컬 원장에 승인을 반영한다. 지문이 맞는 승인만 인정하고 게시 시각은 보지 않는다. 그 밖은 applyOwnerAccepts와 같다 */
+export function applyLocalAccepts(l: Ledger, accepts: readonly LocalAccept[]): AcceptOutcome {
+  return applyAccepts(l, accepts, localRefusal);
 }

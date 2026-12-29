@@ -99,6 +99,11 @@ export interface HarnessConfig {
     recorderAppId: number | null;
     /** 검증 App 봇의 login(예: `harness-recorder[bot]`). 승인 이어받기에서 상태의 작성자를 확인한다(10.3절) */
     recorderBot: string | null;
+    /**
+     * `review/*`와 `review-ledger`를 쓰는 쪽(ADR-0010). ci: 판정 워크플로, local: `gates`가 로컬 판정의 증거로.
+     * 판정·기록 job은 main의 설정에서 읽는다. 없으면 ci
+     */
+    reviewMode: 'ci' | 'local';
     /** 재현 job 설정(10.2절 (3)). null이면 재현 테스트를 실행하지 않는다 */
     repro: {
       /** 재현 테스트를 둘 폴더(리포 루트 기준) */
@@ -483,8 +488,11 @@ export function loadConfig(repoRoot: string): HarnessConfig {
     requiredChecks: ci.requiredChecks ?? [],
     recorderAppId: ci.recorderAppId ?? null,
     recorderBot: ci.recorderBot ?? null,
+    reviewMode: ci.reviewMode === undefined ? 'ci' : ci.reviewMode,
     repro: ci.repro ?? null,
   };
+  if (cfg.ci.reviewMode !== 'ci' && cfg.ci.reviewMode !== 'local')
+    throw new ConfigError(`${CONFIG_FILE} 검증 실패:\n- ci.reviewMode는 ci | local`);
   if (cfg.ci.repro !== null) {
     const r = cfg.ci.repro as Record<string, unknown>;
     const okDir = typeof r.dir === 'string' && /^[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*$/.test(r.dir);
