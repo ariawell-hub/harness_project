@@ -197,7 +197,7 @@ async function reviewPlan(owner: string) {
   );
   const handed = outputs.ledger ? parseLedgerData(outputs.ledger) : null;
   const md = path.join(root, '.harness-review/ledger.md');
-  return { ...r, handed, md: readFileSync(md, 'utf8') };
+  return { ...r, outputs, handed, md: readFileSync(md, 'utf8') };
 }
 
 /** 기록 job의 record-review(승인 판정, 지적 없음) */
@@ -247,6 +247,13 @@ test('review-plan: 제작자의 유효한 승인이 있으면 판정 job에 넘�
   const e = r.handed?.findings[0];
   assert.deepEqual([e?.id, e?.status, e?.openedAt], ['F1', 'accepted', T_LEDGER]);
   assert.match(r.out, /review-plan: 제작자 승인 1건\(F1\)/);
+  // 리뷰 모델(ADR-0010 결정 7): 커밋에 작성 모델이 없으면 top 등급이다
+  const { level, claude_model, claude_effort, codex_model, codex_effort } = r.outputs;
+  assert.deepEqual(
+    [level, claude_model, claude_effort, codex_model, codex_effort],
+    ['top', 'claude-opus-5-6', 'xhigh', 'gpt-6.3-astra', 'high'],
+  );
+  assert.match(r.out, /review-plan: 등급을 모르는 작성 모델\(top으로 본다\): unknown\/unknown/);
   // 검증자가 읽는 입력 파일에도 같다
   assert.match(r.md, /F1 \| P0 \| codex \| accepted/);
   // plan job은 원장을 쓰지 않는다

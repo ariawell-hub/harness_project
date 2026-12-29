@@ -34,7 +34,7 @@ import { writeRebuttalInput, type Rebuttal } from '../ci/rebuttal.ts';
 import { reviewLogLines } from '../ci/record.ts';
 import { validateVerdict, verdictStatus } from '../ci/verdict.ts';
 import { REVIEW_DIR, writeReviewInput } from '../ci/review-input.ts';
-import { planReview, reviewersFor } from '../ci/review-plan.ts';
+import { planLevel, planReview, reviewersFor, type LevelPlan } from '../ci/review-plan.ts';
 import { pinnedPrompt, promptFiles, writeRoundInput } from '../ci/review-round.ts';
 import type { Ledger } from '../ci/ledger.ts';
 import { loadConfig } from '../lib/config.ts';
@@ -44,7 +44,8 @@ import { getGitHub, type GitHubPort } from '../lib/github.ts';
 import type { Risk } from '../gates/risk-gate.ts';
 import { parseBranch, parseDoc } from '../lib/plan.ts';
 import { planReader } from '../lib/plan-read.ts';
-import { claudeJudgeArgs, runClaudeProbe } from './pre-review-claude.ts';
+import type { ReviewModel } from '../lib/review-level.ts';
+import { claudeJudgeArgs, claudeRunModels, runClaudeProbe } from './pre-review-claude.ts';
 
 /** `--timeout-min`의 상한(분). spawnSync의 시간 제한으로 넘길 수 있는 유한한 값이어야 한다 */
 export const MAX_TIMEOUT_MIN = 24 * 60;
@@ -618,6 +619,9 @@ async function run(
     }
     say(`리뷰어: ${picked.join(', ')} — ${pick.reason}`);
   }
+  // 리뷰 모델: 이 PR을 쓴 모델의 등급에 맞춘다(ADR-0010 결정 7)
+  const level = planLevel({ root: pr, cfg, base, risk: r.risk });
+  level.lines.forEach(say);
   const pm = planMode({ root: pr, base, branch: wt.branch });
   const gh = deps.github ?? getGitHub(info.mainRoot);
   const open = gh.findPRByBranch(wt.branch);
@@ -666,6 +670,7 @@ async function run(
     base,
     baseTip,
     risk: r.risk,
+    level,
     mode: pm.mode,
     ledger,
     stateDir,
@@ -749,6 +754,7 @@ interface Shared {
   base: string;
   baseTip: string;
   risk: Risk;
+  level: LevelPlan;
   mode: string;
   ledger: Ledger | null;
   stateDir: string;
@@ -836,6 +842,8 @@ function runReviewer(s: Shared, reviewer: ReviewerName): number {
       judgeDir: s.judgeDir,
       workDir: s.workDir,
       head: s.head,
+      level: s.level.level,
+      review: s.level[reviewer],
       mode: s.mode,
       promptBase: round.promptBase || s.baseTip,
       stateDir: s.stateDir,
@@ -866,6 +874,9 @@ interface Tail {
   judgeDir: string;
   workDir: string;
   head: string;
+  /** 이 판정의 등급과 요청하는 모델 */
+  level: string;
+  review: ReviewModel;
   mode: string;
   promptBase: string;
   stateDir: string;
@@ -999,6 +1010,10 @@ function codexTail(c: Tail, home: string, codexHome: string): PreReviewResult {
       '--ignore-rules',
       '--ignore-user-config',
       ...cArgs,
+      '-c',
+      `model="${c.review.model}"`,
+      '-c',
+      `model_reasoning_effort="${c.review.effort}"`,
       '--output-schema',
       schemaFile,
       '-o',
@@ -1036,7 +1051,8 @@ function codexTail(c: Tail, home: string, codexHome: string): PreReviewResult {
       );
     return stop(scan.reason);
   }
-  return finish(c, 'codex', scan.verdict, codexArgs, env);
+  // `codex exec`의 실행 기록에는 모델이 없다
+  return finish(c, 'codex', scan.verdict, codexArgs, env, false);
 }
 
 /** Claude: 사전 측정(작은 모델의 측정 대화)과 판정(claude -p). CI의 judge-claude.yml과 같은 플래그다 */
@@ -1057,10 +1073,15 @@ function claudeTail(c: Tail, config: { dir: string; given: boolean }): PreReview
   );
   // auto memory는 끈다(사용자 설정의 끄기는 --restricted에서 읽히지 않는다). CLAUDE_CONFIG_DIR은 받았을 때만, 검사한 실제
   // 절대 경로로 넘긴다: 측정·판정의 작업 폴더가 달라 상대 경로면 다른 폴더를 가리킨다
+  // CLAUDE_CODE_EFFORT_LEVEL은 넘긴 추론 강도보다 앞설 수 있어 뺀다
   const env = withEnv(
-    withEnv(c.env, 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', '1'),
-    'CLAUDE_CONFIG_DIR',
-    config.given ? config.dir : undefined,
+    withEnv(
+      withEnv(c.env, 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', '1'),
+      'CLAUDE_CONFIG_DIR',
+      config.given ? config.dir : undefined,
+    ),
+    'CLAUDE_CODE_EFFORT_LEVEL',
+    undefined,
   );
 
   // 6. 사전 측정
@@ -1082,7 +1103,7 @@ function claudeTail(c: Tail, config: { dir: string; given: boolean }): PreReview
 
   // 7. 판정
   const timeoutMs = Math.max(1, Math.round((o.timeoutMin ?? 30) * 60_000));
-  const run = spawnSync(c.exe, [...claudeArgs, ...claudeJudgeArgs(prompt, schema)], {
+  const run = spawnSync(c.exe, [...claudeArgs, ...claudeJudgeArgs(prompt, schema, c.review)], {
     cwd: pr,
     encoding: 'utf8',
     env,
@@ -1097,7 +1118,10 @@ function claudeTail(c: Tail, config: { dir: string; given: boolean }): PreReview
   // 8. 결과: CI 유출 검사와 같은 함수(로컬은 비밀 값 목록 없이: 인증 파일을 읽지 않는다). 실행 오류면 그 문구를 알린다
   const scan = scanClaudeRun({ log: run.stdout ?? '', prDir: pr, secrets: [] });
   if (!scan.ok) return stop(scan.errorText ? `${scan.reason}: ${scan.errorText}` : scan.reason);
-  return finish(c, 'claude', scan.verdict, claudeArgs, env);
+  const models = claudeRunModels(run.stdout ?? '');
+  if (models.some((m) => m !== c.review.model))
+    return stop(`실행 기록의 모델(${models.join(', ')})이 요청한 모델(${c.review.model})과 다르다`);
+  return finish(c, 'claude', scan.verdict, claudeArgs, env, true);
 }
 
 /** 환경 변수 하나를 바꾼다(undefined면 뺀다). Windows는 이름의 대소문자를 가리지 않아 같은 이름을 모두 지운 뒤 넣는다 */
@@ -1120,6 +1144,8 @@ function finish(
   raw: unknown,
   prefixArgs: string[],
   env: NodeJS.ProcessEnv,
+  /** 요청한 모델이 쓰인 것을 실행 기록으로 확인했다 */
+  reported: boolean,
 ): PreReviewResult {
   const { lines, say, stop } = c;
   const checked = validateVerdict(raw);
@@ -1130,6 +1156,9 @@ function finish(
     lines.push(
       l.startsWith('record-review:') ? l.replace(/^record-review:/, c.prefix) : c.prefix + l,
     );
+  say(
+    `판정 모델 ${c.review.model}(${reported ? '실행 기록' : '요청한 값, 실행 기록에 모델이 없다'}), 추론 강도 ${c.review.effort}(요청한 값)`,
+  );
   const version = spawnSync(c.exe, [...prefixArgs, '--version'], {
     encoding: 'utf8',
     env,
@@ -1143,6 +1172,7 @@ function finish(
       {
         head: c.head,
         mode: c.mode,
+        review: { level: c.level, ...c.review, reported },
         verdict,
         at: now.toISOString(),
         judgeDir: c.judgeDir,

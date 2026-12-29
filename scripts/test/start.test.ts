@@ -186,6 +186,14 @@ test('start: 원격과 같으면 최신이라고 출력한다', () => {
     const r = runStart(fx);
     assert.equal(r.code, 0, r.out);
     assert.match(r.out, /- main: 최신\(origin\/main과 같다\)/);
+    // 작성 모델을 적는 커밋 훅을 둔다(ADR-0010). 이미 있으면 알리지 않는다
+    assert.match(r.out, /- 커밋 훅: 작성 모델을 적는 commit-msg 훅을 두었다/);
+    write(fx.root, 'a.txt', 'a\n');
+    commitAll(fx.root, '훅이 도는 커밋');
+    assert.match(sh('git', ['log', '-1', '--format=%B'], fx.root), /^Harness-Author: \S+\/\S+$/m);
+    const again = runStart(fx);
+    assert.equal(again.code, 0, again.out);
+    assert.doesNotMatch(again.out, /커밋 훅/);
   } finally {
     fx.cleanup();
   }

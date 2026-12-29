@@ -5,6 +5,7 @@
 //                      | mcp(init에 MCP 서버) | extra[:glob|:grep|:link|:deep](항목 밖에서 밖을 읽는 호출이 성공)
 //                      | crash(종료 코드 없이 죽는다)
 //   FAKE_CLAUDE_JUDGE: approve(기본) | p1 | error(실행 오류) | outside(판정 폴더 밖 읽기가 성공) | none(판정 없음) | sleep
+//                      | init:<모델>(init의 모델이 요청과 다르다. 비우면 모델 없음) | reply:<모델>(응답의 모델이 요청과 다르다)
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -33,6 +34,7 @@ if (f)
       prompt,
       autoMemory: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY ?? null,
       configDir: process.env.CLAUDE_CONFIG_DIR ?? null,
+      effortEnv: process.env.CLAUDE_CODE_EFFORT_LEVEL ?? null,
       ledgerMd: kind === 'judge' ? round('ledger.md') : null,
       roundChanged: kind === 'judge' ? round('round-changed.txt') : null,
     }) + '\n',
@@ -44,8 +46,17 @@ if (kind === 'version') {
 }
 
 const event = (o: unknown) => process.stdout.write(JSON.stringify(o) + '\n');
+/** 실행 기록에 남길 모델. 실제 CLI는 부른 모델의 전체 이름을 남긴다 */
+const [modelMode, otherModel] = (process.env.FAKE_CLAUDE_JUDGE ?? '').split(':');
+const model = valueOf('--model') ?? 'fake';
 const init = (tools: string[], mcp: unknown[] = []) =>
-  event({ type: 'system', subtype: 'init', model: 'fake', tools, mcp_servers: mcp });
+  event({
+    type: 'system',
+    subtype: 'init',
+    model: modelMode === 'init' ? otherModel || undefined : model,
+    tools,
+    mcp_servers: mcp,
+  });
 let n = 0;
 /** 도구 호출 하나와(결과를 주면) 그 결과 */
 const call = (
@@ -54,7 +65,13 @@ const call = (
   result?: { error: boolean; text: string },
 ) => {
   const id = `t${n++}`;
-  event({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } });
+  event({
+    type: 'assistant',
+    message: {
+      model: modelMode === 'reply' ? otherModel : model,
+      content: [{ type: 'tool_use', id, name, input }],
+    },
+  });
   if (result)
     event({
       type: 'user',

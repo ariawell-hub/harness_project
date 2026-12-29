@@ -66,7 +66,7 @@ import {
 } from './ci/review-round.ts';
 import { validateVerdict, type Verdict } from './ci/verdict.ts';
 import { writeReviewInput } from './ci/review-input.ts';
-import { planReview } from './ci/review-plan.ts';
+import { planLevel, planReview } from './ci/review-plan.ts';
 import { runChangesCollect } from './commands/changes.ts';
 import { CHECK_STEPS, runCheck, type CheckStep } from './commands/check.ts';
 import { init } from './commands/init.ts';
@@ -682,6 +682,13 @@ async function main(argv: string[]): Promise<number> {
       const r = planReview({ root, cfg, base, branch, revert });
       writeReviewInput({ root, base, branch, risk: r.risk, reasons: r.reasons });
       appendFileSync(output, `risk=${r.risk}\nclaude=${r.claude}\ncodex=${r.codex}\n`);
+      // 리뷰 모델(ADR-0010 결정 7). 판정 워크플로가 이 값을 CLI에 넘긴다
+      const lv = planLevel({ root, cfg, base, risk: r.risk });
+      appendFileSync(
+        output,
+        `level=${lv.level}\nclaude_model=${lv.claude.model}\nclaude_effort=${lv.claude.effort}\ncodex_model=${lv.codex.model}\ncodex_effort=${lv.codex.effort}\n`,
+      );
+      for (const l of lv.lines) log(`review-plan: ${l}`);
       // 계획 검증(G1): PR이 바꾼 파일이 계획 폴더 안뿐이면 판정 job이 계획 검증 프롬프트를 덧붙이고 기록 job이 승인을 남긴다
       const pm = planMode({ root, base, branch });
       appendFileSync(output, `mode=${pm.mode}\nplan_hash=${pm.hash}\n`);

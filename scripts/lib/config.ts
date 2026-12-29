@@ -2,6 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { DEFAULT_LEVELS, levelProblems, type ReviewLevel } from './review-level.ts';
 
 export interface CommandDef {
   run: string;
@@ -85,6 +86,8 @@ export interface HarnessConfig {
     mcp: McpGuardConfig;
   };
   planReview: { required: boolean };
+  /** 리뷰 모델 등급표(ADR-0010). 높은 등급부터 적는다. 키가 없으면 기본 표다 */
+  review: { levels: ReviewLevel[] };
   riskPaths: { glob: string; risk: 'low' | 'normal' | 'high' }[];
   protectedPaths: string[];
   /** CI 판정 기준. environments: 워크플로가 참조해도 되는 역할별 environment(10.4절) */
@@ -370,6 +373,17 @@ export function resolveMcpGuard(raw: unknown): McpGuardConfig {
   return out;
 }
 
+/** `review`를 검증한다. 키가 없으면 기본 등급표다(옛 설정 파일과 호환) */
+export function resolveReview(raw: unknown): HarnessConfig['review'] {
+  if (raw === undefined) return { levels: structuredClone(DEFAULT_LEVELS) };
+  const ok = typeof raw === 'object' && raw !== null && Object.keys(raw).join() === 'levels';
+  const levels = ok ? (raw as { levels: unknown }).levels : undefined;
+  const problems = ok ? levelProblems(levels) : ['review는 { levels }다'];
+  if (problems.length)
+    throw new ConfigError(`${CONFIG_FILE} 검증 실패:\n- ${problems.join('\n- ')}`);
+  return { levels: levels as ReviewLevel[] };
+}
+
 /** `prSize`를 검증해 기본값을 채운다. 키가 없으면 기본값이다(옛 설정 파일과 호환). 준 항목만 기본값을 대신한다 */
 export function resolvePrSize(raw: unknown): PrSizeConfig {
   if (raw === undefined) return { ...DEFAULT_PR_SIZE, exclude: [...DEFAULT_PR_SIZE.exclude] };
@@ -462,6 +476,7 @@ export function loadConfig(repoRoot: string): HarnessConfig {
   cfg.guard.mcp = resolveMcpGuard(cfg.guard.mcp);
   cfg.guard.dbCommands = resolveDbCommands(cfg.guard.dbCommands);
   cfg.prSize = resolvePrSize(cfg.prSize);
+  cfg.review = resolveReview(cfg.review);
   const ci: Partial<HarnessConfig['ci']> = cfg.ci ?? {};
   cfg.ci = {
     environments: ci.environments ?? [...DEFAULT_ENVIRONMENTS],

@@ -339,6 +339,13 @@ test('신호: harness.config.json의 판정 관련 키 변경(TD-10), 깨진 JSO
     ),
     /판정 관련 설정 변경 — .*prSize/,
   );
+  // 리뷰 모델 등급표(ADR-0010)를 바꾸는 것도 신호다
+  assert.match(
+    reasons(
+      run({ 'harness.config.json': JSON.stringify({ ...c, review: { levels: [] } }, null, 2) }),
+    ),
+    /판정 관련 설정 변경 — .*review/,
+  );
   // 테스트 실효성 검사(R5)를 끄거나 대상을 줄이는 변경도 신호다(TD-51)
   assert.match(
     reasons(run({ 'harness.config.json': JSON.stringify({ ...c, testEffect: null }, null, 2) })),
