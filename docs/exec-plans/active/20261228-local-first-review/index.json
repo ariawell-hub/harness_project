@@ -22,7 +22,8 @@
     {
       "step": 3,
       "name": "ready-once",
-      "status": "pending"
+      "status": "completed",
+      "completed_at": "2026-12-30T05:03:43+09:00"
     },
     {
       "step": 4,
