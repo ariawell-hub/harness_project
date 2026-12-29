@@ -419,8 +419,8 @@ function curlPost(args: string[], o: Call): Post | null {
   )
     return null;
   const write = odd ? `확인하지 못한 curl 옵션: ${odd}` : 'curl로 GitHub에 쓰는 요청';
-  // 모르는 옵션의 값도 주소일 수 있다(`--request-target=/…`). 공백 뒤에 온 값은 rest에 있다
-  const values = a.opts.flatMap(([n, v]) => (isKnown(n) ? [] : [v]));
+  // 이름을 모르는 긴 옵션의 값도 주소일 수 있다(`--request-target=/…`). 공백 뒤에 온 값은 rest에 있다
+  const values = a.opts.flatMap(([n, v]) => (!n.startsWith('--') || isKnown(n) ? [] : [v]));
   const whys = [...urls, ...values].map((u) => {
     // curl도 주소의 `{a,b}`와 `[a-b]`를 펼치고, 스킴 뒤의 슬래시는 몇 개든 받는다
     const inserted = (x: string) => isDynamic(x, o) || /\{|\[/.test(x);

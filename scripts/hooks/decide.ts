@@ -155,8 +155,8 @@ export function planOwnerOf(root: string, id: string): string | null {
 function remoteHostOf(root: string): string | null {
   const { remote = 'origin' } = loadGuardConfig(root);
   const url = gitTry(['remote', 'get-url', remote], root).stdout.trim();
-  const [, scheme, name] = /^(?:(\w+):\/\/)?(?:[^@/]*@)?([\w.-]+)[:/]/.exec(url) ?? [];
-  const host = name?.toLowerCase();
+  const [, scheme, name] = /^(?:(\w+):\/\/)?(?:[^@/]*@)?(?![^/]*@)([\w.-]+)[:/]/.exec(url) ?? [];
+  const host = name?.toLowerCase().replace(/\.$/, '');
   if (!host || /^https?$/i.test(scheme ?? '')) return host ?? null;
   if (host.startsWith('github.com-')) return 'github.com';
   return /\.([a-z]+|\d+)$/.test(host) ? host : null;

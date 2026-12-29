@@ -1136,6 +1136,7 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     'curl --proto =https --tlsv1.2 -sSfL https://raw.githubusercontent.com/o/r/main/install.sh',
     'curl --proto =https -fLO https://github.com/o/r/releases/download/v1/a.tgz',
     'curl --proto =https -sSfL "https://raw.githubusercontent.com/o/r/$V/install.sh"',
+    'curl -sS -e "$REFERER" https://example.com/x',
     `grep -rn harness-local-review scripts`,
     `cat ${dir}/evidence.md`,
     'node scripts/harness.ts pr-ready',
@@ -1209,6 +1210,10 @@ test('훅의 문맥: 설정된 원격의 호스트를 읽는다. 알 수 없으�
     ['git@ghe.example.com:o/r.git', 'ghe.example.com'],
     ['git@10.0.0.5:o/r.git', '10.0.0.5'],
     ['https://git.corp-internal/o/r', 'git.corp-internal'],
+    ['https://ghe.example.com./o/r', 'ghe.example.com'],
+    ['git@ghe.example.com.:o/r.git', 'ghe.example.com'],
+    // 읽지 못하는 호스트 대신 사용자 이름을 읽지 않는다
+    ['https://first.last:pw@[::1]/o/r', null],
     ['https://first.last:pw@ghe/o/r', 'ghe'],
     // 계정마다 키를 나눌 때 쓰는 ssh 별칭
     ['git@github.com-work:o/r.git', 'github.com'],
