@@ -15,6 +15,7 @@ import {
 } from './verdict.ts';
 import {
   cleanDescription,
+  LEDGER_CONTEXT,
   REVIEW_CONTEXTS,
   RECORDED_CONTEXTS,
   SHA_RE,
@@ -72,7 +73,12 @@ export async function recordStatuses(
         g.context === 'harness-guard' ? mergeSelfTest(g, { ...st, headSha: o.headSha }) : g,
       ),
     };
-  for (const s of toStatuses(value, contexts, reason ?? '')) await o.post(s);
+  const statuses = toStatuses(value, contexts, reason ?? '');
+  // 로컬 판정 방식은 필수 상태를 모두 이 job이 쓴다. 같은 head를 다시 판정할 때 새 성공을 먼저 쓰면 막는 상태를 쓰기 전까지
+  // 앞 판정의 성공과 합쳐져 병합될 수 있다. 막는 상태를 먼저 쓰고, 그것을 쓰지 못하면 던져 성공도 쓰지 않는다
+  if (contexts.includes(LEDGER_CONTEXT))
+    statuses.sort((a, b) => Number(a.state === 'success') - Number(b.state === 'success'));
+  for (const s of statuses) await o.post(s);
   return { ok: value !== null, reason };
 }
 

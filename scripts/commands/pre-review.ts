@@ -55,7 +55,7 @@ import {
   writeRoundInput,
   type RoundInput,
 } from '../ci/review-round.ts';
-import { ledgerStatus, roundsOf, type Ledger } from '../ci/ledger.ts';
+import { emptyLedger, lastHeadOf, ledgerStatus, roundsOf, type Ledger } from '../ci/ledger.ts';
 import { loadConfig } from '../lib/config.ts';
 import { envGet } from '../lib/exec.ts';
 import { gitTry, repoInfo, revParse } from '../lib/git.ts';
@@ -670,14 +670,21 @@ async function run(
             }
           : null;
       let stored = readLocalLedger(ledgerFile);
-      if (!stored && at) {
+      const inherit = !stored;
+      if (inherit && at) {
         // worktree를 다시 만들었거나 다른 PC에서 이어받았다: 게시한 증거의 원장에서 잇는다(열린 지적이 조용히 사라지지 않게)
         const posted = evidenceFrom(await listComments(at), [cfg.github.bot, cfg.github.owner]);
-        if ('ledger' in posted) {
-          stored = posted;
-          if (!o.probeOnly) updateLocalLedger(ledgerFile, (now) => now ?? posted);
-          say('로컬 원장이 없어 PR의 증거 댓글에서 로컬 원장을 이어받는다');
-        } else if (posted.code !== EVIDENCE_REASONS.missing) throw new Error(posted.why);
+        if ('ledger' in posted) stored = posted;
+        else if (posted.code !== EVIDENCE_REASONS.missing) throw new Error(posted.why);
+      }
+      // 검증자에게 줄 프롬프트를 이 커밋에서 읽는다. 증거에 적힌 값이라 main의 커밋일 때만 쓴다(gates도 그것만 인정한다)
+      const from = stored?.ledger.promptBase ?? baseTip;
+      if (!gitTry(['merge-base', '--is-ancestor', from, baseTip], info.mainRoot).ok)
+        return stop(`로컬 원장의 프롬프트 버전 ${from.slice(0, 12)}이 main의 커밋이 아니다`);
+      if (inherit && stored) {
+        const posted = stored;
+        if (!o.probeOnly) updateLocalLedger(ledgerFile, (now) => now ?? posted);
+        say('로컬 원장이 없어 PR의 증거 댓글에서 로컬 원장을 이어받는다');
       }
       const round = await readLocalRound({
         ledger: stored?.ledger ?? null,
@@ -713,14 +720,24 @@ async function run(
   }
   // 원장이 가리키는 앞선 판정 head를 원격 주소에서 받는다. 받지 못하면 라운드 입력을 CI와 같게 만들 수 없다
   const has = (sha: string) => gitTry(['cat-file', '-e', `${sha}^{commit}`], pr).ok;
-  // 로컬 원장의 head는 push하지 않았을 수 있다(고쳐 쓴 커밋이면 브랜치에서도 닿지 않는다). worktree에서 그 커밋만 받는다
+  // 로컬 원장의 head는 push하지 않았을 수 있다(고쳐 쓴 커밋이면 브랜치에서도 닿지 않는다). 이 worktree의 HEAD가 거친 커밋만
+  // 로컬 저장소에서 받는다: 증거에 적힌 SHA로 다른 로컬 작업의 커밋이 판정 폴더에 들어오지 않게 한다. 라운드 입력은 검증자의
+  // 직전 head만 쓰므로 그것만 받고, 없으면(다른 PC에서 고쳐 쓴 커밋) 바뀐 파일을 모르는 채 판정한다: 새 지적을 동결하지 않는다
   const anySha = 'git -c uploadpack.allowAnySHA1InWant=true upload-pack';
-  for (const sha of new Set((ledger?.rounds ?? []).map((x) => x.head))) {
+  const own = local ? gitTry(['log', '-g', '--format=%H', 'HEAD'], wt.root).stdout.split('\n') : [];
+  const seen: Ledger = ledger ?? emptyLedger(baseTip);
+  const heads = local
+    ? picked.flatMap((x) => lastHeadOf(seen, x) ?? [])
+    : seen.rounds.map((x) => x.head);
+  for (const sha of new Set(heads)) {
     if (has(sha)) continue;
     gitTry(['fetch', '--quiet', '--no-tags', remoteUrl, sha], pr);
-    if (local && !has(sha))
+    if (!has(sha) && own.includes(sha))
       gitTry(['fetch', '--quiet', '--no-tags', '--upload-pack', anySha, wt.root, sha], pr);
-    if (!has(sha)) return stop(`원장의 앞선 판정 head ${sha.slice(0, 12)}를 원격에서 받지 못했다`);
+    if (has(sha)) continue;
+    const missing = `원장의 앞선 판정 head ${sha.slice(0, 12)}를`;
+    if (!local) return stop(`${missing} 원격에서 받지 못했다`);
+    say(`${missing} 찾지 못했다. 그 뒤 바뀐 파일을 모르는 채 판정한다(새 지적을 동결하지 않는다)`);
   }
   writeRebuttalInput(pr, rebuttals);
   const shared: Shared = {
@@ -1243,6 +1260,9 @@ function finish(
   const checked = validateVerdict(raw);
   if (!checked.ok) return stop(`판정 형식 오류: ${checked.reason}`);
   const verdict = checked.value;
+  // 원장의 글은 증거로 공개된다. CI의 기록 job과 같은 검사를 거친다. 화면과 결과 파일에도 남기지 않는다
+  if (c.local && highEntropy(JSON.stringify(verdict)))
+    return stop('판정에 토큰처럼 보이는 문자열이 있어 원장에 쓰지 않는다');
   // 판정 줄의 record-review:를 리뷰어 접두어로 바꾸고, 그 뒤 지적 줄(들여 쓴 줄)에도 접두어를 붙인다
   for (const l of reviewLogLines(verdict))
     lines.push(
@@ -1279,9 +1299,6 @@ function finish(
   // 열려 있으면(resolutions의 open) 수정 요청이다. ci 방식에서는 원장의 동결(미룸)을 계산하지 않아 CI보다 엄격할 수 있다
   let st = verdictStatus(verdict);
   if (c.local) {
-    // 원장의 글은 증거로 공개된다. CI의 기록 job과 같은 검사를 거친다
-    if (highEntropy(JSON.stringify(verdict)))
-      return stop('판정에 토큰처럼 보이는 문자열이 있어 원장에 쓰지 않는다');
     const input = {
       verdict,
       changed: c.round.changed,

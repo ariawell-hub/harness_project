@@ -477,19 +477,18 @@ export function checkEvidence(o: CheckOptions): EvidenceCheck {
     );
   }
 
-  const plans = REVIEWERS.filter((r) => o.need[r]).map((r) => ({
-    reviewer: r,
-    judged: judge(r, 'plan'),
-  }));
-  // 계획 head에서는 필요 없던 검증자다(뒤의 구현이 위험도를 올렸다). CI의 원장처럼 그때의 "해당 없음"을 승인으로 센다.
-  // 그 검증자가 이 계획에 낸 판정이 따로 있으면 그 판정을 따른다
-  const exempt = (reviewer: Reviewer, code: EvidenceReason) =>
-    (code === R.noReview || code === R.stale) &&
-    plans.some(
-      ({ judged }) => !('code' in judged) && o.planAt(judged.headSha)?.need[reviewer] === false,
-    );
+  // 계획 승인에 필요한 검증자는 지금 head가 아니라 이 계획을 판정한 head의 위험도로 정한다: 뒤의 구현이 위험도를 올리거나
+  // 계획의 risk를 내려도 계획은 그대로다. 그 head에서 필요 없던 검증자는 CI의 원장처럼 승인으로 센다. 이 계획에 판정을 낸
+  // 검증자는 늘 넣는다(수정 요청이 빠지지 않게). 이 계획의 판정이 없으면 지금 head의 위험도로 정한다
+  const planNeeds = reviews.flatMap((r) => {
+    const p = r.mode === 'plan' ? o.planAt(r.headSha) : null;
+    return p?.planOnly && p.hash === o.planHash ? [{ ...p.need, [r.reviewer]: true }] : [];
+  });
+  const plans = REVIEWERS.filter((r) =>
+    planNeeds.length ? planNeeds.some((n) => n[r]) : o.need[r],
+  ).map((r) => ({ reviewer: r, judged: judge(r, 'plan') }));
   const refused = plans.flatMap(({ reviewer, judged }) =>
-    'code' in judged && !exempt(reviewer, judged.code) ? [{ ...judged, reviewer }] : [],
+    'code' in judged ? [{ ...judged, reviewer }] : [],
   );
   const hasPlan = none || plans.some((p) => !('code' in p.judged && p.judged.code === R.noReview));
   return {

@@ -10,6 +10,7 @@ import { after, before, test } from 'node:test';
 import { emptyLedger, renderLedger } from '../ci/ledger.ts';
 import { renderEvidence } from '../ci/local-review.ts';
 import { fingerprint } from '../ci/owner-accept.ts';
+import { recordStatuses } from '../ci/record.ts';
 import {
   LOCAL_CONTEXTS,
   RECORDED_CONTEXTS,
@@ -161,6 +162,59 @@ test('recordedContexts·fitWarnings: 세 상태는 local일 때만 기록 대상
     slim.results.map((r) => [r.context, r.state, r.description]),
     near.results.map((r) => [r.context, r.state, r.description]),
   );
+  // 설명만으로 넘으면 커밋 상태에 쓰는 길이로 자른다. ci의 결과는 건드리지 않는다
+  const long = {
+    ...near,
+    results: near.results.map((r) => ({ ...r, description: `F: ${'가'.repeat(40_000)}` })),
+  };
+  const cut = fitWarnings(long);
+  assert.ok(resultsBytes(cut) <= RESULTS_MAX_BYTES);
+  assert.ok(cut.results.every((r) => r.state === 'failure' && r.description.startsWith('F: 가')));
+  const ci = { ...long, results: long.results.slice(0, 1) };
+  assert.deepEqual(fitWarnings(ci), ci);
+});
+
+test('recordStatuses(local): 막는 상태를 먼저 쓰고, 그것을 쓰지 못하면 성공도 쓰지 않는다. ci는 판정 순서 그대로다', async () => {
+  const headSha = '1'.repeat(40);
+  const contexts = recordedContexts('local');
+  const raw = JSON.stringify({
+    version: 1,
+    headSha,
+    results: contexts.map((context) => ({
+      context,
+      state: context === 'review-ledger' ? 'failure' : 'success',
+      description: '설명',
+      details: [],
+    })),
+  });
+  const posted: string[] = [];
+  const rec = { raw, headSha, repo: 'o/r', targetUrl: 'https://example.invalid/run/1' };
+  await recordStatuses({ ...rec, contexts, post: async (s) => void posted.push(s.context) });
+  const rest = contexts.filter((c) => c !== 'review-ledger');
+  assert.deepEqual(posted, ['review-ledger', ...rest]);
+  posted.length = 0;
+  const post = async (s: { context: string; state: string }) => {
+    if (s.state !== 'success') throw new Error('API 오류');
+    posted.push(s.context);
+  };
+  await assert.rejects(recordStatuses({ ...rec, contexts, post }), /API 오류/);
+  assert.equal(posted.length, 0);
+  const some = (state: (c: string) => string) =>
+    JSON.stringify({
+      ...{ version: 1, headSha },
+      results: RECORDED_CONTEXTS.map((c) => ({
+        context: c,
+        state: state(c),
+        description: '',
+        details: [],
+      })),
+    });
+  await recordStatuses({
+    ...rec,
+    raw: some((c) => (c === 'risk-gate' ? 'failure' : 'success')),
+    post: async (s) => void posted.push(s.context),
+  });
+  assert.deepEqual(posted, [...RECORDED_CONTEXTS]);
 });
 
 test('review-plan: main의 설정이 local이면 두 검증자를 끄고 GitHub을 부르지 않는다. PR이 자기 설정을 local로 바꿔도 main이 ci면 지금과 같다', async () => {
@@ -275,7 +329,7 @@ test('gates → record-status: local이면 증거로 정한 세 상태를 함께
     assert.equal(g.of('plan-gate')?.state, 'success', g.out);
     // --config-root를 주지 않으면(지금 워크플로) 스크립트가 있는 체크아웃의 설정을 본다
     const s = await record(g.file, local.root);
-    assert.deepEqual(Object.keys(s), [...recordedContexts('local')]);
+    assert.deepEqual(Object.keys(s).sort(), [...recordedContexts('local')].sort());
     for (const c of LOCAL_CONTEXTS) assert.equal(s[c].state, 'success', s[c].description);
     assert.match(s['review/claude'].description, /^로컬 승인 \(claude-opus-5-6\/xhigh\) patch:/);
     assert.match(s['review-ledger'].description, /^로컬 원장: .*제작자 승인 1/);

@@ -188,7 +188,8 @@ test('checkEvidence: 증거를 쓸 수 없으면 필요 없는 검증자까지 �
 
 test('checkEvidence: 위험도 low는 검증자 하나로 통과하고, 필요 없는 검증자는 계획도 승인한 것으로 넘긴다', () => {
   const need = { claude: false, codex: true };
-  const r = check([codex(), codex({ mode: 'plan' })], { need });
+  const planAt = () => ({ ...PLAN_HEAD, need });
+  const r = check([codex(), codex({ mode: 'plan' })], { need, planAt });
   assert.deepEqual(states(r), OK);
   assert.match(r.results[0].description, /^해당 없음/);
   assert.deepEqual(r.planReview?.approvals, ['claude', 'codex']);
@@ -235,14 +236,38 @@ test('checkEvidence: 계획 head의 위험도에서 필요 없던 검증자는 �
     check([...both(), ...reviews], o).planReview?.approvals ?? null;
   assert.deepEqual(approvals([plan]), ['claude', 'codex']);
   assert.deepEqual(approvals([plan], {}), ['codex'], '계획 head에서도 필요했다');
-  // 승인한 계획 판정이 있을 때만 그 head의 위험도를 근거로 쓴다
-  assert.deepEqual(approvals([codex({ mode: 'plan', verdict: 'request_changes' })]), []);
+  // 필요했던 검증자가 수정을 요청했으면 그 검증자의 승인이 빠져 계획이 막힌다
+  assert.deepEqual(approvals([codex({ mode: 'plan', verdict: 'request_changes' })]), ['claude']);
   assert.equal(approvals([]), null);
   assert.deepEqual(approvals([plan, rev({ mode: 'plan', verdict: 'request_changes' })]), ['codex']);
   // 예전 계획에만 낸 판정은 이 계획의 판정이 아니다
   const old = rev({ mode: 'plan', verdict: 'request_changes', headSha: H('3') });
   const moved = (h: string) => (h === H('3') ? { ...planAt(), hash: X('c') } : planAt());
   assert.deepEqual(approvals([plan, old], { planAt: moved }), ['claude', 'codex']);
+  // 계획만 담지 않은 head의 것도 아니다
+  const mixed = (h: string) => ({ ...planAt(), planOnly: h !== H('3') });
+  assert.deepEqual(approvals([plan, old], { planAt: mixed }), ['claude', 'codex']);
+});
+
+test('checkEvidence: 계획 head에서 필요했던 검증자는 뒤에 위험도가 내려가도 계획을 승인해야 한다', () => {
+  const need = { claude: false, codex: true };
+  const plan = codex({ mode: 'plan' });
+  const look = (reviews: LocalReview[], over: Partial<CheckOptions> = {}) =>
+    check([codex(), ...reviews], { need, ...over });
+  const r = look([plan]);
+  // 구현 판정은 지금 위험도로 정한다
+  assert.deepEqual(states(r), OK);
+  assert.deepEqual(r.planReview?.approvals, ['codex']);
+  assert.match(r.planNotes.join('\n'), /\(claude\) review-missing/);
+  const claude = (over: Partial<LocalReview> = {}) => rev({ mode: 'plan', ...over });
+  assert.deepEqual(look([plan, claude()]).planReview?.approvals, ['claude', 'codex']);
+  // 위험도를 내린 뒤 계획을 다시 판정해도 앞서 받은 수정 요청은 남는다
+  const refused = claude({ verdict: 'request_changes', headSha: H('3') });
+  const planAt = (h: string) => (h === H('3') ? PLAN_HEAD : { ...PLAN_HEAD, need });
+  assert.deepEqual(look([plan, refused], { planAt }).planReview?.approvals, ['codex']);
+  // 하나도 필요 없어진 PR(오타 기준)도 계획 판정이 있으면 그 계획의 규칙을 따른다
+  const none = { need: { claude: false, codex: false } };
+  assert.deepEqual(look([plan], none).planReview?.approvals, ['codex']);
 });
 
 test('checkEvidence: 열린 P0·P1이 있으면 review-ledger가 open-blocking이다. 저장된 accepted는 제작자 댓글로 다시 확인한다', () => {
@@ -859,6 +884,15 @@ test('localReview: 구현이 위험도를 올려도 계획 승인은 계획 head
   const g = await look(s, evidence(s, { reviews: one }));
   assert.deepEqual(states(g), OK);
   assert.deepEqual(g.planReview?.approvals, ['claude', 'codex'], g.planNotes.join('\n'));
+
+  // 계획 risk normal: 계획 head에서 두 검증자가 필요했다. 뒤에 risk를 내려도 codex만으로는 계획이 승인되지 않는다
+  const d = localRepo({ planBy: over.planBy });
+  const text = readFileSync(path.join(d.root, file), 'utf8');
+  write(d.root, file, text.replace('risk: normal', 'risk: low'));
+  d.head = commitBy(d.root, 'risk를 내린다');
+  const half = [review(d, 'codex', 'plan', low.codex), review(d, 'codex')];
+  const h = await look(d, evidence(d, { reviews: half }));
+  assert.deepEqual(h.planReview?.approvals, ['codex'], h.planNotes.join('\n'));
 });
 
 test('localReview: 계획만 담은 head의 review/*는 계획 승인으로 통과하고, 핵심 섹션이 바뀌면 거부한다', async () => {

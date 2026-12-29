@@ -2120,6 +2120,79 @@ test('pre-review(local): 로컬 원장이 없으면 PR의 증거 댓글에서 �
   }
 });
 
+test('pre-review(local): 이어받은 증거의 앞선 head는 이 worktree가 거친 커밋만 로컬 저장소에서 받고, 없으면 바뀐 파일을 모르는 채 판정한다. 프롬프트가 main의 것이 아니면 판정하지 않는다', async () => {
+  const s = await setup(LOCAL);
+  try {
+    const file = ledgerFileOf(s.t.worktree);
+    const git = (...a: string[]) => sh('git', a, s.t.worktree);
+    // push하지 않은 다른 로컬 작업
+    const branch = git('rev-parse', '--abbrev-ref', 'HEAD');
+    const head = git('rev-parse', 'HEAD');
+    const other = git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', '다른 작업');
+    git('branch', 'other-work', other);
+    assert.equal(git('rev-parse', '--abbrev-ref', 'HEAD'), branch);
+    const main = git('rev-parse', 'origin/main');
+    const pr = s.gh.createPR({ head: s.t.branch, base: 'main', title: 't', body: 'Refs #5' });
+    const from = (promptBase: string, heads: string[]) => ({
+      get: async (p: string) =>
+        p.includes(`/issues/${pr.number}/comments`)
+          ? [
+              {
+                id: 1,
+                user: { login: 'harness-bot' },
+                body: renderEvidence({
+                  version: 1,
+                  reviews: [],
+                  ledger: {
+                    ...emptyLedger(promptBase),
+                    rounds: heads.map((h) => ({ reviewer: 'codex' as const, head: h })),
+                  },
+                }),
+              },
+            ]
+          : { user: { login: 'bot' } },
+      graphql: async () => ({
+        repository: {
+          pullRequest: {
+            comments: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+          },
+        },
+      }),
+    });
+    const judged = () => s.calls().filter((c) => c.kind === 'exec');
+    const run = async (heads: string[]) => {
+      if (existsSync(file)) unlinkSync(file);
+      const r = await s.run(from(main, heads));
+      assert.equal(r.code, 0, r.lines.join('\n'));
+      assert.match(r.lines.join('\n'), new RegExp(`codex ${heads.length + 1}라운드`));
+      const { pr: dir } = judgeDirOf(r.lines);
+      return { r, dir, call: judged().at(-1)! };
+    };
+    // 직전 판정 head만 쓴다. 그 앞의 고쳐 쓴 커밋은 다른 PC에 없어도 된다
+    const gone = 'e'.repeat(40);
+    const a = await run([gone, head]);
+    assert.equal(a.call.roundChanged, '');
+    assert.doesNotMatch(a.r.lines.join('\n'), /앞선 판정 head/);
+    for (const last of [gone, other]) {
+      const b = await run([head, last]);
+      assert.match(b.r.lines.join('\n'), new RegExp(`앞선 판정 head ${last.slice(0, 12)}`));
+      assert.match(b.call.ledgerMd ?? '', /바뀐 파일을 알 수 없다/);
+      assert.equal(spawnSync('git', ['cat-file', '-e', last], { cwd: b.dir }).status === 0, false);
+    }
+
+    // 작성자가 고친 프롬프트를 가리키는 증거
+    unlinkSync(file);
+    const n = judged().length;
+    const bad = await s.run(from(head, [head]));
+    assert.equal(bad.code, 2, bad.lines.join('\n'));
+    assert.match(bad.lines.join('\n'), /프롬프트 버전 [0-9a-f]{12}이 main의 커밋이 아니다/);
+    assert.equal(judged().length, n);
+    assert.ok(!existsSync(file));
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
 test('pre-review: 원장에는 local일 때만 쓴다. 판정하지 못했거나 토큰처럼 보이는 글이 있으면 local이어도 쓰지 않는다', async () => {
   for (const [over, exec, code, written] of [
     [{}, 'p1', 1, false],
@@ -2133,7 +2206,12 @@ test('pre-review: 원장에는 local일 때만 쓴다. 판정하지 못했거나
       const r = await s.run();
       assert.equal(r.code, code, r.lines.join('\n'));
       assert.equal(existsSync(ledgerFileOf(s.t.worktree)), written, exec);
-      if (exec === 'token') assert.match(r.lines.join('\n'), /토큰처럼 보이는 문자열/);
+      if (exec === 'token') {
+        assert.match(r.lines.join('\n'), /토큰처럼 보이는 문자열/);
+        // 그 글은 화면과 결과 파일에도 남기지 않는다
+        assert.doesNotMatch(r.lines.join('\n'), /판정 approve/);
+        assert.ok(!existsSync(path.join(stateDirOf(s.t.worktree), 'pre-review-codex.json')));
+      }
     } finally {
       s.fx.cleanup();
     }
