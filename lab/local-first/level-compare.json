@@ -1,0 +1,102 @@
+{
+  "measuredAt": "2026-12-29",
+  "claudeCode": "2.1.358",
+  "sonnet": "claude-sonnet-5-5(기본 강도)",
+  "opus": "claude-opus-5-6/xhigh",
+  "rows": [
+    {
+      "pr": 334,
+      "head": "ee0c09660cc757bb705d8cc0ec843f26b84c825e",
+      "mode": "plan",
+      "sonnet": 0,
+      "opus": 1,
+      "codex": 6,
+      "overlapSonnet": 0,
+      "overlapOpus": 0,
+      "sonnetAll": 2,
+      "opusAll": 10,
+      "sonnetMin": 0.4,
+      "opusMin": 5.6,
+      "lowerOpus": [
+        {
+          "codex": "F2",
+          "opus": "P2 step2.md:31"
+        },
+        {
+          "codex": "F5",
+          "opus": "P2 step5.md:25"
+        }
+      ]
+    },
+    {
+      "pr": 325,
+      "head": "10ab5d303ac2b6866cb210ff3dcfe8e28f52ad38",
+      "mode": "plan",
+      "sonnet": 0,
+      "opus": 0,
+      "codex": 3,
+      "overlapSonnet": 0,
+      "overlapOpus": 0,
+      "sonnetAll": 0,
+      "opusAll": 4,
+      "sonnetMin": 0.3,
+      "opusMin": 2.8,
+      "lowerOpus": [
+        {
+          "codex": "F2",
+          "opus": "P2 step1.md:23"
+        }
+      ]
+    },
+    {
+      "pr": 314,
+      "head": "d3246df4111cf0142cdd0d0921b8a0da868206c9",
+      "mode": "code",
+      "sonnet": 0,
+      "opus": 1,
+      "codex": 3,
+      "overlapSonnet": 0,
+      "overlapOpus": 0,
+      "sonnetAll": 0,
+      "opusAll": 3,
+      "sonnetMin": 0.4,
+      "opusMin": 3.5,
+      "lowerOpus": []
+    },
+    {
+      "pr": 303,
+      "head": "69b6a95ced1d614def3f0d8fe019238f359b99e3",
+      "mode": "code",
+      "sonnet": 0,
+      "opus": 0,
+      "codex": 3,
+      "overlapSonnet": 0,
+      "overlapOpus": 0,
+      "sonnetAll": 0,
+      "opusAll": 3,
+      "sonnetMin": 0.2,
+      "opusMin": 1.4,
+      "lowerOpus": []
+    },
+    {
+      "pr": 302,
+      "head": "c260e61b2c92bd2ef9fc7ef8e012427ad8aa62e6",
+      "mode": "code",
+      "sonnet": 0,
+      "opus": 0,
+      "codex": 4,
+      "overlapSonnet": 0,
+      "overlapOpus": 0,
+      "sonnetAll": 0,
+      "opusAll": 5,
+      "sonnetMin": 0.4,
+      "opusMin": 2.7,
+      "lowerOpus": [
+        {
+          "codex": "F3",
+          "opus": "P2 scripts/adopt/apply.ts:839"
+        }
+      ]
+    }
+  ]
+}

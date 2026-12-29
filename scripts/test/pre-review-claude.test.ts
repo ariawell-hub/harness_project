@@ -15,6 +15,7 @@ import {
   claudeJudgeArgs,
   claudeProbeArgs,
   claudeProbePrompt,
+  claudeRunModels,
   judgeClaudeProbe,
   runClaudeProbe,
   type ClaudeProbeItem,
@@ -46,6 +47,28 @@ test('claudeJudgeArgs: judge-claude.yml 판정 단계의 claude 플래그와 같
     tokens.slice(tokens.indexOf('claude') + 1, tokens.indexOf('>')),
     claudeJudgeArgs('<PROMPT>', '<SCHEMA>'),
   );
+});
+
+test('claudeJudgeArgs: 리뷰 모델을 주면 모델과 추론 강도만 더한다', () => {
+  const plain = claudeJudgeArgs('<PROMPT>', '<SCHEMA>');
+  const args = claudeJudgeArgs('<PROMPT>', '<SCHEMA>', {
+    model: 'claude-opus-5-6',
+    effort: 'xhigh',
+  });
+  const i = args.indexOf('--model');
+  assert.deepEqual(args.splice(i, 4), ['--model', 'claude-opus-5-6', '--effort', 'xhigh']);
+  assert.deepEqual(args, plain);
+});
+
+test('claudeRunModels: 세션과 응답의 모델을 모으고, 오류 표시와 읽지 못한 줄은 세지 않는다', () => {
+  const log = (...events: unknown[]) => events.map((e) => JSON.stringify(e)).join('\n');
+  const init = (model?: string) => ({ type: 'system', subtype: 'init', model });
+  const reply = (model: string) => ({ type: 'assistant', message: { model } });
+  assert.deepEqual(claudeRunModels(log(init('a'), reply('a'), reply('<synthetic>'))), ['a']);
+  assert.deepEqual(claudeRunModels(log(init('a'), reply('b'), { type: 'user' })), ['a', 'b']);
+  assert.deepEqual(claudeRunModels(log(init())), ['unknown']);
+  assert.deepEqual(claudeRunModels(`JSON이 아닌 줄\nnull\n${log(init('a'))}`), ['a']);
+  assert.deepEqual(claudeRunModels(''), []);
 });
 
 test('claudeProbeArgs: 판정 플래그에서 스키마만 빼고 작은 모델을 쓴다', () => {

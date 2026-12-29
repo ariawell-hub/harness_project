@@ -41,6 +41,7 @@ const CONFIG_KEYS = [
   'deps',
   'agents',
   'prSize',
+  'review',
 ];
 // 이 파일 자신이 "새로 들어간 위험 플래그"로 잡히지 않게 나눠 적는다
 const DANGER_FLAGS = [

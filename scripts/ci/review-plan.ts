@@ -3,9 +3,11 @@
 import { harnessGuard } from '../gates/harness-guard.ts';
 import type { RevertCheck } from '../gates/revert-check.ts';
 import { assessRisk, type Risk, type RiskSignal } from '../gates/risk-gate.ts';
+import { prAuthors } from '../lib/author-model.ts';
 import type { HarnessConfig } from '../lib/config.ts';
 import { parseBranch, parseDoc } from '../lib/plan.ts';
 import { planReader } from '../lib/plan-read.ts';
+import { authorText, reviewLevel, type Author, type ReviewModel } from '../lib/review-level.ts';
 import { tinyChange } from './tiny-change.ts';
 
 export function reviewersFor(risk: Risk, author: string): { claude: boolean; codex: boolean } {
@@ -108,4 +110,35 @@ export function planReview(o: {
     else reasons = [...reasons, `오타 기준 충족이나 위험도 ${risk}라 판정한다(제작자 승인 없음)`];
   }
   return { risk, reasons, author, ...reviewersFor(risk, author) };
+}
+
+export interface LevelPlan {
+  level: string;
+  claude: ReviewModel;
+  codex: ReviewModel;
+  /** 사람이 읽는 줄: 등급과 모델, 등급을 모르는 작성 모델 */
+  lines: string[];
+}
+
+/** PR을 쓴 모델에 맞는 리뷰 모델(ADR-0010 결정 7). 커밋을 읽지 못하면 작성 모델을 모르는 것으로 본다(top) */
+export function planLevel(o: {
+  root: string;
+  cfg: HarnessConfig;
+  base: string;
+  risk: Risk;
+}): LevelPlan {
+  let authors: Author[] = [];
+  try {
+    authors = prAuthors(o.root, o.base);
+  } catch {
+    // 아래에서 작성자 없음으로 본다
+  }
+  const r = reviewLevel({ authors, risk: o.risk, levels: o.cfg.review.levels });
+  const by = authors.map(authorText).join(', ') || '모름';
+  const lines = [
+    `리뷰 모델: ${r.level} — claude ${authorText(r.claude)}, codex ${authorText(r.codex)}(작성: ${by})`,
+  ];
+  if (r.unknown.length)
+    lines.push(`등급을 모르는 작성 모델(top으로 본다): ${r.unknown.join(', ')}`);
+  return { level: r.level, claude: r.claude, codex: r.codex, lines };
 }

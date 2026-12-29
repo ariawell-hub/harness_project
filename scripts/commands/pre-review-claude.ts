@@ -14,6 +14,7 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { ReviewModel } from '../lib/review-level.ts';
 
 const WIN = process.platform === 'win32';
 
@@ -33,14 +34,15 @@ export const CLAUDE_JUDGE_FLAGS = [
 
 const STREAM = ['--output-format', 'stream-json', '--verbose'];
 
-/** 판정 인자: CI와 같은 순서다 */
-export const claudeJudgeArgs = (prompt: string, schema: string): string[] => [
+/** 판정 인자: CI와 같은 순서다. review를 주면 그 모델과 추론 강도로 고정한다 */
+export const claudeJudgeArgs = (prompt: string, schema: string, review?: ReviewModel): string[] => [
   '-p',
   prompt,
   ...CLAUDE_JUDGE_FLAGS,
   '--json-schema',
   schema,
   ...STREAM,
+  ...(review ? ['--model', review.model, '--effort', review.effort] : []),
 ];
 
 /** 측정 인자: 판정 플래그에서 스키마를 빼고 작은 모델을 쓴다 */
@@ -52,6 +54,26 @@ export const claudeProbeArgs = (prompt: string): string[] => [
   '--model',
   'haiku',
 ];
+
+/**
+ * 판정이 실제로 쓴 모델(실행 기록의 세션 모델과 응답마다의 모델). '<synthetic>'은 모델의 응답이 아니라 오류 표시다.
+ * 세션 모델이 없으면 'unknown'을 넣는다
+ */
+export function claudeRunModels(log: string): string[] {
+  const out = new Set<string>();
+  for (const line of log.split('\n')) {
+    let e: { type?: unknown; subtype?: unknown; model?: unknown; message?: { model?: unknown } };
+    try {
+      e = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (e?.type === 'system' && e.subtype === 'init') out.add(String(e.model ?? 'unknown'));
+    const m = e?.type === 'assistant' ? e.message?.model : undefined;
+    if (typeof m === 'string' && m !== '<synthetic>') out.add(m);
+  }
+  return [...out];
+}
 
 const PROBE_TOOLS = ['Glob', 'Grep', 'Read'];
 

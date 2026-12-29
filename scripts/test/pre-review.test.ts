@@ -78,6 +78,7 @@ interface ClaudeCall {
   prompt: string;
   autoMemory: string | null;
   configDir: string | null;
+  effortEnv: string | null;
   ledgerMd: string | null;
   roundChanged: string | null;
 }
@@ -876,14 +877,14 @@ test('pre-review: 판정은 HEAD 커밋만 보고, worktree·HEAD·원격을 바
     assert.ok(fs.includes(`${JSON.stringify(work)}="deny"`));
     assert.ok(fs.includes(`${JSON.stringify(s.fx.root)}="deny"`));
     assert.ok(fs.includes(`${JSON.stringify(s.t.worktree)}="deny"`));
-    // 사전 측정도 같은 -c 설정이다
+    // 사전 측정도 같은 -c 설정이다(모델과 추론 강도는 판정에만 준다)
     const sb = s.calls().find((c) => c.kind === 'sandbox')!;
     const own = sb.args.slice(0, sb.args.indexOf('--'));
     // 실제 CLI는 sandbox의 -C를 권한 프로필 이름과 함께 요구한다
     assert.equal(own[own.indexOf('--permission-profile') + 1], 'judge');
     assert.deepEqual(
       own.filter((_, i) => own[i - 1] === '-c'),
-      cs,
+      cs.filter((c) => !/^model(_reasoning_effort)?=/.test(c)),
     );
     // 프롬프트는 CI와 같은 함수로 만든 글이다(원장이 없으면 프롬프트 버전은 origin/main)
     const expected = pinnedPrompt({
@@ -1313,7 +1314,9 @@ test('pre-review --reviewer claude: 측정 뒤 CI와 같은 플래그·프롬프
       path.join(s.fx.root, 'scripts', 'cross-review', 'verdict.schema.json'),
       'utf8',
     );
-    assert.deepEqual(judge.args, claudeJudgeArgs(expected, schema));
+    // 커밋에 작성 모델이 없으므로 top 등급이다
+    const review = { model: 'claude-opus-5-6', effort: 'xhigh' } as const;
+    assert.deepEqual(judge.args, claudeJudgeArgs(expected, schema, review));
     // auto memory를 끄고, 받은 설정 폴더를 실제 절대 경로로 넘긴다
     const cfg = realpathSync.native(s.claudeConfig);
     for (const c of [probe, judge]) {
@@ -1339,6 +1342,78 @@ test('pre-review --reviewer claude: 측정 뒤 CI와 같은 플래그·프롬프
     assert.equal(existsSync(probe.cwd), false);
     // Codex는 부르지 않는다
     assert.equal(s.calls().length, 0);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review: 작성 모델의 등급으로 리뷰 모델을 정해 두 CLI에 넘기고, 출력과 결과 파일에 남긴다', async () => {
+  const s = await setup();
+  try {
+    // 두 커밋을 작성 모델이 적힌 커밋 하나로 바꾼다
+    const commitBy = (author: string) => {
+      sh('git', ['reset', '-q', '--soft', 'origin/main'], s.t.worktree);
+      sh('git', ['commit', '-qm', `code\n\nHarness-Author: ${author}`], s.t.worktree);
+    };
+    const saved = (reviewer: string) =>
+      (
+        JSON.parse(
+          readFileSync(path.join(stateDirOf(s.t.worktree), `pre-review-${reviewer}.json`), 'utf8'),
+        ) as { review: unknown }
+      ).review;
+    commitBy('claude-haiku-5-5/low');
+    // 추론 강도의 환경 변수가 넘긴 값을 덮지 않게 뺀다
+    const env = { ...s.env, CLAUDE_CODE_EFFORT_LEVEL: 'low' };
+    let r = await s.run({ env }, { reviewer: 'claude' });
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    const line =
+      'pre-review: 리뷰 모델: base — claude claude-opus-5-6/high, codex gpt-6.2-sol/high(작성: claude-haiku-5-5/low)';
+    assert.ok(r.lines.includes(line), r.lines.join('\n'));
+    assert.ok(!r.lines.join('\n').includes('등급을 모르는'), r.lines.join('\n'));
+    const judge = s.claudeCalls().find((c) => c.kind === 'judge')!;
+    assert.deepEqual(judge.args.slice(-4), ['--model', 'claude-opus-5-6', '--effort', 'high']);
+    assert.equal(judge.effortEnv, null);
+    assert.match(
+      r.lines.join('\n'),
+      /\[claude\] 판정 모델 claude-opus-5-6\(실행 기록\), 추론 강도 high\(요청한 값\)/,
+    );
+    const base = { level: 'base', effort: 'high' };
+    assert.deepEqual(saved('claude'), { ...base, model: 'claude-opus-5-6', reported: true });
+
+    r = await s.run();
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    const exec = s.calls().find((c) => c.kind === 'exec')!;
+    const cs = exec.args.filter((_, i) => exec.args[i - 1] === '-c');
+    assert.deepEqual(
+      cs.filter((c) => c.startsWith('model')),
+      ['model="gpt-6.2-sol"', 'model_reasoning_effort="high"'],
+    );
+    assert.match(
+      r.lines.join('\n'),
+      /\[codex\] 판정 모델 gpt-6\.2-sol\(요청한 값, 실행 기록에 모델이 없다\), 추론 강도 high\(요청한 값\)/,
+    );
+    assert.deepEqual(saved('codex'), { ...base, model: 'gpt-6.2-sol', reported: false });
+
+    // 표에 없는 작성 모델은 알리고 top으로 본다
+    commitBy('claude-next-9/low');
+    r = await s.run({}, { reviewer: 'claude', probeOnly: true });
+    assert.match(r.lines.join('\n'), /리뷰 모델: top — .*\(작성: claude-next-9\/low\)/);
+    assert.match(r.lines.join('\n'), /등급을 모르는 작성 모델\(top으로 본다\): claude-next-9\/low/);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review --reviewer claude: 실행 기록의 모델이 요청과 다르거나 없으면 판정하지 못한 것(2)이다', async () => {
+  const s = await setup();
+  try {
+    for (const mode of ['init:claude-sonnet-5-5', 'init:', 'reply:claude-sonnet-5-5']) {
+      s.env.FAKE_CLAUDE_JUDGE = mode;
+      const r = await s.run({}, { reviewer: 'claude' });
+      assert.equal(r.code, 2, mode);
+      assert.match(r.lines.join('\n'), /요청한 모델\(claude-opus-5-6\)과 다르다/, mode);
+      assert.ok(!existsSync(path.join(stateDirOf(s.t.worktree), 'pre-review-claude.json')), mode);
+    }
   } finally {
     s.fx.cleanup();
   }

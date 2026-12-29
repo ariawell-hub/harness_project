@@ -2,6 +2,7 @@
 // ① 열린 needs-human 먼저 보고 ② 정리(main 동기화 결과, 병합된 worktree, 닫힌 Issue의 claim/<N> 선점 해제)
 // ③ 다음 할 일 고르기(승인 대기 봇 Issue가 있으면 승인 방법 안내).
 // 선점 해제는 GitHub에서 닫혔음을 확인한 Issue만 한다(8.3절).
+import { installCommitHook } from '../lib/author-model.ts';
 import { loadConfig, type HarnessConfig } from '../lib/config.ts';
 import { getGitHub, type Comment, type Issue } from '../lib/github.ts';
 import { fastForwardMain, repoInfo, type MainSync } from '../lib/git.ts';
@@ -80,6 +81,21 @@ export function describeMainSync(r: MainSync, upstream: string): string {
   }
 }
 
+/** ② 정리 절의 커밋 훅 줄(작성 모델 기록, ADR-0010). 이미 있으면 null */
+export function describeCommitHook(r: ReturnType<typeof installCommitHook>): string | null {
+  const none = '커밋에 작성 모델이 남지 않아 리뷰 모델은 top 등급이 된다';
+  switch (r) {
+    case 'ok':
+      return null;
+    case 'installed':
+      return '- 커밋 훅: 작성 모델을 적는 commit-msg 훅을 두었다';
+    case 'foreign':
+      return `- 커밋 훅: 다른 commit-msg 훅이 있어 두지 않았다. ${none}`;
+    case 'elsewhere':
+      return `- 커밋 훅: 이 리포는 다른 훅 폴더를 써서 두지 않았다. ${none}`;
+  }
+}
+
 /** ② 정리 절의 선점 해제 줄. 해제·확인 실패가 없으면 "없음" 한 줄 */
 export function describeClaimCleanup(r: ClaimCleanup): string[] {
   const lines = [
@@ -136,6 +152,12 @@ export function start(cwd: string, worker: string): number {
 
   log('\n## ② 정리');
   log(describeMainSync(sync, `${remote}/${defaultBranch}`));
+  try {
+    const hook = describeCommitHook(installCommitHook(main));
+    if (hook) log(hook);
+  } catch (e) {
+    warn(`커밋 훅 설치 건너뜀: ${(e as Error).message.split('\n')[0]}`);
+  }
   const env: NextEnv = { main, cfg, gh, worker };
   const { locals, freed, problem } = readAndSettle(env);
   if (freed !== null) log(`- 갱신 차례 풀림: PR #${freed} — 더 갱신할 상태가 아니다`);
