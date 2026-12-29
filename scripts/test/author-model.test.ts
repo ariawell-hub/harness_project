@@ -334,6 +334,46 @@ test('커밋 훅: 고쳐 쓴 커밋의 값은 이어받고, 그 뒤의 새 커�
   assert.equal(r.body(), '새 커밋\n\nHarness-Author: claude-haiku-5-5/low');
 });
 
+test('커밋 훅: 메시지를 비워 취소한 커밋은 만들지 않고, git commit -v의 diff는 메시지로 읽지 않는다', () => {
+  const r = hooked();
+  write(r.root, 'a.txt', 'x\n');
+  for (const args of [
+    ['commit', '-a'],
+    ['commit', '-av'],
+    ['-c', 'core.commentChar=;', 'commit', '-av'],
+  ]) {
+    assert.notEqual(r.git(...args).status, 0, args.join(' '));
+    assert.equal(sh('git', ['rev-parse', 'HEAD'], r.root), r.base, args.join(' '));
+  }
+  assert.equal(r.git('commit', '-av', '-e', '-m', '제목').status, 0);
+  assert.equal(r.body(), '제목\n\nHarness-Author: claude-opus-5-6/xhigh');
+});
+
+test('커밋 훅: 커밋하지 않은 변경을 둔 채 HEAD가 병합으로 움직여도 그 전에 쓴 모델을 센다', () => {
+  for (const ff of [true, false]) {
+    const r = hooked();
+    r.h.main(reply(r.future, 'claude-haiku-5-5', 'low'));
+    if (!ff) {
+      write(r.root, 'b.txt', '이 브랜치의 커밋\n');
+      r.git('add', '-A');
+      assert.equal(r.git('commit', '-qm', '앞 커밋').status, 0);
+    }
+    const later = { GIT_AUTHOR_DATE: at(r.future + 2), GIT_COMMITTER_DATE: at(r.future + 2) };
+    write(r.main, 'c.txt', 'main의 변경\n');
+    sh('git', ['add', '-A'], r.main);
+    sh('git', ['commit', '-q', '-m', 'main의 커밋'], r.main, later);
+    write(r.root, 'a.txt', '커밋하지 않은 변경\n');
+    sh('git', ['merge', '-q', '--no-edit', 'main'], r.root, later);
+    r.h.main(
+      reply(r.future, 'claude-opus-5-6', 'max'),
+      reply(r.future + 1, 'claude-haiku-5-5', 'low'),
+      reply(r.future + 3, 'claude-haiku-5-5', 'low'),
+    );
+    assert.equal(r.git('commit', '-qam', '새 커밋').status, 0);
+    assert.equal(r.body(), '새 커밋\n\nHarness-Author: claude-opus-5-6/max', `ff ${ff}`);
+  }
+});
+
 test('커밋 훅: 자동 병합 커밋에는 넣지 않고, 충돌을 풀어 커밋한 것에는 넣는다', () => {
   for (const conflict of [false, true]) {
     const r = hooked();

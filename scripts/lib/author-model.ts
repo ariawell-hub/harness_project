@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import { runSync } from './exec.ts';
 import { git, gitTry, revParse } from './git.ts';
 import {
   MODEL_RE,
@@ -100,7 +101,7 @@ function codexSeen(dir: string, id: string): Seen[] {
 }
 
 /**
- * 지금 세션이 `since`(밀리초, 직전 커밋의 시각) 뒤에 쓴 모델들. 그 커밋 때 쓰던 모델(그 앞의 마지막 기록)도 넣는다:
+ * 지금 세션이 `since`(밀리초, `lastCommitAt`) 뒤에 쓴 모델들. 그 커밋 때 쓰던 모델(그 앞의 마지막 기록)도 넣는다:
  * 커밋한 응답이 이어서 쓴 것일 수 있다. 세션이 없거나 기록을 읽지 못하면 unknown을 넣는다. 던지지 않는다
  */
 export function sessionAuthors(o: {
@@ -171,6 +172,20 @@ function amendedAuthors(cwd: string, env: NodeJS.ProcessEnv): Author[] {
 }
 
 /**
+ * 이 worktree에서 마지막으로 커밋한 시각(밀리초). 커밋한 적이 없으면 worktree를 만든 때다. HEAD의 커밋 시각을 쓰지 않는다:
+ * 커밋하지 않은 변경을 둔 채 병합하면 HEAD가 그 변경보다 나중이 된다. 기록이 없으면 0(세션의 모델을 모두 센다)
+ */
+function lastCommitAt(cwd: string): number {
+  const r = gitTry(['log', '-g', '--format=%gd %gs', '--date=raw', 'HEAD'], cwd);
+  const moves = r.stdout.split('\n').filter((l) => l.startsWith('HEAD@{'));
+  const move = moves.find((l) => /^HEAD@\{[^}]*\} commit\b/.test(l)) ?? moves.at(-1);
+  return Number(/^HEAD@\{(\d+)/.exec(move ?? '')?.[1] ?? 0) * 1000;
+}
+
+/** `git commit -v`가 메시지 아래에 diff를 붙일 때 긋는 줄. git은 여기부터 버린다 */
+const SCISSORS = /^.+ -{24} >8 -{24}$/m;
+
+/**
  * 커밋 메시지 파일에 작성 모델 트레일러를 넣는다(commit-msg 훅). 이미 있으면(amend, cherry-pick) 가장 높은 등급의 값 하나만
  * 남긴다. 자동으로 병합된 커밋과 내용이 없는 메시지(git이 커밋을 취소한다)는 건드리지 않는다
  */
@@ -181,22 +196,24 @@ export function stampAuthor(o: {
   home: string;
   levels: ReviewLevel[];
 }): void {
-  const lines = readFileSync(o.file, 'utf8').split('\n');
+  const text = readFileSync(o.file, 'utf8');
+  const end = SCISSORS.exec(text)?.index ?? text.length;
+  const lines = text.slice(0, end).split('\n');
   const isTrailer = (l: string) => l.startsWith(`${TRAILER}:`);
-  const rest = lines.filter((l) => !isTrailer(l));
-  if (!rest.some((l) => l.trim() && !l.startsWith('#'))) return;
+  const rest = lines.filter((l) => !isTrailer(l)).join('\n');
+  // 주석 글자는 설정마다 다르므로 git으로 걷어 낸다
+  const bare = runSync('git', ['stripspace', '--strip-comments'], { cwd: o.cwd, input: rest });
+  if (bare.code === 0 && !bare.stdout) return;
   const merging = revParse('MERGE_HEAD', o.cwd);
   if (merging) {
     const tree = gitTry(['write-tree'], o.cwd);
     if (tree.ok && isAutoMerge(o.cwd, ['HEAD', merging], tree.stdout.trim())) return;
   }
-  const last = gitTry(['log', '-1', '--format=%ct'], o.cwd);
-  const since = last.ok ? Number(last.stdout.trim()) * 1000 : 0;
   const old = lines.filter(isTrailer).map((l) => parseAuthor(l.slice(TRAILER.length + 1)));
   const amended = amendedAuthors(o.cwd, o.env);
-  const now = sessionAuthors({ env: o.env, home: o.home, since });
+  const now = sessionAuthors({ env: o.env, home: o.home, since: lastCommitAt(o.cwd) });
   const author = highestAuthor([...old, ...amended, ...now], o.levels) ?? UNKNOWN;
-  writeFileSync(o.file, rest.join('\n'));
+  writeFileSync(o.file, rest + text.slice(end));
   // `--no-divider`: 본문의 `---` 줄을 패치의 시작으로 읽지 않게 한다
   const trailer = `${TRAILER}: ${authorText(author)}`;
   git(['interpret-trailers', '--in-place', '--no-divider', '--trailer', trailer, o.file], o.cwd);

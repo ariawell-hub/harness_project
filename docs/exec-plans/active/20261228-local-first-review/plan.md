@@ -71,6 +71,7 @@ claimed_at: 2026-12-28T16:21:39+09:00 # new-task가 채운다
 - 2026-12-28 step0 PR #334를 제작자가 승인해 병합했다(`1f4cc5a`). 등급표의 `max`와 `base` 줄은 추천안대로 채택됐다.
 - 2026-12-29 step1: 등급표, 작성 모델 기록, `pre-review`의 모델 고정, `review-plan` 출력을 넣었다. 지적 차이를 쟀다(`lab/local-first/README.md`): Opus 5.6 xhigh는 Sonnet 5.5보다 지적이 많지만 Codex의 차단 19건 가운데 같은 차단은 0건, P2로 짚은 것은 4건이다.
 - 2026-12-29 step1 사전 리뷰 1회차(Claude, `claude-opus-5-6`): P1 1건, P2 2건을 모두 반영했다. `Risk` 타입을 `lib/plan.ts`로 옮겨 lib이 gates를 import하지 않게 하고, 같은 등급이면 표에 없는 모델을 남기고, 메시지를 새로 준 amend도 옛 작성자를 이어받게 했다.
+- 2026-12-29 step1 사전 리뷰 2회차(Claude): P1 1건, P2 1건을 모두 반영했다. `git commit -v`로 연 메시지를 비워 취소하면 훅도 아무것도 넣지 않는다. 직전 커밋의 시각은 HEAD가 아니라 이 worktree의 reflog에서 읽어, 커밋하지 않은 변경을 둔 채 병합해도 그 전에 쓴 모델을 센다.
 - 2026-12-29 step1 확인: CI에 고정한 Codex CLI 0.167.2의 내장 모델 목록에는 `gpt-6.3-astra`와 `gpt-6.2-sol`이 없다. 0.178.0(2026-12-15 게시)에는 둘 다 있다. 0.167.2로 실제로 불러 보지는 않았다(리뷰 전용 폴더의 로그인이 필요하다). step4에서 0.178.0 이상으로 올린다.
 - 2026-12-28 확인: Claude Code 세션 기록에 응답마다 모델과 추론 강도가 남는다. `claude-opus-5-6`/xhigh와 `claude-fable-5-2`/high를 CI 판정과 같은 격리 인자로 부를 수 있다. Codex 모델 목록에 `gpt-6.3-astra`와 `gpt-6.2-sol`이 있고 둘 다 xhigh를 지원한다.
 
