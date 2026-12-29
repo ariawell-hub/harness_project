@@ -2388,7 +2388,7 @@ export function cleanupMerged(
 
 // ---------- 정지 알림 (4.5절 멈추는 조건) ----------
 
-/** 알리는 정지 이유. 할 일이 없거나(idle·human) 한 바퀴만 돈 것(once·max-iterations), 시작하지 못한 것은 알리지 않는다 */
+/** 알리는 정지 이유. 할 일이 없거나(idle·human) 한 바퀴만 돈 것(once·max-iterations), 제작자가 판정 방식을 바꾼 것(local-review), 시작하지 못한 것은 알리지 않는다 */
 const STOP_NOTICE: Partial<Record<StopReason, string>> = {
   'time-limit': '실행 시간 상한(limits.runnerMaxHours)에 닿았다',
   'usage-limit':
