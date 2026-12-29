@@ -142,17 +142,16 @@ function isAutoMerge(cwd: string, parents: string[], tree: string): boolean {
 
 /** 커밋들(`git log`의 인자)을 쓴 모델들. 트레일러가 없는 커밋은 unknown이고, 자동으로 병합된 커밋은 세지 않는다 */
 function commitAuthors(root: string, revs: string[]): Author[] {
-  const format = `%x1e%P%x1f%T%x1f%(trailers:key=${TRAILER},valueonly)`;
-  const commits = git(['log', `--format=${format}`, ...revs], root).split('\x1e');
-  return uniq(
-    commits.slice(1).flatMap((c) => {
-      const [parents, tree, values] = c.split('\x1f');
-      const ps = parents.split(' ');
-      if (ps.length > 1 && isAutoMerge(root, ps, tree)) return [];
-      const authors = values.split('\n').filter((v) => v.trim());
-      return authors.length ? authors.map(parseAuthor) : [UNKNOWN];
-    }),
-  );
+  // 커밋 메시지에 들어갈 수 없는 NUL로 나눈다: 커밋마다 부모, 트리, 트레일러 값들(값마다 한 줄)
+  const format = `%P%x00%T%x00%(trailers:key=${TRAILER},valueonly,unfold)`;
+  const fields = git(['log', '-z', `--format=${format}`, ...revs], root).split('\0');
+  const out: Author[] = [];
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    const [parents, tree, values] = fields.slice(i, i + 3);
+    if (isAutoMerge(root, parents.split(' '), tree)) continue;
+    out.push(...(values ? values.replace(/\n$/, '').split('\n').map(parseAuthor) : [UNKNOWN]));
+  }
+  return uniq(out);
 }
 
 /** PR의 커밋(base..head)을 쓴 모델들 */
@@ -186,8 +185,9 @@ function lastCommitAt(cwd: string): number {
 const SCISSORS = /^.+ -{24} >8 -{24}$/m;
 
 /**
- * 커밋 메시지 파일에 작성 모델 트레일러를 넣는다(commit-msg 훅). 이미 있으면(amend, cherry-pick) 가장 높은 등급의 값 하나만
- * 남긴다. 자동으로 병합된 커밋과 내용이 없는 메시지(git이 커밋을 취소한다)는 건드리지 않는다
+ * 커밋 메시지 파일에 작성 모델 트레일러를 넣는다(commit-msg 훅). 이미 있으면(amend, cherry-pick) 가장 높은 등급의 값으로
+ * 바꾼다. 어느 줄이 트레일러인지는 git이 정한다(본문에 적은 예시는 트레일러가 아니다). 자동으로 병합된 커밋과 내용이 없는
+ * 메시지(git이 커밋을 취소한다)는 건드리지 않는다
  */
 export function stampAuthor(o: {
   file: string;
@@ -197,26 +197,27 @@ export function stampAuthor(o: {
   levels: ReviewLevel[];
 }): void {
   const text = readFileSync(o.file, 'utf8');
-  const end = SCISSORS.exec(text)?.index ?? text.length;
-  const lines = text.slice(0, end).split('\n');
-  const isTrailer = (l: string) => l.startsWith(`${TRAILER}:`);
-  const rest = lines.filter((l) => !isTrailer(l)).join('\n');
+  const message = text.slice(0, SCISSORS.exec(text)?.index);
   // 주석 글자는 설정마다 다르므로 git으로 걷어 낸다
-  const bare = runSync('git', ['stripspace', '--strip-comments'], { cwd: o.cwd, input: rest });
+  const bare = runSync('git', ['stripspace', '--strip-comments'], { cwd: o.cwd, input: message });
   if (bare.code === 0 && !bare.stdout) return;
   const merging = revParse('MERGE_HEAD', o.cwd);
   if (merging) {
     const tree = gitTry(['write-tree'], o.cwd);
     if (tree.ok && isAutoMerge(o.cwd, ['HEAD', merging], tree.stdout.trim())) return;
   }
-  const old = lines.filter(isTrailer).map((l) => parseAuthor(l.slice(TRAILER.length + 1)));
+  // `--no-divider`: 본문의 `---` 줄을 패치의 시작으로 읽지 않게 한다
+  const trailers = (...args: string[]) =>
+    git(['interpret-trailers', '--no-divider', ...args, o.file], o.cwd);
+  const old = trailers('--parse')
+    .split('\n')
+    .filter((l) => l.toLowerCase().startsWith(`${TRAILER.toLowerCase()}:`))
+    .map((l) => parseAuthor(l.slice(TRAILER.length + 1)));
   const amended = amendedAuthors(o.cwd, o.env);
   const now = sessionAuthors({ env: o.env, home: o.home, since: lastCommitAt(o.cwd) });
   const author = highestAuthor([...old, ...amended, ...now], o.levels) ?? UNKNOWN;
-  writeFileSync(o.file, rest + text.slice(end));
-  // `--no-divider`: 본문의 `---` 줄을 패치의 시작으로 읽지 않게 한다
   const trailer = `${TRAILER}: ${authorText(author)}`;
-  git(['interpret-trailers', '--in-place', '--no-divider', '--trailer', trailer, o.file], o.cwd);
+  trailers('--in-place', '--if-exists', 'replace', '--trailer', trailer);
 }
 
 const HOOK_MARK = 'harness-author-hook';

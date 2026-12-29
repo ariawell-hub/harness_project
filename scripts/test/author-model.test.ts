@@ -187,6 +187,17 @@ test('stampAuthor: 이미 있으면(amend) 둘 중 높은 등급의 값 하나�
   assert.deepEqual(after('claude-opus-5-6/max'), ['Harness-Author: claude-opus-5-6/max']);
 });
 
+test('stampAuthor: 본문에 적은 트레일러 예시는 지우지도, 작성자로 세지도 않는다', () => {
+  const r = repo();
+  const body = '제목\n\n예시\nHarness-Author: claude-opus-5-6/max\n\n위 예시의 형식을 설명한다.\n';
+  assert.equal(r.stamp(body), `${body}\nHarness-Author: claude-opus-5-6/high\n`);
+  // git은 키의 대소문자를 가리지 않는다
+  assert.equal(
+    r.stamp('제목\n\nharness-author: claude-opus-5-6/max\n'),
+    '제목\n\nHarness-Author: claude-opus-5-6/max\n',
+  );
+});
+
 test('stampAuthor: 세션을 모르면 unknown을 넣고, 내용이 없는 메시지는 건드리지 않는다', () => {
   const r = repo();
   assert.match(r.stamp('제목\n', {}), /\nHarness-Author: unknown\/unknown\n$/);
@@ -235,6 +246,28 @@ test('prAuthors: 커밋 트레일러를 읽고, 트레일러가 없거나 형식
     'claude-opus-5-6/xhigh',
     'unknown/unknown',
   ]);
+});
+
+test('prAuthors: 값의 일부만 맞는 트레일러는 unknown이다(제어 문자, 이어 쓴 줄, 빈 값)', () => {
+  const root = path.join(tmp('author-value-'), 'r');
+  gitInit(root);
+  write(root, 'a.txt', '1\n');
+  const base = commitAll(root, 'base');
+  const good = 'Harness-Author: claude-haiku-5-5/low';
+  for (const [i, bad] of [
+    `${good}\x1f뒤`,
+    `${good}\x1e뒤`,
+    `${good}\n 이어 쓴 줄`,
+    `${good}\nHarness-Author:`,
+  ].entries()) {
+    sh('git', ['checkout', '-q', '-B', 'work', base], root);
+    write(root, 'a.txt', `변경 ${i}\n`);
+    commitAll(root, `제목\n\n${bad}`);
+    assert.ok(
+      prAuthors(root, base).map(authorText).includes('unknown/unknown'),
+      JSON.stringify(bad),
+    );
+  }
 });
 
 test('prAuthors: 자동으로 병합된 커밋은 빼고, 충돌을 풀며 고친 병합 커밋은 센다', () => {
