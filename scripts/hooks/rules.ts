@@ -8,7 +8,7 @@ import type { RepoInfo } from '../lib/git.ts';
 import { PLANS_DIR, parseBranch } from '../lib/plan.ts';
 import { globToRegExp, type Problem } from '../lib/util.ts';
 import { matchDbCommand } from './db-commands.ts';
-import { ghWords, ledgerFileRule, localReviewRules } from './evidence.ts';
+import { createsDraft, ghWords, ledgerFileRule, localReviewRules } from './evidence.ts';
 import {
   baseName,
   commandName,
@@ -453,7 +453,8 @@ function ghRules(c: SimpleCommand, cwd: string, ctx: GuardContext): Problem | nu
         return r20(`gh api ${method} ${endpoint}로 리포 설정을 바꾸려 했다`);
     }
   }
-  if (g1 === 'pr' && g2 === 'ready') {
+  const [w1, w2] = ghWords(a);
+  if (w1 === 'pr' && w2 === 'ready') {
     return v(
       '승인 요청 순서',
       'gh pr ready를 직접 실행하려 했다. 초안 해제는 승인 요청이라 조건 확인이 먼저다',
@@ -462,13 +463,7 @@ function ghRules(c: SimpleCommand, cwd: string, ctx: GuardContext): Problem | nu
       APPROVAL_DOC,
     );
   }
-  const [w1, w2] = ghWords(a);
-  if (
-    w1 === 'pr' &&
-    (w2 === 'create' || w2 === 'new') &&
-    !a.some((x) => x === '--draft' || x === '-d' || x === '--help') &&
-    ctx.localReview?.()
-  ) {
+  if (w1 === 'pr' && (w2 === 'create' || w2 === 'new') && !createsDraft(a) && ctx.localReview?.()) {
     return v(
       '승인 요청 순서',
       '초안이 아닌 PR을 만들려 했다. 로컬 판정 방식에서는 준비가 끝난 뒤에만 초안을 해제한다(CI를 한 번만 돌린다)',
@@ -977,7 +972,13 @@ export function evaluateBash(
       (head === 'git' ? gitRules(p, cwd, ctx) : null) ??
       (head === 'gh' ? ghRules(p, cwd, ctx) : null) ??
       (ctx.localReview?.()
-        ? localReviewRules(c, { command, commands, cwd, home: ctx.home ?? homedir() })
+        ? localReviewRules(c, {
+            command,
+            commands,
+            cmd: dialect === 'cmd' || commands.some((x) => commandName(x.argv[0] ?? '') === 'cmd'),
+            cwd,
+            home: ctx.home ?? homedir(),
+          })
         : null) ??
       (c.argv.length ? dbRules(c, ctx, dbCommands) : null) ??
       (p.argv.length ? rmRule(p, cwd, ctx) : null) ??

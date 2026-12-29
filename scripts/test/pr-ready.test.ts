@@ -219,13 +219,20 @@ async function localSetup(over: Record<string, unknown> = {}) {
   });
   /** GitHub에 쓴 순서 */
   const wrote: string[] = [];
+  /** 그 GitHub 호출이 끝난 바로 뒤에 한 번 할 일(그사이 다른 세션이나 다른 PC가 한 일) */
+  const after: Record<string, () => void> = {};
   const github = new Proxy(gh, {
     get(t, key) {
       const f = Reflect.get(t, key) as unknown;
       if (typeof f !== 'function') return f;
       return (...a: unknown[]) => {
-        if (['comment', 'editComment', 'setDraft'].includes(String(key))) wrote.push(String(key));
-        return (f as (...x: unknown[]) => unknown).apply(t, a);
+        const name = String(key);
+        if (['comment', 'editComment', 'setDraft'].includes(name)) wrote.push(name);
+        const r = (f as (...x: unknown[]) => unknown).apply(t, a);
+        const then = after[name];
+        delete after[name];
+        then?.();
+        return r;
       };
     },
   }) as GitHubPort;
@@ -254,6 +261,7 @@ async function localSetup(over: Record<string, unknown> = {}) {
     judge,
     accepts,
     wrote,
+    after,
     ready,
     refused,
     posted,
@@ -374,6 +382,119 @@ test('pr-ready(local): check가 도는 동안 HEAD가 바뀌었으면 게시도 
     s.judge('codex');
     await s.refused(/HEAD/);
     assert.deepEqual(s.wrote, []);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pr-ready(local): 게시한 뒤에 판정이 더해졌거나 다른 PC가 댓글을 덮었으면 초안을 해제하지 않는다', async () => {
+  const s = await localSetup();
+  try {
+    s.judge('claude');
+    s.judge('codex');
+    // 같은 worktree의 pre-review가 게시한 뒤에 끝났다
+    s.after.comment = () => s.judge('codex', { findings: [P1] });
+    await s.refused(/판정이 더해져/);
+    await s.refused(/open-blocking/);
+    s.judge('codex', { resolutions: [{ id: 'F1', status: 'fixed', note: '' }] });
+    // 다른 PC가 같은 때에 게시해 이 PC의 판정이 PR에서 사라졌다. 남은 증거만 보면 통과한다
+    const other = renderEvidence(s.judged(s.judged(null, 'codex'), 'claude'));
+    s.after.editComment = () => s.gh.editCommentAs(s.pr, 0, 'harness-bot', other);
+    await s.refused(/판정이 더해져/);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pr-ready(local): 확인하는 동안 PR이 닫혔거나 다른 커밋이 올라왔으면 그 PR을 건드리지 않는다', async () => {
+  const s = await localSetup();
+  try {
+    s.judge('claude');
+    s.judge('codex');
+    const setState = (state: string) => {
+      const file = path.join(s.fx.dir, 'gh.json');
+      const now = JSON.parse(readFileSync(file, 'utf8')) as FakeState;
+      writeFileSync(file, JSON.stringify({ ...now, prs: now.prs.map((p) => ({ ...p, state })) }));
+    };
+    // 게시하기 전
+    s.after.findPRByBranch = () => setState('closed');
+    await s.refused(/확인한 것과 다르다\(상태 closed/);
+    assert.deepEqual(s.wrote, []);
+    setState('open');
+    // 증거를 검사하는 동안
+    const late = sh('git', ['commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'late'], s.wt);
+    s.after.comment = () =>
+      void sh('git', ['push', '-q', 'origin', `${late}:refs/heads/${s.branch}`], s.wt);
+    await s.refused(new RegExp(`확인한 것과 다르다.*head ${late.slice(0, 12)}`));
+    assert.deepEqual(s.wrote, ['comment']);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pr-ready(local): 원격 기본 브랜치와 이름이 같은 로컬 브랜치를 기준으로 쓰지 않는다', async () => {
+  const count = path.join(tmp(), 'count');
+  const s = await localSetup({
+    ...testCommand(`require('node:fs').appendFileSync(${JSON.stringify(count)}, 'x');\n`),
+    testInertPaths: ['docs/**'],
+  });
+  try {
+    s.judge('claude');
+    s.judge('codex');
+    // 코드 커밋을 가리킨다: 이 브랜치와 견주면 문서만 바뀐 PR이라 test를 건너뛴다
+    sh('git', ['branch', 'origin/main', 'HEAD~2'], s.wt);
+    await s.ready();
+    assert.equal(readFileSync(count, 'utf8'), 'x');
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pr-ready: 메인 체크아웃의 판정 설정이 원격 기본 브랜치와 다르면 초안을 해제하지 않는다', async () => {
+  const configOf = (dir: string) =>
+    JSON.parse(readFileSync(path.join(dir, 'harness.config.json'), 'utf8'));
+  // 다른 PC가 방식을 local로 바꿨는데 이 PC의 메인 체크아웃은 ci다
+  const fx = makeFixture();
+  try {
+    const { wt, branch, gh } = await setup(fx);
+    completeStep(wt);
+    push(wt, branch);
+    draftPr(gh, branch);
+    const cfg = configOf(fx.root);
+    const advance = (c: unknown) => advanceRemote(fx, 'harness.config.json', JSON.stringify(c));
+    advance({ ...cfg, ci: { ...cfg.ci, reviewMode: 'local' } });
+    const refused = () =>
+      assert.rejects(
+        () => prReady(wt, { github: gh }),
+        (e: unknown) =>
+          e instanceof TaskError && /판정 설정이 원격\(origin\/main\)과 다르다/.test(e.message),
+      );
+    await refused();
+    advanceRemote(fx, 'harness.config.json', '{');
+    await refused();
+    assert.equal(gh.findPRByBranch(branch)!.isDraft, true);
+    // ci끼리는 다른 설정이 달라도 지금처럼 해제한다
+    advance({ ...cfg, limits: { ...cfg.limits, workers: 2 } });
+    await prReady(wt, { github: gh });
+    assert.equal(gh.findPRByBranch(branch)!.isDraft, false);
+  } finally {
+    fx.cleanup();
+  }
+  // local이면 등급이나 위험도 규칙이 달라도 gates와 다르게 확인한다
+  const s = await localSetup();
+  try {
+    s.judge('claude');
+    s.judge('codex');
+    const cfg = configOf(s.fx.root);
+    advanceRemote(
+      s.fx,
+      'harness.config.json',
+      JSON.stringify({ ...cfg, limits: { ...cfg.limits, workers: 2 } }),
+    );
+    await s.refused(/판정 설정이 원격\(origin\/main\)과 다르다/);
+    assert.deepEqual(s.wrote, []);
+    sh('git', ['pull', '-q', '--ff-only', 'origin', 'main'], s.fx.root);
+    await s.ready();
   } finally {
     s.fx.cleanup();
   }

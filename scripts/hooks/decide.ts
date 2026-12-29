@@ -171,8 +171,11 @@ export function buildContext(
       (dbCommands ??= resolveDbCommands(loadGuardConfig(repo?.mainRoot ?? null).dbCommands)),
     // 판정 방식도 메인 체크아웃의 설정으로 정한다. 모르는 값이면 막는 쪽(로컬 판정 방식)으로 본다
     localReview: () => {
-      const mode = loadGuardConfig(repo?.mainRoot ?? null).reviewMode;
-      return (local ??= mode !== undefined && mode !== 'ci');
+      if (local === null) {
+        const mode = loadGuardConfig(repo?.mainRoot ?? null).reviewMode;
+        local = mode !== undefined && mode !== 'ci';
+      }
+      return local;
     },
     // MCP 규칙은 메인 체크아웃의 설정으로 판정한다(훅 코드도 그쪽 것이 돈다):
     // worktree에서 고친, 아직 병합되지 않은 설정으로 규칙을 풀 수 없다. MCP 호출 때만 읽고, 틀리면 던져서 막는다

@@ -935,13 +935,20 @@ test('pr-state 명령: round-main.txt의 파일에 원래 등급(P1)으로 낸 �
 });
 
 test('pr-state 명령: 로컬 판정 방식의 초안은 빠진 체크를 준비 전이라 돌지 않는다고 알리고, 오래 기다렸다고 보고하지 않는다', async () => {
-  const run = async (reviewMode: string, isDraft: boolean) => {
+  const run = async (reviewMode: string, isDraft: boolean, tree = reviewMode) => {
     const { fx, state, t, head, gh, pr } = await fixtureWithPR({
       ci: { requiredChecks: REQUIRED.slice(0, 3), recorderBot: BOT, reviewMode },
     });
     const prev = process.env.HARNESS_FAKE_GH;
     try {
       gh.setDraft(pr.number, isDraft);
+      const file = path.join(t.worktree, 'harness.config.json');
+      const cfg = JSON.parse(readFileSync(file, 'utf8'));
+      write(
+        t.worktree,
+        'harness.config.json',
+        JSON.stringify({ ...cfg, ci: { ...cfg.ci, reviewMode: tree } }),
+      );
       gh.setCheck(head, { context: 'plan-gate', state: 'success', creator: BOT });
       const r = cli(['pr-state'], t.worktree, state);
       assert.equal(r.code, 0, r.stderr);
@@ -971,11 +978,16 @@ test('pr-state 명령: 로컬 판정 방식의 초안은 빠진 체크를 준비
   assert.match(draft.out, /^- plan-gate \[recorder\]: success$/m);
   assert.match(draft.out, /분류: draft \(.*pr-ready/);
   assert.notEqual(draft.next, 'report-stall');
-  for (const [mode, isDraft] of [
+  // 방식을 바꾸는 PR도 main의 방식으로 돈다: 이 트리의 설정은 보지 않는다
+  // 첫 줄에는 head의 sha가 있다
+  const states = (out: string) => out.split('\n').slice(1);
+  assert.deepEqual(states((await run('local', true, 'ci')).out), states(draft.out));
+  for (const [mode, isDraft, tree] of [
     ['local', false],
     ['ci', true],
+    ['ci', true, 'local'],
   ] as const) {
-    const same = await run(mode, isDraft);
+    const same = await run(mode, isDraft, tree);
     assert.doesNotMatch(same.out, /준비 전/);
     assert.match(same.out, /분류: wait-ci/);
     assert.equal(same.next, 'report-stall');

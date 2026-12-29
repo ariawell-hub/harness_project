@@ -592,6 +592,8 @@ test('승인 요청 규칙: gh pr ready 직접 실행, 승인 요청 뒤 push, �
     assert.match(p.how, re, cmd);
   };
   blocked('gh pr ready 12', /pr-ready/);
+  blocked('gh -R o/r pr ready 12', /pr-ready/);
+  blocked('gh pr --repo o/r ready 12', /pr-ready/);
   blocked('gh pr ready --undo 12', /pr-ready --undo/);
   blocked('git push origin feat/20261115-asked-s0', /pr-ready --undo/);
   blocked('git push -u origin feat/20261115-asked-s0:feat/20261115-asked-s0', /제작자/);
@@ -855,6 +857,12 @@ test('로컬 판정 방식: 위험도와 관계없이 초안이 아닌 PR 생성
     'gh pr create --head feat/20261115-low-s0 --title x --body y',
     'gh pr new --title x --body y',
     'gh -R o/r pr create --title x --body y',
+    'gh pr create --draft --draft=false --title x --body y',
+    'gh pr create --draft=0 --title x --body y',
+    'gh pr create -d=false --title x --body y',
+    // 제목과 본문의 값이다
+    'gh pr create --title --draft --body -d',
+    'gh pr create -t x -b --help',
   ]) {
     const p = bash(cmd, c);
     assert.ok(p, `차단되어야 한다: ${cmd}`);
@@ -863,8 +871,14 @@ test('로컬 판정 방식: 위험도와 관계없이 초안이 아닌 PR 생성
     // 계획의 위험도를 모르는 문맥에서도 막는다
     assert.ok(bash(cmd, localCtx()), cmd);
   }
-  assert.equal(bash('gh pr create --draft --title x --body y', c), null);
-  assert.equal(bash('gh pr create -d --title x --body y', c), null);
+  for (const cmd of [
+    'gh pr create --draft --title x --body y',
+    'gh pr create -d --title x --body y',
+    'gh pr create -dt x -b y',
+    'gh pr create --draft=true --title x --body y',
+    'gh pr create --help',
+  ])
+    assert.equal(bash(cmd, c), null, cmd);
   // ci 방식은 지금과 같다
   assert.equal(bash('gh pr create --title x --body y', ctx({ planRisk: () => 'low' })), null);
 });
@@ -917,9 +931,18 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     [`cd ${dir} && gh pr comment 3 --body-file plain.md`, /읽지 못.*폴더를 옮긴/],
     [`base64 -d x > ${dir}/plain.md && gh pr comment 3 --body-file ${dir}/plain.md`, /읽지 못/],
     ['gh pr comment 3 --editor', /읽지 못/],
+    ['gh pr comment 3', /읽지 못.*본문이 없다/],
+    ['xargs gh pr comment 3 --body < x.md', /읽지 못/],
+    ['cmd /c gh pr comment 3 --body "%BODY%"', /읽지 못/],
+    ['cmd //c "gh pr comment 3 --body %BODY%"', /읽지 못/],
+    ['cmd /v:on /c gh pr comment 3 --body "!BODY!"', /읽지 못/],
+    ['cmd /c gh pr comment 3 --body-file %F%', /읽지 못.*파일 이름/],
+    [`sed -n 'w ${dir}/plain.md' in.md; gh pr comment 3 -F ${dir}/plain.md`, /읽지 못.*같은 호출/],
+    [`git checkout x -- plain.md && gh pr comment 3 -F plain.md`, /읽지 못.*같은 호출/],
     [`gh api ${COMMENTS} -f body="$BODY"`, /읽지 못/],
     [`gh api repos/o/r/issues/$N/comments --input -`, /읽지 못/],
     [`gh api -X PATCH "$ENDPOINT" -F body=@-`, /읽지 못/],
+    [`gh api -X PATCH "$COMMENTS_URL/99" -f body="$BODY"`, /읽지 못/],
     [`gh api graphql -F query=@${dir}/mutation.graphql -f body="$BODY"`, /읽지 못/],
     ['gh api graphql -f query="$Q"', /읽지 못/],
     [
@@ -943,8 +966,17 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     assert.match(p.how, /pr-ready|--body-file/, cmd);
     assert.equal(bash(cmd), null, `ci 방식은 지금과 같다: ${cmd}`);
   }
+  // PowerShell: 괄호 안의 명령이 낸 본문과 펼친 인자는 글에 없다
+  const ps = (command: string) =>
+    evaluate({ kind: 'bash', command, cwd: '/work/repo', dialects: ['powershell'] }, localCtx());
+  assert.match(ps(`gh pr comment 3 --body (Get-Content ${dir}/evidence.md -Raw)`)!.what, /읽지 못/);
+  assert.match(ps('gh pr comment 3 @args')!.what, /읽지 못/);
+  assert.equal(ps('gh pr comment 3 --body "진행률 50%에서 60%로"'), null);
   for (const cmd of [
     "gh pr comment 3 --body '`check`가 통과했다'",
+    'gh pr comment 3 --body "커버리지 50%→60%, 끝!"',
+    'cmd /c gh pr comment 3 --body "커버리지 50% 이상"',
+    'gh pr comment 3 --delete-last --yes',
     'gh pr comment 3 --body 확인',
     `gh pr comment 3 --body-file ${dir}/plain.md`,
     `gh issue comment 3 -F ${dir}/plain.md`,
@@ -961,6 +993,7 @@ test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명�
     `gh api ${COMMENTS} -f body=확인`,
     `gh api ${COMMENTS} --input ${dir}/plain.json`,
     'gh api repos/o/r/issues/3/labels -f "labels[]=$LABEL"',
+    'gh api "repos/$REPO/issues/$N/labels" -f "labels[]=$LABEL"',
     `gh api graphql -f query='query($n:Int!){ repository(owner:"o",name:"r"){ issue(number:$n){ comments(first:1){ totalCount } } } }' -F n="$N"`,
     `gh api graphql -f query='mutation($id:ID!){ closeIssue(input:{issueId:$id}) { clientMutationId } }' -f id="$ID"`,
     `curl -s https://api.github.com/${COMMENTS}`,
@@ -996,6 +1029,14 @@ test('로컬 판정 방식: 로컬 원장을 손으로 고치는 것을 막는�
     `echo x > .git/worktrees/a/harness/Review-Ledger.JSON`,
     `find .git -name review-ledger.json -delete`,
     `git diff --output=${L}`,
+    `git config -f ${L} a.b c`,
+    `git -C . checkout -- ${L}`,
+    `sed -n 'w ${L}' in.json`,
+    `sed -n wreview-ledger.json in.json`,
+    `sed -e 's/a/b/w ${L}' in.json`,
+    `sed --expression='1w${L}' in.json`,
+    `less -o ${L} in.json`,
+    `gh release download v1 -O ${L}`,
   ];
   for (const cmd of block) {
     const p = bash(cmd, localCtx());
@@ -1015,6 +1056,9 @@ test('로컬 판정 방식: 로컬 원장을 손으로 고치는 것을 막는�
     `jq . ${L} > /tmp/copy.json`,
     `jq . ${L} 2>&1`,
     `sed -n 1,20p ${L}`,
+    `sed -n -e 1,20p ${L}`,
+    `sed -ne 's/w/x/p' ${L}`,
+    `git -C . log -- ${L}`,
     `test -f ${L} && wc -c ${L}`,
     `find .git -name review-ledger.json`,
     `grep -rn "review-ledger.json" scripts`,
