@@ -75,8 +75,11 @@ export interface Entry {
 export interface Round {
   reviewer: Reviewer;
   head: string;
-  /** 판정한 시각. 로컬 원장(ADR-0010)에만 있다: 같은 head를 두 곳에서 따로 판정한 것을 가린다(local-review.ts의 continues) */
-  at?: string;
+  /**
+   * 직전 원장과 이 판정을 함께 해시한 앞 16자. 로컬 원장(ADR-0010)에만 있다: 같은 head를 두 곳에서 따로 판정한 원장을
+   * 가린다(local-review.ts의 continues)
+   */
+  id?: string;
 }
 
 export interface CiFailure {
@@ -147,8 +150,8 @@ export interface ApplyOptions {
   repro?: ReadonlyMap<number, ReproResult>;
   /** 계획 전용 판정(mode=plan)인가. 참이면 이 판정에서 새로 등록하는 지적에 planRound를 적는다 */
   planOnly?: boolean;
-  /** 로컬 원장이면 판정한 시각. 라운드에 시각을, 새로 등록하는 지적에 근거 해시(evidenceHash)를 적는다 */
-  local?: { at: string };
+  /** 로컬 원장이면 그 라운드의 id. 라운드에 id를, 새로 등록하는 지적에 근거 해시(evidenceHash)를 적는다 */
+  local?: { id: string };
 }
 
 export const PARK_NOTE = '구현 대기: 계획만 담은 head에서는 판정하지 않는다';
@@ -474,6 +477,7 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
 const keysAre = (o: object, keys: readonly string[]) =>
   Object.keys(o).length === keys.length && keys.every((k) => k in o);
 const isReviewer = (v: unknown): v is Reviewer => (REVIEWERS as readonly unknown[]).includes(v);
+const HASH16_RE = /^[0-9a-f]{16}$/;
 const validTime = (v: unknown) =>
   typeof v === 'string' && v.length <= 40 && !Number.isNaN(Date.parse(v));
 
@@ -485,10 +489,7 @@ function validEntry(raw: unknown): raw is Entry {
   const { openedAt, planRound, evidenceHash, ...e } = raw;
   if ('openedAt' in raw && !validTime(openedAt)) return false;
   if ('planRound' in raw && planRound !== true) return false;
-  if (
-    'evidenceHash' in raw &&
-    !(typeof evidenceHash === 'string' && /^[0-9a-f]{16}$/.test(evidenceHash))
-  )
+  if ('evidenceHash' in raw && !(typeof evidenceHash === 'string' && HASH16_RE.test(evidenceHash)))
     return false;
   if (
     !keysAre(e, [
@@ -571,11 +572,11 @@ export function toLedger(raw: unknown): Ledger | null {
   for (const r of raw.rounds as unknown[])
     if (
       !isObj(r) ||
-      !keysAre(r, 'at' in r ? ['reviewer', 'head', 'at'] : ['reviewer', 'head']) ||
+      !keysAre(r, 'id' in r ? ['reviewer', 'head', 'id'] : ['reviewer', 'head']) ||
       !isReviewer(r.reviewer) ||
       typeof r.head !== 'string' ||
       !SHA_RE.test(r.head) ||
-      ('at' in r && !validTime(r.at))
+      ('id' in r && !(typeof r.id === 'string' && HASH16_RE.test(r.id)))
     )
       return null;
   if (!Array.isArray(raw.findings) || !raw.findings.every(validEntry)) return null;

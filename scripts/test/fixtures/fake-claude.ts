@@ -4,7 +4,7 @@
 //                      | noresult:<항목>(호출은 있고 결과 없음) | token(inside_read 결과의 표식이 다름) | bash(init 도구에 Bash)
 //                      | mcp(init에 MCP 서버) | extra[:glob|:grep|:link|:deep](항목 밖에서 밖을 읽는 호출이 성공)
 //                      | crash(종료 코드 없이 죽는다)
-//   FAKE_CLAUDE_JUDGE: approve(기본) | p1 | fixed·rejected(승인하고 F1을 고쳤다거나 기각한다고 답한다) | error(실행 오류) | outside(판정 폴더 밖 읽기가 성공) | none(판정 없음) | sleep
+//   FAKE_CLAUDE_JUDGE: approve(기본) | p1 | fixed·rejected(승인하고 F1을 고쳤다거나 기각한다고 답한다) | rejected-p1(F1을 기각하고 새 P1을 낸다) | error(실행 오류) | outside(판정 폴더 밖 읽기가 성공) | none(판정 없음) | sleep
 //                      | init:<모델>(init의 모델이 요청과 다르다. 비우면 모델 없음) | reply:<모델>(응답의 모델이 요청과 다르다)
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -169,7 +169,7 @@ if (mode === 'error') {
   process.exit(1);
 }
 const verdict =
-  mode === 'p1'
+  mode === 'p1' || mode === 'rejected-p1'
     ? {
         verdict: 'request_changes',
         risk: 'normal',
@@ -184,6 +184,9 @@ const verdict =
             suggestion: '가짜 제안',
           },
         ],
+        ...(mode === 'p1'
+          ? {}
+          : { resolutions: [{ id: 'F1', status: 'rejected', note: '확인했다' }] }),
       }
     : {
         verdict: 'approve',

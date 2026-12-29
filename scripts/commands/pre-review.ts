@@ -640,6 +640,8 @@ async function run(
   let ledger: Ledger | null = null;
   let rebuttals: Rebuttal[] = [];
   let accepts: LocalAccept[] = [];
+  /** 지금 계획에 낸 마지막 판정이 수정 요청인 검증자(계획만 담은 head에서만) */
+  let refused: ReviewerName[] = [];
   if (local) {
     const at = openPr();
     try {
@@ -678,6 +680,10 @@ async function run(
         planOnly: pm.mode === 'plan',
       });
       ({ ledger, rebuttals, accepts } = round);
+      if (pm.mode === 'plan')
+        refused = (stored?.reviews ?? [])
+          .filter((x) => x.mode === 'plan' && x.verdict !== 'approve' && x.planHash === pm.hash)
+          .map((x) => x.reviewer);
       for (const x of round.ignored) say(`인정하지 않은 제작자 승인 ${x.id}: ${x.reason}`);
     } catch (e) {
       // 확인하지 못한 승인이나 깨진 원장으로 판정하지 않는다(fail-closed)
@@ -685,14 +691,16 @@ async function run(
       return stop(`로컬 원장이나 PR 댓글을 읽지 못했다 — ${msg}`);
     }
   }
-  // 열린 차단 지적을 닫을 검증자는 위험도로는 필요 없어도 부른다: 그 지적을 낸 검증자와, 한쪽이 기각하자고 한 P0에 아직
-  // 동의하지 않은 검증자다(P0의 기각은 둘 다 동의해야 한다)
-  const owes = new Set(
-    (local && ledger ? openEntries(ledger) : []).flatMap((e) => [
+  // 병합을 막는 것을 풀 검증자는 위험도로는 필요 없어도 부른다: 열린 차단 지적을 낸 검증자, 한쪽이 기각하자고 한 P0에 아직
+  // 동의하지 않은 검증자(P0의 기각은 둘 다 동의해야 한다), 계획에 수정 요청을 낸 검증자(제작자가 그 지적을 승인해도 G1은
+  // 그 검증자의 승인을 본다)
+  const owes = new Set([
+    ...refused,
+    ...(local && ledger ? openEntries(ledger) : []).flatMap((e) => [
       e.reviewer,
       ...(e.rejectedBy.length ? REVIEWER_ORDER.filter((x) => !e.rejectedBy.includes(x)) : []),
     ]),
-  );
+  ]);
   const need = { claude: r.claude || owes.has('claude'), codex: r.codex || owes.has('codex') };
   // 5. 리뷰어: --reviewer를 주면 그 검증자만, 주지 않으면 위험도·규모로 고른다(CI 검증자 안에서만). 로컬 판정 방식은
   // 규모로 줄이지 않는다: gates가 요구하는 증거의 수와 같아야 한다
@@ -701,7 +709,10 @@ async function run(
     if (!need[o.reviewer]) {
       say(`해당 없음 — 위험도 ${r.risk}에서 ${NAME[o.reviewer]} 검증자는 돌지 않는다`);
       say(`이유: ${r.reasons.join('; ')}`);
-      return { code: 0, lines };
+      // 로컬 원장에 다른 검증자의 지적이 열려 있으면 알린다(ci의 원장은 아직 읽지 않았다)
+      const st = ledger ? ledgerStatus(ledger) : null;
+      if (st?.state === 'failure') say(`로컬 원장 — ${st.description}`);
+      return { code: st?.state === 'failure' ? 1 : 0, lines };
     }
     picked = [o.reviewer];
   } else {
@@ -711,7 +722,7 @@ async function run(
           reason: [
             `로컬 판정 방식, 위험도 ${r.risk}의 검증자 모두`,
             ...REVIEWER_ORDER.filter((x) => !r[x]).flatMap((x) =>
-              need[x] ? [`열린 차단 지적을 닫을 ${x}`] : [],
+              need[x] ? [`병합을 막는 판정이나 지적을 풀 ${x}`] : [],
             ),
           ].join(', '),
         }

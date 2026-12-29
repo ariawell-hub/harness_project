@@ -41,6 +41,7 @@ import {
   BRANCH,
   DIR,
   OWNER,
+  ROUND_ID,
   STEP,
   advanceMain,
   comment,
@@ -354,13 +355,14 @@ test('toEvidence: 형식이 조금이라도 다르면 읽지 않는다', () => {
     ['모르는 키', { ...copy(), extra: 1 }],
     ['원장 없음', { version: 1, reviews: [] }],
     ['깨진 원장', { ...copy(), ledger: { ...good.ledger, rounds: 1 } }],
-    [
-      '라운드의 시각',
+    // 라운드의 id가 없으면 따로 판정한 원장을 가릴 수 없다
+    ...[{}, { id: '' }, { id: 1 }, { id: ROUND_ID, at: '' }].map((x): [string, unknown] => [
+      `라운드 ${JSON.stringify(x)}`,
       {
         ...copy(),
-        ledger: { ...good.ledger, rounds: [{ reviewer: 'codex', head: H('1'), at: '어제' }] },
+        ledger: { ...good.ledger, rounds: [{ reviewer: 'codex', head: H('1'), ...x }] },
       },
-    ],
+    ]),
     ['같은 판정 둘', { ...copy(), reviews: [rev(), rev()] }],
     ['판정의 모르는 키', { ...copy(), reviews: [{ ...rev(), risk: 'low' }] }],
     ...(
@@ -618,10 +620,13 @@ test('continues: 라운드를 뒤에 더한 원장만 이어진 것이다. 앞�
   assert.ok(!continues(two, then({ headSha: H('3') })), '다른 head');
   assert.ok(!continues(two, then({ headSha: H('2'), reviewer: 'claude' })), '다른 검증자');
   // 두 PC가 같은 head를 따로 판정한 뒤 한쪽만 한 번 더 판정했다. 지적의 내용이 같아 보여도(상태·등급은 뒤에 바뀐다) 갈라진 것이다
-  const again = { headSha: H('2'), at: '2026-12-28T01:00:00.000Z' };
+  const again = { headSha: H('2') };
   const fixed = verdict([], [{ id: 'F1', status: 'fixed', note: '고침' }]);
-  for (const v of [fixed, verdict([finding({ severity: 'P0' })]), verdict()]) {
-    const theirs = add(one, again, v);
+  for (const theirs of [
+    add(one, again, fixed),
+    add(one, again, verdict([finding({ severity: 'P0' })])),
+    add(one, { ...again, at: '2026-12-28T01:00:00.000Z' }),
+  ]) {
     assert.ok(!continues(theirs, add(two, { headSha: H('4') })), '다른 PC의 판정이 사라진다');
     assert.ok(!continues(two, add(theirs, { headSha: H('4') })));
     assert.ok(continues(theirs, add(theirs, { headSha: H('4') })));
@@ -790,7 +795,7 @@ test('로컬 원장 파일: 여러 프로세스가 동시에 고쳐도 서로의
     `import { updateLocalLedger } from ${JSON.stringify(pathToFileURL(path.join(HARNESS_ROOT, 'scripts/ci/local-evidence.ts')).href)};
 updateLocalLedger(process.argv[2], (e) => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
-  e.ledger.rounds.push({ reviewer: 'codex', head: process.argv[3].repeat(40) });
+  e.ledger.rounds.push({ reviewer: 'codex', head: process.argv[3].repeat(40), id: '${ROUND_ID}' });
   return e;
 });
 `,

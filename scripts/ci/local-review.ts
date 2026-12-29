@@ -2,6 +2,7 @@
 // `review/claude`·`review/codex`·`review-ledger`와 계획 승인(G1)을 정한다. 설정 `ci.reviewMode`가 `local`일 때만 쓴다.
 // 증거는 PR 작성자가 쓰는 값이다. git으로 다시 잴 수 있는 것(patch, 바뀐 파일, 계획 해시, 등급, 프롬프트)과 제작자 승인은
 // 적힌 값을 믿지 않고 다시 잰 값(CheckOptions)으로 정한다. 이 파일은 순수 함수만 둔다. 읽고 재는 쪽은 local-evidence.ts다.
+import { createHash } from 'node:crypto';
 import { oneLine } from './record.ts';
 import { LOCAL_APPROVAL, withPatch } from './binding.ts';
 import type { IssueComment } from './ledger-store.ts';
@@ -128,13 +129,15 @@ export function toEvidence(raw: unknown): Evidence | null {
   if (!Array.isArray(reviews) || !reviews.every(validReview)) return null;
   if (new Set(reviews.map((r) => `${r.reviewer}/${r.mode}`)).size !== reviews.length) return null;
   const ledger = toLedger(raw.ledger);
-  return ledger?.findings.every(possible) ? { version: 1, reviews, ledger } : null;
+  return ledger?.findings.every(possible) && ledger.rounds.every((r) => r.id)
+    ? { version: 1, reviews, ledger }
+    : null;
 }
 
 /**
- * to가 from에서 이어진 원장인가(같아도 참). 라운드는 뒤에만 붙고 라운드마다 판정한 시각이 있으므로, 앞쪽 라운드가 모두 같으면
- * 같은 판정을 거친 것이다. 지적은 견주지 않는다: 상태와 근거는 뒤 라운드에서 바뀌어 따로 판정한 것과 가려지지 않는다.
- * 라운드가 같은데 내용이 다르면 이어진 것이 아니다
+ * to가 from에서 이어진 원장인가(같아도 참). 라운드는 뒤에만 붙고 라운드의 id는 직전 원장과 그 판정의 해시이므로, 앞쪽
+ * 라운드가 모두 같으면 같은 판정을 거친 것이다. 지적은 견주지 않는다: 상태와 근거는 뒤 라운드에서 바뀌어 따로 판정한 것과
+ * 가려지지 않는다. 라운드가 같은데 내용이 다르면 이어진 것이 아니다
  */
 export function continues(from: Ledger, to: Ledger): boolean {
   const n = from.rounds.length;
@@ -338,7 +341,12 @@ export function applyLocalRound(
     changedSinceLastRound: changed,
     outsideSinceLastRound: outside,
     planOnly,
-    local: { at: o.review.at },
+    local: {
+      id: createHash('sha256')
+        .update(JSON.stringify([before?.ledger ?? null, o]))
+        .digest('hex')
+        .slice(0, 16),
+    },
   });
   if (planOnly)
     ledger = applyPlanReview(ledger, {

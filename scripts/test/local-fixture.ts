@@ -181,12 +181,14 @@ export function evidence(
     reviews,
     ledger: {
       ...emptyLedger(r.base),
-      rounds: reviews.map((x) => ({ reviewer: x.reviewer, head: x.headSha })),
+      rounds: reviews.map((x) => ({ reviewer: x.reviewer, head: x.headSha, id: ROUND_ID })),
       findings: o.findings ?? [],
       ...o.ledger,
     },
   };
 }
+
+export const ROUND_ID = '0123456789abcdef';
 
 export const comment = (body: string, login = BOT): IssueComment => ({
   id: 1,

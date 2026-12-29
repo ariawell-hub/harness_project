@@ -52,7 +52,7 @@ import {
   write,
   type Fixture,
 } from './helpers.ts';
-import { comments, entry } from './local-fixture.ts';
+import { ROUND_ID, comments, entry, ownerComment } from './local-fixture.ts';
 
 const BOT = 'harness-recorder[bot]';
 const FAKE = path.join(HARNESS_ROOT, 'scripts/test/fixtures/fake-codex.ts');
@@ -1933,8 +1933,8 @@ test('pre-review(local): 위험도 normal·규모 medium이어도 두 검증자�
     const one = readLocalLedger(ledgerFileOf(s.t.worktree))!;
     assert.equal(one.ledger.promptBase, main);
     assert.deepEqual(one.ledger.rounds, [
-      { reviewer: 'claude', head: first, at: one.reviews[0].at },
-      { reviewer: 'codex', head: first, at: one.reviews[1].at },
+      { reviewer: 'claude', head: first, id: one.ledger.rounds[0].id },
+      { reviewer: 'codex', head: first, id: one.ledger.rounds[1].id },
     ]);
     // 증거에는 요청한 모델과 실제로 준 프롬프트의 해시가 남는다
     const judge = s.claudeCalls().find((c) => c.kind === 'judge')!;
@@ -2166,7 +2166,7 @@ test('pre-review(local): 게시한 증거가 로컬 원장보다 앞서면(다�
     // 두 PC가 따로 판정했다
     const n = s.calls().length;
     const fork = { ...mine, ledger: { ...mine.ledger, rounds: [...mine.ledger.rounds] } };
-    fork.ledger.rounds.push({ reviewer: 'claude', head: mine.ledger.rounds[0].head });
+    fork.ledger.rounds.push({ ...mine.ledger.rounds[0], reviewer: 'claude' });
     put(fork);
     const before = readFileSync(file, 'utf8');
     const split = await s.run(from(theirs));
@@ -2195,7 +2195,10 @@ test('pre-review(local): 위험도가 내려가 필요 없어진 검증자도 �
     // 이름으로 불러도 "해당 없음"이 아니다
     const r = await s.run({}, both);
     assert.equal(r.code, 0, r.lines.join('\n'));
-    assert.match(r.lines.join('\n'), /리뷰어: claude, codex — .*열린 차단 지적을 닫을 claude/);
+    assert.match(
+      r.lines.join('\n'),
+      /리뷰어: claude, codex — .*병합을 막는 판정이나 지적을 풀 claude/,
+    );
     assert.deepEqual(statusesOf(s.t.worktree), [['F1', 'fixed']]);
     writeFileSync(file, JSON.stringify(e));
     const named = await s.run({}, { reviewer: 'claude' });
@@ -2203,6 +2206,7 @@ test('pre-review(local): 위험도가 내려가 필요 없어진 검증자도 �
     assert.deepEqual(statusesOf(s.t.worktree), [['F1', 'fixed']]);
     const done = await s.run({}, { reviewer: 'claude' });
     assert.match(done.lines.join('\n'), /해당 없음/);
+    assert.equal(done.code, 0);
   } finally {
     s.fx.cleanup();
   }
@@ -2226,7 +2230,10 @@ test('pre-review(local): 한 검증자가 기각하자고 한 P0은 다른 검�
     s.env.FAKE_CLAUDE_JUDGE = 'rejected';
     const two = await s.run({}, both);
     assert.equal(two.code, 0, two.lines.join('\n'));
-    assert.match(two.lines.join('\n'), /리뷰어: claude, codex — .*열린 차단 지적을 닫을 claude/);
+    assert.match(
+      two.lines.join('\n'),
+      /리뷰어: claude, codex — .*병합을 막는 판정이나 지적을 풀 claude/,
+    );
     assert.deepEqual(agreed(), [['rejected', ['codex', 'claude']]]);
     const done = await s.run({}, both);
     assert.match(done.lines.join('\n'), /리뷰어: codex — /);
@@ -2236,6 +2243,82 @@ test('pre-review(local): 한 검증자가 기각하자고 한 P0은 다른 검�
     writeFileSync(file, JSON.stringify(e));
     const named = await s.run({}, { reviewer: 'claude' });
     assert.match(named.lines.join('\n'), /해당 없음/);
+    // 다른 검증자의 지적이 열려 있으면 리뷰가 끝난 것으로 보이지 않게 한다
+    assert.match(named.lines.join('\n'), /로컬 원장 — 열린 차단 지적 1건: F1/);
+    assert.equal(named.code, 1);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review(local) → gates: 위험도로는 필요 없는 검증자가 계획에 수정 요청을 냈으면, 그 지적을 제작자가 승인한 뒤에도 불러 다시 판정한다', async () => {
+  // 위험도 low, 작성 도구 claude-code: 필요한 검증자는 Codex 하나다. head는 계획 폴더만 바꿨다
+  const s = await setup({
+    ...LOCAL,
+    task: { risk: 'low' },
+    code: (wt) => write(wt, 'docs/exec-plans/active/20261129-pre/note.md', '메모\n'),
+  });
+  try {
+    const wt = s.t.worktree;
+    const saved = () => readLocalLedger(ledgerFileOf(wt))!;
+    s.env.FAKE_CODEX_EXEC = 'p0';
+    assert.equal((await s.run({}, both)).code, 1);
+    s.env.FAKE_CODEX_EXEC = 'rejected';
+    assert.equal((await s.run({}, both)).code, 1);
+    // Claude는 P0의 기각에 동의하면서 다른 P1을 냈다
+    s.env.FAKE_CLAUDE_JUDGE = 'rejected-p1';
+    assert.equal((await s.run({}, both)).code, 1);
+    assert.deepEqual(statusesOf(wt), [
+      ['F1', 'rejected'],
+      ['F2', 'open'],
+    ]);
+    const accept = ownerComment(`/harness accept F2 ${fingerprint(saved().ledger.findings[1])}`);
+    const approvals = async () => {
+      const r = await localReview({
+        root: wt,
+        cfg: loadConfig(s.fx.root),
+        base: sh('git', ['merge-base', 'origin/main', 'HEAD'], wt),
+        branch: s.t.branch,
+        headSha: sh('git', ['rev-parse', 'HEAD'], wt),
+        comments: comments(saved(), [accept]),
+      });
+      assert.equal(r.results.at(-1)!.state, 'success', JSON.stringify(r.results));
+      return r.planReview?.approvals;
+    };
+    assert.deepEqual(await approvals(), ['codex']);
+    const pr = s.gh.createPR({ head: s.t.branch, base: 'main', title: 't', body: 'Refs #5' });
+    const over = {
+      get: async (p: string) =>
+        p.includes(`/issues/${pr.number}/comments`) ? [] : { user: { login: 'bot' } },
+      graphql: async () => ({
+        repository: {
+          pullRequest: {
+            comments: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [{ ...accept, fullDatabaseId: '9' }],
+            },
+          },
+        },
+      }),
+    };
+    s.env.FAKE_CLAUDE_JUDGE = 'approve';
+    const r = await s.run(over, both);
+    assert.equal(r.code, 0, r.lines.join('\n'));
+    assert.match(r.lines.join('\n'), /리뷰어: claude, codex — /);
+    assert.deepEqual(await approvals(), ['claude', 'codex']);
+    // 승인했거나, 구현이나 다른 계획에 낸 수정 요청이면 부르지 않는다
+    const e = saved();
+    const reviews = (x: object) =>
+      e.reviews.map((y) => (y.reviewer === 'claude' ? { ...y, ...x } : y));
+    for (const x of [
+      {},
+      { verdict: 'request_changes', mode: 'code' },
+      { verdict: 'request_changes', planHash: 'f'.repeat(64) },
+    ]) {
+      writeFileSync(ledgerFileOf(wt), JSON.stringify({ ...e, reviews: reviews(x) }));
+      const probe = await s.run(over, { ...both, probeOnly: true });
+      assert.match(probe.lines.join('\n'), /리뷰어: codex — /, JSON.stringify(x));
+    }
   } finally {
     s.fx.cleanup();
   }
@@ -2266,7 +2349,11 @@ test('pre-review(local): 이어받은 증거의 앞선 head는 이 worktree가 �
                   reviews: [],
                   ledger: {
                     ...emptyLedger(promptBase),
-                    rounds: heads.map((h) => ({ reviewer: 'codex' as const, head: h })),
+                    rounds: heads.map((h) => ({
+                      reviewer: 'codex' as const,
+                      head: h,
+                      id: ROUND_ID,
+                    })),
                   },
                 }),
               },
