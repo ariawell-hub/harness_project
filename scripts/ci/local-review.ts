@@ -132,23 +132,16 @@ export function toEvidence(raw: unknown): Evidence | null {
 }
 
 /**
- * to가 from에서 이어진 원장인가(같아도 참). 라운드는 뒤에만 붙고 지적의 번호와 내용은 바뀌지 않는다. 라운드가 같은데
- * 내용이 다르면 두 곳에서 따로 판정한 것이다
+ * to가 from에서 이어진 원장인가(같아도 참). 라운드는 뒤에만 붙고 라운드마다 판정한 시각이 있으므로, 앞쪽 라운드가 모두 같으면
+ * 같은 판정을 거친 것이다. 지적은 견주지 않는다: 상태와 근거는 뒤 라운드에서 바뀌어 따로 판정한 것과 가려지지 않는다.
+ * 라운드가 같은데 내용이 다르면 이어진 것이 아니다
  */
 export function continues(from: Ledger, to: Ledger): boolean {
-  if (from.rounds.length === to.rounds.length) return JSON.stringify(from) === JSON.stringify(to);
-  const same = (a: Entry, b: Entry) =>
-    a.id === b.id &&
-    a.reviewer === b.reviewer &&
-    a.file === b.file &&
-    a.line === b.line &&
-    a.title === b.title;
+  const n = from.rounds.length;
+  if (n === to.rounds.length) return JSON.stringify(from) === JSON.stringify(to);
   return (
     from.promptBase === to.promptBase &&
-    from.rounds.every(
-      (r, i) => r.reviewer === to.rounds[i]?.reviewer && r.head === to.rounds[i].head,
-    ) &&
-    from.findings.every((e) => to.findings.some((x) => same(e, x)))
+    JSON.stringify(from.rounds) === JSON.stringify(to.rounds.slice(0, n))
   );
 }
 
@@ -345,7 +338,7 @@ export function applyLocalRound(
     changedSinceLastRound: changed,
     outsideSinceLastRound: outside,
     planOnly,
-    local: true,
+    local: { at: o.review.at },
   });
   if (planOnly)
     ledger = applyPlanReview(ledger, {

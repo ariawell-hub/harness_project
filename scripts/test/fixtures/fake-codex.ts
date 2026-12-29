@@ -3,7 +3,8 @@
 //   FAKE_CODEX_SANDBOX: ok(기본, 판정 폴더 읽기만 0) | fail(모두 0이 아님) | leak:<명령 조각>(그 조각이 든 명령만 0)
 //                       | write(쓰기 측정에서 실제로 파일을 만든다) | signal:<명령 조각>(그 조각이 든 명령에서 스스로 죽는다)
 //                       | exit:<n>:<명령 조각>(그 조각이 든 명령만 종료 코드 n, 나머지는 ok)
-//   FAKE_CODEX_EXEC: approve(기본) | p1 | open(새 지적 없이 앞선 지적 F1이 열림) | fixed(승인하고 F1을 고쳤다고 한다)
+//   FAKE_CODEX_EXEC: approve(기본) | p1 | p0 | open(새 지적 없이 앞선 지적 F1이 열림)
+//                    | fixed·rejected(승인하고 F1을 고쳤다거나 기각한다고 답한다)
 //                    | token(승인의 요약에 토큰처럼 보이는 문자열이 있다) | limit | bad | sleep
 //                    | tool:<이름>[,<이름>](승인 앞에 그 도구의 tool_call 항목을 남긴다)
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -110,12 +111,12 @@ if (args[0] === 'exec') {
           findings: [],
           resolutions: [{ id: 'F1', status: 'open', note: '아직 고쳐지지 않았다' }],
         }
-      : mode === 'p1'
+      : mode === 'p1' || mode === 'p0'
         ? {
             verdict: 'request_changes',
             risk: 'normal',
             summary: '가짜 수정 요청',
-            findings: [finding],
+            findings: [{ ...finding, severity: mode.toUpperCase() }],
           }
         : {
             verdict: 'approve',
@@ -127,8 +128,8 @@ if (args[0] === 'exec') {
                   )
                 : '가짜 승인',
             findings: [],
-            ...(mode === 'fixed'
-              ? { resolutions: [{ id: 'F1', status: 'fixed', note: '고쳐졌다' }] }
+            ...(mode === 'fixed' || mode === 'rejected'
+              ? { resolutions: [{ id: 'F1', status: mode, note: '확인했다' }] }
               : {}),
           };
   if (mode.startsWith('tool:'))

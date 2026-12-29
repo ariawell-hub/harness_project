@@ -685,8 +685,14 @@ async function run(
       return stop(`로컬 원장이나 PR 댓글을 읽지 못했다 — ${msg}`);
     }
   }
-  // 자기가 낸 차단 지적이 열려 있는 검증자는 위험도가 내려가 필요 없어졌어도 부른다. 그 지적은 낸 검증자만 닫을 수 있다
-  const owes = local && ledger ? new Set(openEntries(ledger).map((e) => e.reviewer)) : new Set();
+  // 열린 차단 지적을 닫을 검증자는 위험도로는 필요 없어도 부른다: 그 지적을 낸 검증자와, 한쪽이 기각하자고 한 P0에 아직
+  // 동의하지 않은 검증자다(P0의 기각은 둘 다 동의해야 한다)
+  const owes = new Set(
+    (local && ledger ? openEntries(ledger) : []).flatMap((e) => [
+      e.reviewer,
+      ...(e.rejectedBy.length ? REVIEWER_ORDER.filter((x) => !e.rejectedBy.includes(x)) : []),
+    ]),
+  );
   const need = { claude: r.claude || owes.has('claude'), codex: r.codex || owes.has('codex') };
   // 5. 리뷰어: --reviewer를 주면 그 검증자만, 주지 않으면 위험도·규모로 고른다(CI 검증자 안에서만). 로컬 판정 방식은
   // 규모로 줄이지 않는다: gates가 요구하는 증거의 수와 같아야 한다
@@ -705,7 +711,7 @@ async function run(
           reason: [
             `로컬 판정 방식, 위험도 ${r.risk}의 검증자 모두`,
             ...REVIEWER_ORDER.filter((x) => !r[x]).flatMap((x) =>
-              need[x] ? [`열린 차단 지적을 낸 ${x}`] : [],
+              need[x] ? [`열린 차단 지적을 닫을 ${x}`] : [],
             ),
           ].join(', '),
         }

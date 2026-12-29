@@ -1933,8 +1933,8 @@ test('pre-review(local): 위험도 normal·규모 medium이어도 두 검증자�
     const one = readLocalLedger(ledgerFileOf(s.t.worktree))!;
     assert.equal(one.ledger.promptBase, main);
     assert.deepEqual(one.ledger.rounds, [
-      { reviewer: 'claude', head: first },
-      { reviewer: 'codex', head: first },
+      { reviewer: 'claude', head: first, at: one.reviews[0].at },
+      { reviewer: 'codex', head: first, at: one.reviews[1].at },
     ]);
     // 증거에는 요청한 모델과 실제로 준 프롬프트의 해시가 남는다
     const judge = s.claudeCalls().find((c) => c.kind === 'judge')!;
@@ -2195,7 +2195,7 @@ test('pre-review(local): 위험도가 내려가 필요 없어진 검증자도 �
     // 이름으로 불러도 "해당 없음"이 아니다
     const r = await s.run({}, both);
     assert.equal(r.code, 0, r.lines.join('\n'));
-    assert.match(r.lines.join('\n'), /리뷰어: claude, codex — .*열린 차단 지적을 낸 claude/);
+    assert.match(r.lines.join('\n'), /리뷰어: claude, codex — .*열린 차단 지적을 닫을 claude/);
     assert.deepEqual(statusesOf(s.t.worktree), [['F1', 'fixed']]);
     writeFileSync(file, JSON.stringify(e));
     const named = await s.run({}, { reviewer: 'claude' });
@@ -2203,6 +2203,39 @@ test('pre-review(local): 위험도가 내려가 필요 없어진 검증자도 �
     assert.deepEqual(statusesOf(s.t.worktree), [['F1', 'fixed']]);
     const done = await s.run({}, { reviewer: 'claude' });
     assert.match(done.lines.join('\n'), /해당 없음/);
+  } finally {
+    s.fx.cleanup();
+  }
+});
+
+test('pre-review(local): 한 검증자가 기각하자고 한 P0은 다른 검증자도 불러 동의를 받는다. 위험도로는 필요 없는 검증자여도 부르고, 닫히면 부르지 않는다', async () => {
+  // 위험도 low, 작성 도구 claude-code: 필요한 검증자는 Codex 하나다
+  const s = await setup({ ...LOCAL, task: { risk: 'low' } });
+  try {
+    const file = ledgerFileOf(s.t.worktree);
+    const agreed = () =>
+      readLocalLedger(file)!.ledger.findings.map((e) => [e.status, e.rejectedBy]);
+    s.env.FAKE_CODEX_EXEC = 'p0';
+    assert.equal((await s.run({}, both)).code, 1);
+    // 아직 아무도 기각하자고 하지 않았다: 낸 검증자만 부른다
+    s.env.FAKE_CODEX_EXEC = 'rejected';
+    const one = await s.run({}, both);
+    assert.equal(one.code, 1, one.lines.join('\n'));
+    assert.equal(s.claudeCalls().length, 0);
+    assert.deepEqual(agreed(), [['open', ['codex']]]);
+    s.env.FAKE_CLAUDE_JUDGE = 'rejected';
+    const two = await s.run({}, both);
+    assert.equal(two.code, 0, two.lines.join('\n'));
+    assert.match(two.lines.join('\n'), /리뷰어: claude, codex — .*열린 차단 지적을 닫을 claude/);
+    assert.deepEqual(agreed(), [['rejected', ['codex', 'claude']]]);
+    const done = await s.run({}, both);
+    assert.match(done.lines.join('\n'), /리뷰어: codex — /);
+    // 이미 동의한 검증자는 다시 부르지 않는다. 낸 검증자의 동의만 남았다
+    const e = readLocalLedger(file)!;
+    Object.assign(e.ledger.findings[0], { status: 'open', rejectedBy: ['claude'] });
+    writeFileSync(file, JSON.stringify(e));
+    const named = await s.run({}, { reviewer: 'claude' });
+    assert.match(named.lines.join('\n'), /해당 없음/);
   } finally {
     s.fx.cleanup();
   }

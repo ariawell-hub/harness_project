@@ -75,6 +75,8 @@ export interface Entry {
 export interface Round {
   reviewer: Reviewer;
   head: string;
+  /** 판정한 시각. 로컬 원장(ADR-0010)에만 있다: 같은 head를 두 곳에서 따로 판정한 것을 가린다(local-review.ts의 continues) */
+  at?: string;
 }
 
 export interface CiFailure {
@@ -145,8 +147,8 @@ export interface ApplyOptions {
   repro?: ReadonlyMap<number, ReproResult>;
   /** 계획 전용 판정(mode=plan)인가. 참이면 이 판정에서 새로 등록하는 지적에 planRound를 적는다 */
   planOnly?: boolean;
-  /** 로컬 원장인가. 참이면 새로 등록하는 지적에 근거 해시(evidenceHash)를 적는다 */
-  local?: boolean;
+  /** 로컬 원장이면 판정한 시각. 라운드에 시각을, 새로 등록하는 지적에 근거 해시(evidenceHash)를 적는다 */
+  local?: { at: string };
 }
 
 export const PARK_NOTE = '구현 대기: 계획만 담은 head에서는 판정하지 않는다';
@@ -245,7 +247,7 @@ const absorbs = (e: Entry, severity: Severity, evidenceHash: string) =>
 export function applyVerdict(l: Ledger, o: ApplyOptions): Ledger {
   const out: Ledger = {
     ...l,
-    rounds: [...l.rounds, { reviewer: o.reviewer, head: o.headSha }],
+    rounds: [...l.rounds, { reviewer: o.reviewer, head: o.headSha, ...o.local }],
     findings: l.findings.map((e) => ({ ...e, rejectedBy: [...e.rejectedBy] })),
     ciFailures: [...l.ciFailures],
   };
@@ -299,8 +301,10 @@ export function applyVerdict(l: Ledger, o: ApplyOptions): Ledger {
         dup.evidenceHash = evidenceHash;
         dup.rejectedBy = [];
       }
-      // 닫힌 지적을 낸 검증자가 같은 지적을 다시 냈다: 회귀로 보고 다시 연다. deferred·accepted·parked는 그대로 둔다
-      if (dup.status === 'fixed' || dup.status === 'rejected') {
+      // 닫힌 지적을 낸 검증자가 같은 지적을 다시 냈다: 회귀로 보고 다시 연다. deferred·accepted·parked는 그대로 둔다.
+      // 로컬 원장에서는 미룬 P1도 이번에 미룰 이유가 없으면(바뀐 파일이다) 연다: 판정은 수정 요청인데 원장에는 남지 않는 일이 없게 한다
+      const due = o.local && dup.status === 'deferred' && status === 'open';
+      if (dup.status === 'fixed' || dup.status === 'rejected' || due) {
         dup.status = 'open';
         delete dup.openedAt;
         dup.rejectedBy = dup.rejectedBy.filter((x) => x !== o.reviewer);
@@ -567,10 +571,11 @@ export function toLedger(raw: unknown): Ledger | null {
   for (const r of raw.rounds as unknown[])
     if (
       !isObj(r) ||
-      !keysAre(r, ['reviewer', 'head']) ||
+      !keysAre(r, 'at' in r ? ['reviewer', 'head', 'at'] : ['reviewer', 'head']) ||
       !isReviewer(r.reviewer) ||
       typeof r.head !== 'string' ||
-      !SHA_RE.test(r.head)
+      !SHA_RE.test(r.head) ||
+      ('at' in r && !validTime(r.at))
     )
       return null;
   if (!Array.isArray(raw.findings) || !raw.findings.every(validEntry)) return null;

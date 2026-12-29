@@ -354,6 +354,13 @@ test('toEvidence: 형식이 조금이라도 다르면 읽지 않는다', () => {
     ['모르는 키', { ...copy(), extra: 1 }],
     ['원장 없음', { version: 1, reviews: [] }],
     ['깨진 원장', { ...copy(), ledger: { ...good.ledger, rounds: 1 } }],
+    [
+      '라운드의 시각',
+      {
+        ...copy(),
+        ledger: { ...good.ledger, rounds: [{ reviewer: 'codex', head: H('1'), at: '어제' }] },
+      },
+    ],
     ['같은 판정 둘', { ...copy(), reviews: [rev(), rev()] }],
     ['판정의 모르는 키', { ...copy(), reviews: [{ ...rev(), risk: 'low' }] }],
     ...(
@@ -597,7 +604,7 @@ test('applyLocalRound: P0의 근거가 바뀌면 앞선 근거에 대한 기각 
   assert.deepEqual(f1(step(half, no, other)), [['F1', 'rejected', ['codex', 'claude']]]);
 });
 
-test('continues: 라운드를 뒤에 더한 원장만 이어진 것이다. 라운드나 지적이 다르거나 라운드가 같은데 내용이 다르면 갈라졌다', () => {
+test('continues: 라운드를 뒤에 더한 원장만 이어진 것이다. 앞쪽 라운드의 판정이 다르거나 라운드가 같은데 내용이 다르면 갈라졌다', () => {
   const one = applyLocalRound(null, round(verdict([finding()]))).evidence.ledger;
   const add = (l: Ledger, r: Partial<LocalReview>, v = verdict()) =>
     applyLocalRound({ version: 1, reviews: [], ledger: l }, round(v, { changed: [] }, r)).evidence
@@ -610,14 +617,60 @@ test('continues: 라운드를 뒤에 더한 원장만 이어진 것이다. 라�
   assert.ok(!continues(two, add(one, { headSha: H('3') })), '라운드 수가 같다');
   assert.ok(!continues(two, then({ headSha: H('3') })), '다른 head');
   assert.ok(!continues(two, then({ headSha: H('2'), reviewer: 'claude' })), '다른 검증자');
-  const renamed = { ...two, findings: two.findings.map((e) => ({ ...e, title: '다른 지적' })) };
-  assert.ok(!continues(one, renamed), '같은 번호의 다른 지적');
+  // 두 PC가 같은 head를 따로 판정한 뒤 한쪽만 한 번 더 판정했다. 지적의 내용이 같아 보여도(상태·등급은 뒤에 바뀐다) 갈라진 것이다
+  const again = { headSha: H('2'), at: '2026-12-28T01:00:00.000Z' };
+  const fixed = verdict([], [{ id: 'F1', status: 'fixed', note: '고침' }]);
+  for (const v of [fixed, verdict([finding({ severity: 'P0' })]), verdict()]) {
+    const theirs = add(one, again, v);
+    assert.ok(!continues(theirs, add(two, { headSha: H('4') })), '다른 PC의 판정이 사라진다');
+    assert.ok(!continues(two, add(theirs, { headSha: H('4') })));
+    assert.ok(continues(theirs, add(theirs, { headSha: H('4') })));
+  }
   const closed = {
     ...one,
     findings: one.findings.map((e) => ({ ...e, status: 'fixed' as const })),
   };
   assert.ok(!continues(one, closed) && !continues(closed, one), '라운드가 같은데 내용이 다르다');
   assert.ok(!continues(emptyLedger(H('9')), one), '다른 프롬프트 버전');
+});
+
+test('applyLocalRound: 미룬 P1을 바뀐 파일에서 다시 지적하면 연다. 미룰 자리에서 다시 내면 그대로 두고, ci의 원장은 다시 열지 않는다', () => {
+  const p1 = finding({ file: 'src/a.ts' });
+  const step = (e: Evidence | null, v: Verdict, over: Partial<LocalRound> = {}) =>
+    applyLocalRound(e, round(v, { changed: [], ...over })).evidence;
+  const of = (e: Evidence) => e.ledger.findings.map((x) => [x.id, x.severity, x.status]);
+  const first = step(null, verdict());
+  for (const over of [{ changed: [] }, { changed: [], outside: ['src/a.ts'] }]) {
+    const later = step(first, verdict([p1]), over);
+    assert.deepEqual(of(later), [['F1', 'P1', 'deferred']]);
+    assert.deepEqual(of(step(later, verdict([p1]), over)), of(later), '여전히 미룰 자리다');
+    const back = applyLocalRound(later, round(verdict([p1]), { changed: ['src/a.ts'] }));
+    assert.equal(back.state, 'failure');
+    assert.deepEqual(of(back.evidence), [['F1', 'P1', 'open']]);
+    assert.doesNotMatch(back.evidence.ledger.findings[0].note, /동결|범위 밖/);
+    // 이미 열린 지적을 다시 내면 검증자가 적은 처리가 남는다
+    const still = verdict([p1], [{ id: 'F1', status: 'open', note: '아직이다' }]);
+    const [f1] = step(back.evidence, still, { changed: ['src/a.ts'] }).ledger.findings;
+    assert.deepEqual([f1.status, f1.note], ['open', '아직이다']);
+    // 다음 판정이 승인이어도 답하지 않은 지적은 남는다
+    assert.deepEqual(of(step(back.evidence, verdict())), [['F1', 'P1', 'open']]);
+  }
+  // P2는 바뀐 파일에서 다시 내도 미룬다
+  const minor = step(first, verdict([{ ...p1, severity: 'P2' }]));
+  assert.deepEqual(
+    of(step(minor, verdict([{ ...p1, severity: 'P2' }]), { changed: ['src/a.ts'] })),
+    [['F1', 'P2', 'deferred']],
+  );
+  const ci = (l: Ledger, changed: string[]) =>
+    applyVerdict(l, {
+      reviewer: 'codex',
+      verdict: verdict([p1]),
+      headSha: H('1'),
+      changedSinceLastRound: changed,
+    });
+  const frozen = ci(first.ledger, []);
+  assert.equal(frozen.findings[0].status, 'deferred');
+  assert.equal(ci(frozen, ['src/a.ts']).findings[0].status, 'deferred');
 });
 
 test('applyLocalRound: 2라운드에 바뀐 파일을 모르면 새 P1을 동결하지 않는다. 다음 판정이 승인이어도 원장이 막는다', () => {
