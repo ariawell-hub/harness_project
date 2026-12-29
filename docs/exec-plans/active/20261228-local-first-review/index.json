@@ -10,7 +10,8 @@
     {
       "step": 1,
       "name": "review-level",
-      "status": "pending"
+      "status": "completed",
+      "completed_at": "2026-12-29T16:05:32+09:00"
     },
     {
       "step": 2,
