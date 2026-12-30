@@ -150,7 +150,8 @@ export function planOwnerOf(root: string, id: string): string | null {
 
 /**
  * 하네스가 쓰는 원격의 호스트. 원격의 이름은 메인 체크아웃의 설정에서 읽는다. ssh 주소의 이름은 별칭일 수 있다:
- * `github.com-work`는 github.com으로 보고, 도메인 이름의 꼴이 아니면 모른다(null). 로컬 경로도 null이다
+ * `github.com-work`는 github.com으로 보고(점이 더 있으면 실제 호스트다), 도메인 이름의 꼴이 아니면 모른다(null).
+ * 로컬 경로도 null이다
  */
 function remoteHostOf(root: string): string | null {
   const { remote = 'origin' } = loadGuardConfig(root);
@@ -158,7 +159,7 @@ function remoteHostOf(root: string): string | null {
   const [, scheme, name] = /^(?:(\w+):\/\/)?(?:[^@/]*@)?(?![^/]*@)([\w.-]+)[:/]/.exec(url) ?? [];
   const host = name?.toLowerCase().replace(/\.$/, '');
   if (!host || /^https?$/i.test(scheme ?? '')) return host ?? null;
-  if (host.startsWith('github.com-')) return 'github.com';
+  if (/^github\.com-[^.]+$/.test(host)) return 'github.com';
   return /\.([a-z]+|\d+)$/.test(host) ? host : null;
 }
 

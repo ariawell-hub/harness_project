@@ -1218,6 +1218,9 @@ test('훅의 문맥: 설정된 원격의 호스트를 읽는다. 알 수 없으�
     // 계정마다 키를 나눌 때 쓰는 ssh 별칭
     ['git@github.com-work:o/r.git', 'github.com'],
     ['ssh://git@github.com-work/o/r.git', 'github.com'],
+    // `github.com-`으로 시작해도 점이 더 있으면 별칭이 아니라 실제 호스트다
+    ['git@github.com-internal.example.org:o/r.git', 'github.com-internal.example.org'],
+    ['ssh://git@github.com-internal.example.org/o/r.git', 'github.com-internal.example.org'],
     // 실제 이름인지 별칭인지 알 수 없다
     ['git@ghe.example.com-work:o/r.git', null],
     ['git@work:o/r.git', null],
