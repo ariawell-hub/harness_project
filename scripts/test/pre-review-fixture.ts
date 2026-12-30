@@ -1,7 +1,16 @@
 // pre-review 테스트의 공용 자료: 가짜 Codex·Claude, 판정할 worktree가 있는 리포
 import assert from 'node:assert/strict';
-import { chmodSync, copyFileSync, linkSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
+import { after } from 'node:test';
 import { preReview, type PreReviewDeps } from '../commands/pre-review.ts';
 import { newTask } from '../commands/task.ts';
 import { repoInfo } from '../lib/git.ts';
@@ -44,7 +53,11 @@ export interface ClaudeCall {
 
 export const WIN = process.platform === 'win32';
 
-export let nodeCopy: string | null = null;
+let nodeCopy: string | null = null;
+// 사본은 86MB라 테스트 파일이 끝나면 지운다
+after(() => {
+  if (nodeCopy) rmSync(path.dirname(nodeCopy), { recursive: true, force: true, maxRetries: 5 });
+});
 /**
  * 실행 파일 이름이 codex(또는 name)인 가짜를 bin 폴더에 둔다. Windows는 셸 스크립트를 실행 파일로 쓸 수 없어 node.exe를
  * codex.exe로 두고(사본 하나를 링크로 나눠 쓴다) 스크립트는 `codexArgs`·`claudeArgs`로 앞에 붙인다

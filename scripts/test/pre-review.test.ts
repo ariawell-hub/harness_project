@@ -344,7 +344,11 @@ test('pre-review: --worktree는 worktree 루트만, 현재 폴더는 main 체크
 
 test('pre-review: 실행 파일 고정용 bin 폴더는 끝나면 지우고, 준비가 실패해도(예외) 종료 코드 2다', async () => {
   const s = await setup();
+  const prevTmp = process.env.TMPDIR;
   try {
+    // 나란히 도는 다른 테스트 파일의 bin 폴더를 세지 않게 전용 임시 폴더를 쓴다(Windows는 bin 폴더를 만들지 않는다)
+    process.env.TMPDIR = path.join(s.fx.dir, 'tmp');
+    mkdirSync(process.env.TMPDIR);
     const bins = () =>
       readdirSync(os.tmpdir()).filter((f) => f.startsWith('harness-pre-review-bin-'));
     const before = new Set(bins());
@@ -371,6 +375,8 @@ test('pre-review: 실행 파일 고정용 bin 폴더는 끝나면 지우고, 준
       [],
     );
   } finally {
+    if (prevTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = prevTmp;
     s.fx.cleanup();
   }
 });
