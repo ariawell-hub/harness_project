@@ -52,6 +52,8 @@ test('PowerShell·cmd 래퍼 안의 명령도 꺼낸다', () => {
   assert.ok(has(argvs(`powershell -enc ${enc}`), 'gh auth token'));
   assert.ok(has(argvs(`powershell.exe -EncodedCommand ${enc}`), 'gh auth token'));
   assert.ok(has(argvs('cmd /c "git push -f origin x"'), 'git push -f origin x'));
+  // Git Bash에서 쓰는 꼴
+  assert.ok(has(argvs('cmd //c "git push -f origin x"'), 'git push -f origin x'));
   assert.ok(has(argvs('CMD.EXE /S /C "gh auth token"'), 'gh auth token'));
   assert.ok(has(ps('iex "gh auth token"'), 'gh auth token'));
   assert.ok(has(ps('Invoke-Expression -Command "gh auth token"'), 'gh auth token'));

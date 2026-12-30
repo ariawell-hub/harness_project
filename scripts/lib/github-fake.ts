@@ -91,18 +91,18 @@ export interface FakeState {
   /** 마지막으로 준 댓글 번호. nextCommentId()가 쓴다 */
   commentSeq?: number;
   /**
-   * `comment`(봇 계정의 댓글 게시)의 실패 흉내(선택). 불릴 때마다 앞에서 하나를 꺼낸다.
+   * `comment`·`editComment`(봇 계정의 댓글 쓰기)의 실패 흉내(선택). 불릴 때마다 앞에서 하나를 꺼낸다.
    * - reject: 댓글을 남기지 않고 메시지에 `(HTTP 422)`가 든 GitHubError를 던진다(본문을 거부했다)
    * - lost: 댓글을 남긴 뒤 `(HTTP 422)`가 없는 GitHubError를 던진다(저장된 뒤 응답을 잃었다)
    * - down: 댓글을 남기지 않고 `(HTTP 422)`가 없는 GitHubError를 던진다
    * 제작자·다른 계정의 댓글을 흉내 내는 `ownerComment`·`commentAs`는 이 장치를 타지 않는다
    */
   commentFaults?: ('reject' | 'lost' | 'down')[];
-  /** 본문의 길이가 이 값을 넘으면 `comment`가 reject처럼 던진다(선택) */
+  /** 본문의 길이가 이 값을 넘으면 댓글 쓰기가 reject처럼 던진다(선택) */
   commentMax?: number;
   /** 0보다 크면 `addLabel`이 GitHubError를 던지고 1을 줄인다(선택) */
   labelFaults?: number;
-  /** `comment`가 받은 호출의 수(성공·실패를 합친다) */
+  /** `comment`·`editComment`가 받은 호출의 수(성공·실패를 합친다) */
   commentCalls?: number;
   issues: FakeIssue[];
   prs: FakePR[];
@@ -184,6 +184,7 @@ function git(args: string[], cwd: string): string {
 const MUTATORS = [
   'comment',
   'commentAs',
+  'editComment',
   'editIssueAs',
   'editCommentAs',
   'addLabel',
@@ -336,29 +337,47 @@ export class FakeGitHub implements GitHubPort {
     return this.issue(this.load(), n).comments.map(fromFakeComment);
   }
   comment(n: number, body: string): void {
-    const s = this.load();
-    s.commentCalls = (s.commentCalls ?? 0) + 1;
-    const fault = s.commentFaults?.shift();
-    const rejected =
-      fault === 'reject' || (s.commentMax !== undefined && body.length > s.commentMax);
-    if (!rejected && fault !== 'down')
+    this.write(n, '게시', body, (s) =>
       this.issue(s, n).comments.push({
         id: nextCommentId(s),
         author: s.me,
         body,
         createdAt: stamp(s),
-      });
+      }),
+    );
+  }
+  editComment(id: number, body: string): void {
+    this.write(id, '수정', body, (s) => {
+      const c = s.issues.flatMap((i) => i.comments).find((x) => Number(x.id) === id);
+      if (!c) throw new GitHubError(`[fake-gh] 댓글 ${id} 없음 (HTTP 404)`);
+      c.changes ??= [{ by: c.author, at: c.createdAt }];
+      c.body = body;
+      c.changes.push({ by: s.me, at: stamp(s) });
+    });
+  }
+  /** 봇 계정의 댓글 쓰기. `commentFaults`·`commentMax`의 실패를 흉내 낸다 */
+  private write(n: number, what: string, body: string, apply: (s: FakeState) => void): void {
+    const s = this.load();
+    s.commentCalls = (s.commentCalls ?? 0) + 1;
+    const fault = s.commentFaults?.shift();
+    const rejected =
+      fault === 'reject' || (s.commentMax !== undefined && body.length > s.commentMax);
+    if (!rejected && fault !== 'down') apply(s);
     this.save(s);
     if (rejected)
-      throw new GitHubError(`[fake-gh] #${n} 댓글 게시 실패: Validation Failed (HTTP 422)`);
+      throw new GitHubError(`[fake-gh] #${n} 댓글 ${what} 실패: Validation Failed (HTTP 422)`);
     if (fault)
-      throw new GitHubError(`[fake-gh] #${n} 댓글 게시 실패: 응답을 받지 못했다 (HTTP 502)`);
+      throw new GitHubError(`[fake-gh] #${n} 댓글 ${what} 실패: 응답을 받지 못했다 (HTTP 502)`);
   }
   prComments(n: number): { id: number; author: string; body: string }[] {
     const s = this.load();
     // PR 번호는 댓글을 단 적이 없으면 Issue 목록에 없다
     if (!s.issues.some((i) => i.number === n) && s.prs.some((p) => p.number === n)) return [];
-    return this.issue(s, n).comments.map((c, i) => ({ id: i + 1, author: c.author, body: c.body }));
+    return this.issue(s, n).comments.map((c, i) => ({
+      id: Number(c.id ?? i + 1),
+      author: c.author,
+      body: c.body,
+    }));
   }
   /** 테스트용: 제작자 답변 */
   ownerComment(n: number, body: string): void {

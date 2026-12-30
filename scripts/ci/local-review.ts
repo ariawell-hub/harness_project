@@ -162,8 +162,8 @@ const isBlocking = (e: Entry) => e.severity === 'P0' || e.severity === 'P1';
 export const openEntries = (l: Ledger) =>
   l.findings.filter((e) => e.status === 'open' && isBlocking(e));
 const where = (e: Entry) => (e.line > 0 ? `${e.file}:${e.line}` : e.file) || '(위치 없음)';
-/** 제작자가 그대로 붙여 쓰는 승인 줄 */
-const acceptLine = (e: Entry) => `/harness accept ${e.id} ${fingerprint(e)}`;
+/** 제작자가 그 지적의 남은 위험을 받아들일 때 그대로 붙여 쓰는 승인 줄 */
+export const acceptLine = (e: Entry) => `/harness accept ${e.id} ${fingerprint(e)}`;
 
 /** 증거 댓글 본문. 기계는 끝의 숨은 자료(base64 JSON)만 읽는다. 댓글 상한을 넘으면 예외 */
 export function renderEvidence(e: Evidence): string {
@@ -261,14 +261,14 @@ const R = EVIDENCE_REASONS;
 export type EvidenceSource = Evidence | Problem;
 
 /**
- * PR 댓글에서 증거를 고른다. 허용된 작성자(봇·제작자 계정)의 댓글만 센다. 남이 단 표식 댓글은 건너뛴다: 공개 리포에서
- * 외부인이 댓글로 병합을 막지 못하게 한다. 허용된 작성자의 증거가 둘 이상이면 어느 것인지 정하지 않는다
+ * 증거 댓글을 고른다. 허용된 작성자(봇·제작자 계정)의 댓글만 센다. 남이 단 표식 댓글은 건너뛴다: 공개 리포에서 외부인이
+ * 댓글로 병합을 막지 못하게 한다
  */
-export function evidenceFrom(
+export const evidenceComments = (
   comments: readonly IssueComment[],
   authors: readonly string[],
-): EvidenceSource {
-  const mine = comments.filter((c) => {
+): IssueComment[] =>
+  comments.filter((c) => {
     const login = c?.user?.login;
     return (
       typeof login === 'string' &&
@@ -277,6 +277,13 @@ export function evidenceFrom(
       c.body.startsWith(EVIDENCE_MARKER)
     );
   });
+
+/** PR 댓글의 증거. 허용된 작성자의 증거가 둘 이상이면 어느 것인지 정하지 않는다 */
+export function evidenceFrom(
+  comments: readonly IssueComment[],
+  authors: readonly string[],
+): EvidenceSource {
+  const mine = evidenceComments(comments, authors);
   if (mine.length === 0) return { code: R.missing, why: '로컬 판정의 증거 댓글이 없다' };
   if (mine.length > 1)
     return { code: R.invalid, why: `증거 댓글이 ${mine.length}개다. 하나만 남긴다` };

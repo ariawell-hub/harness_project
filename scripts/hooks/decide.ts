@@ -5,7 +5,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { approvalPending, planRiskOf } from '../lib/approval.ts';
 import { resolveDbCommands, resolveMcpGuard, type DbCommandRule } from '../lib/config.ts';
-import { hasCommits, tryRepoInfo, type RepoInfo } from '../lib/git.ts';
+import { gitTry, hasCommits, tryRepoInfo, type RepoInfo } from '../lib/git.ts';
 import { findPlan, parseDoc } from '../lib/plan.ts';
 import { formatProblem } from '../lib/util.ts';
 import { evaluate, type GuardContext, type GuardInput } from './rules.ts';
@@ -103,18 +103,24 @@ function loadGuardConfig(root: string | null): {
   dbClients: string[];
   dbCommands?: unknown;
   mcp?: unknown;
+  reviewMode?: unknown;
+  remote?: string;
 } {
   if (!root) return { dbPatterns: [], dbClients: [] };
   const f = path.join(root, 'harness.config.json');
   if (!existsSync(f)) return { dbPatterns: [], dbClients: [] };
   const cfg = JSON.parse(readFileSync(f, 'utf8')) as {
     guard?: { dbPatterns?: string[]; dbClients?: string[]; dbCommands?: unknown; mcp?: unknown };
+    ci?: { reviewMode?: unknown };
+    github?: { remote?: string };
   };
   return {
     dbPatterns: cfg.guard?.dbPatterns ?? [],
     dbClients: cfg.guard?.dbClients ?? [],
     dbCommands: cfg.guard?.dbCommands,
     mcp: cfg.guard?.mcp,
+    reviewMode: cfg.ci?.reviewMode,
+    remote: cfg.github?.remote,
   };
 }
 
@@ -142,6 +148,21 @@ export function planOwnerOf(root: string, id: string): string | null {
   }
 }
 
+/**
+ * 하네스가 쓰는 원격의 호스트. 원격의 이름은 메인 체크아웃의 설정에서 읽는다. ssh 주소의 이름은 별칭일 수 있다:
+ * `github.com-work`는 github.com으로 보고(점이 더 있으면 실제 호스트다), 도메인 이름의 꼴이 아니면 모른다(null).
+ * 로컬 경로도 null이다
+ */
+function remoteHostOf(root: string): string | null {
+  const { remote = 'origin' } = loadGuardConfig(root);
+  const url = gitTry(['remote', 'get-url', remote], root).stdout.trim();
+  const [, scheme, name] = /^(?:(\w+):\/\/)?(?:[^@/]*@)?(?![^/]*@)([\w.-]+)[:/]/.exec(url) ?? [];
+  const host = name?.toLowerCase().replace(/\.$/, '');
+  if (!host || /^https?$/i.test(scheme ?? '')) return host ?? null;
+  if (/^github\.com-[^.]+$/.test(host)) return 'github.com';
+  return /\.([a-z]+|\d+)$/.test(host) ? host : null;
+}
+
 /** 판정 문맥. 작업자 이름 규칙은 new-task의 owner 기본값과 같다 */
 export function buildContext(
   cwd: string,
@@ -152,6 +173,8 @@ export function buildContext(
   // guard.dbCommands도 guard.mcp처럼 메인 체크아웃의 설정으로 판정한다: worktree의 빈 목록이나 옛 설정이
   // 메인의 차단을 풀 수 없다. Bash 명령을 판정할 때만 읽고(한 번 읽어 다시 쓴다), 틀리면 던져서 그 호출을 막는다
   let dbCommands: DbCommandRule[] | null = null;
+  let local: boolean | null = null;
+  let host: string | null | undefined;
   return {
     repo,
     hasCommits: repo ? hasCommits(repo.root) : undefined,
@@ -165,6 +188,18 @@ export function buildContext(
     dbClients,
     dbCommands: () =>
       (dbCommands ??= resolveDbCommands(loadGuardConfig(repo?.mainRoot ?? null).dbCommands)),
+    // 판정 방식도 메인 체크아웃의 설정으로 정한다. 모르는 값이면 막는 쪽(로컬 판정 방식)으로 본다
+    localReview: () => {
+      if (local === null) {
+        const mode = loadGuardConfig(repo?.mainRoot ?? null).reviewMode;
+        local = mode !== undefined && mode !== 'ci';
+      }
+      return local;
+    },
+    remoteHost: () => {
+      if (host === undefined) host = repo && remoteHostOf(repo.mainRoot);
+      return host;
+    },
     // MCP 규칙은 메인 체크아웃의 설정으로 판정한다(훅 코드도 그쪽 것이 돈다):
     // worktree에서 고친, 아직 병합되지 않은 설정으로 규칙을 풀 수 없다. MCP 호출 때만 읽고, 틀리면 던져서 막는다
     mcp: () => resolveMcpGuard(loadGuardConfig(repo?.mainRoot ?? null).mcp),

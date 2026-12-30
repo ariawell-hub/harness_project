@@ -32,6 +32,8 @@ const COMMENT_MAX = 65_536;
 const PER_PAGE = 100;
 /** 댓글을 이만큼 넘겨도 끝이 나오지 않으면 원장 유무를 알 수 없다고 본다 */
 const MAX_PAGES = 30;
+/** 댓글이 이만큼이면 listComments가 끝을 확인하지 못한다 */
+export const COMMENTS_MAX = MAX_PAGES * PER_PAGE;
 const MAX_CI_FAILURES = 30;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
@@ -110,7 +112,7 @@ export async function listComments(o: {
     out.push(...(raw as IssueComment[]));
     if (raw.length < PER_PAGE) return out;
   }
-  throw new Error(`댓글이 ${MAX_PAGES * PER_PAGE}개를 넘어 원장 유무를 알 수 없다`);
+  throw new Error(`댓글이 ${COMMENTS_MAX}개를 넘어 원장 유무를 알 수 없다`);
 }
 
 /**

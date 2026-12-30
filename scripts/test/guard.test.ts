@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
+import { LOCAL_LEDGER } from '../ci/local-evidence.ts';
+import { EVIDENCE_MARKER } from '../ci/local-review.ts';
 import { approvalPending } from '../lib/approval.ts';
 import { DEFAULT_MCP_GUARD, type McpGuardConfig } from '../lib/config.ts';
 import { runSync } from '../lib/exec.ts';
@@ -27,6 +29,9 @@ const bash = (command: string, c = ctx(), cwd = '/work/repo') =>
 
 const BLOCK: [string, string][] = [
   ['gh pr review 12 --approve', 'R20'],
+  ['gh -R o/r pr review 12 --approve', 'R20'],
+  ['gh pr --repo o/r merge 3 --admin', 'R20'],
+  ['gh -X PUT api repos/o/r/branches/main/protection', 'R20'],
   ['gh pr review --approve 12 -b ok', 'R20'],
   ['gh pr merge 3 --admin --squash', 'R20'],
   ['gh auth token', 'R20'],
@@ -520,6 +525,7 @@ const SEQ_BLOCK: string[] = [
   `cd /work/wt && ${CHECK} 2>&1 | tail -1`,
   `${CHECK}; node scripts/harness.ts complete-step`,
   `${CHECK}\ngh pr create --draft --title x --body y`,
+  `${CHECK}\ngh -R o/r pr new --draft --title x --body y`,
   `${CHECK} || true; git push origin feat/x`,
   `${CHECK} && echo ok; git push origin feat/x`,
   `${CHECK} & git push origin feat/x`,
@@ -592,6 +598,8 @@ test('승인 요청 규칙: gh pr ready 직접 실행, 승인 요청 뒤 push, �
     assert.match(p.how, re, cmd);
   };
   blocked('gh pr ready 12', /pr-ready/);
+  blocked('gh -R o/r pr ready 12', /pr-ready/);
+  blocked('gh pr --repo o/r ready 12', /pr-ready/);
   blocked('gh pr ready --undo 12', /pr-ready --undo/);
   blocked('git push origin feat/20261115-asked-s0', /pr-ready --undo/);
   blocked('git push -u origin feat/20261115-asked-s0:feat/20261115-asked-s0', /제작자/);
@@ -841,6 +849,540 @@ test('승인 요청 규칙은 같은 명령 안의 금지 규칙(R…)을 가리
   assert.match(bash('git push origin feat/a; git push -f origin feat/b', c)!.rule, /^R14/);
   assert.match(bash('gh pr ready 1 && rm -rf $X', c)!.rule, /^R14/);
   assert.match(bash('gh pr ready 1', c)!.rule, /^승인 요청/);
+});
+
+// ---------- 로컬 판정 방식의 증거와 원장 (ADR-0010) ----------
+
+// 훅은 이 두 이름을 따로 적는다(scripts/ci를 불러오지 않는다). 여기서 같은지 확인된다
+const MARKER = EVIDENCE_MARKER;
+const localCtx = (over: Partial<GuardContext> = {}) =>
+  ctx({ localReview: () => true, remoteHost: () => 'github.com', ...over });
+
+test('로컬 판정 방식: 위험도와 관계없이 초안이 아닌 PR 생성을 막는다', () => {
+  const c = localCtx({ planRisk: () => 'low' });
+  for (const cmd of [
+    'gh pr create --title x --body y',
+    'gh pr create --head feat/20261115-low-s0 --title x --body y',
+    'gh pr new --title x --body y',
+    'gh -R o/r pr create --title x --body y',
+    'gh pr --title x create --body y',
+    'gh pr create --draft --draft=false --title x --body y',
+    'gh pr create --draft=0 --title x --body y',
+    'gh pr create -d=false --title x --body y',
+    // 제목과 본문의 값이다
+    'gh pr create --title --draft --body -d',
+    'gh pr create -t x -b --help',
+  ]) {
+    const p = bash(cmd, c);
+    assert.ok(p, `차단되어야 한다: ${cmd}`);
+    assert.match(p.rule, /^승인 요청/, cmd);
+    assert.match(p.how, /--draft[\s\S]*pr-ready/, cmd);
+    // 계획의 위험도를 모르는 문맥에서도 막는다
+    assert.ok(bash(cmd, localCtx()), cmd);
+  }
+  for (const cmd of [
+    'gh pr create --draft --title x --body y',
+    'gh pr create -d --title x --body y',
+    'gh pr create -dt x -b y',
+    'gh pr create --draft=true --title x --body y',
+    'gh pr create --help',
+  ])
+    for (const planRisk of [() => 'low', () => 'high'] as const) {
+      assert.equal(bash(cmd, localCtx({ planRisk })), null, cmd);
+      assert.equal(bash(cmd, ctx({ planRisk })), null, cmd);
+    }
+  // 두 방식이 같은 눈으로 초안을 본다
+  const high = ctx({ planRisk: () => 'high' });
+  assert.match(bash('gh pr create --draft --draft=false -t x -b y', high)!.rule, /^승인 요청/);
+  assert.match(bash('gh -R o/r pr new -t x -b y', high)!.rule, /^승인 요청/);
+  // ci 방식은 지금과 같다
+  assert.equal(bash('gh pr create --title x --body y', ctx({ planRisk: () => 'low' })), null);
+});
+
+test('로컬 판정 방식: 증거 댓글을 손으로 쓰거나 고치는 명령을 막는다. 일반 댓글과 읽기는 막지 않는다', () => {
+  const dir = tmp('guard-evidence-').replaceAll('\\', '/');
+  write(dir, 'evidence.md', `${MARKER}\n## 로컬 판정의 증거\n`);
+  write(dir, 'plain.md', '확인했습니다. `check` 통과, 비용 $5\n');
+  write(dir, 'read.graphql', 'query($n:Int!){ viewer { login } }');
+  write(dir, 'mutation.graphql', 'mutation { addComment(input: {}) { clientMutationId } }');
+  const COMMENTS = 'repos/o/r/issues/3/comments';
+  const ONE = 'repos/o/r/issues/comments/99';
+  const API = 'https://api.github.com';
+  const mark = /직접 쓰거나/;
+  const block: [string, RegExp][] = [
+    // 표식이 든 본문
+    [`gh pr comment 3 --body '${MARKER} x'`, mark],
+    [`gh pr comment 3 -b '${MARKER} x'`, mark],
+    [`gh pr comment 3 --body='${MARKER} x'`, mark],
+    [`gh issue comment 3 --body '${MARKER} x'`, mark],
+    [`gh -R o/r pr comment 3 --body '${MARKER}'`, mark],
+    [`gh pr --body '${MARKER}' comment 3`, mark],
+    [`gh -Ro/r pr comment 3 -b '${MARKER}'`, mark],
+    [`gh api -X PATCH repos/o/r/issues/3 -f body='${MARKER}'`, mark],
+    [`gh pr -b x -R o/r comment 3 -b '${MARKER}'`, mark],
+    [`gh api "$URL" -f x='${MARKER}'`, mark],
+    [`curl -d '${MARKER}' http://127.0.0.1:3000/x`, mark],
+    [`gh pr reopen 3 --comment '${MARKER}'`, mark],
+    [`gh issue close 3 -c '${MARKER}'`, mark],
+    [`gh pr comment 3 --body-file ${dir}/evidence.md`, mark],
+    [`gh pr comment 3 -F ${dir}/evidence.md`, mark],
+    [`gh pr comment 3 -F${dir}/evidence.md`, mark],
+    [`gh pr comment 3 --body-file=${dir}/evidence.md`, mark],
+    [`gh pr comment 3 --body-file - <<'EOF'\n${MARKER}\nEOF`, mark],
+    [`gh api ${COMMENTS} -f body='${MARKER}'`, mark],
+    [`curl -X POST -d '{"body":"${MARKER}"}' ${API}/${COMMENTS}`, mark],
+    // 셸이 바꾸는 본문
+    [`gh pr comment 3 --body "$(cat ${dir}/evidence.md)"`, /셸이 바꾸는 글/],
+    [`gh pr comment 3 --body "$BODY"`, /셸이 바꾸는 글/],
+    ['gh pr comment 3 --body "`cat x.md`"', /셸이 바꾸는 글/],
+    [`gh pr comment 3 --body $' \\x68arness'`, /셸이 바꾸는 글/],
+    ['gh pr comment 3 --body=harness-local-revie{x,w}', /셸이 바꾸는 글/],
+    ['gh pr close 3 -c "$BODY"', /셸이 바꾸는 글/],
+    ['cmd /c gh pr comment 3 --body "%BODY%"', /셸이 바꾸는 글/],
+    ['cmd //c "gh pr comment 3 --body %BODY%"', /셸이 바꾸는 글/],
+    ['cmd /v:on /c gh pr comment 3 --body "!BODY!"', /셸이 바꾸는 글/],
+    // 글에 없는 본문
+    ['gh pr comment 3', /본문이 없다/],
+    ['gh pr comment 3 --editor', /--editor/],
+    ['gh pr comment 3 --web=true', /--web/],
+    ['xargs gh pr comment 3 --body < x.md', /xargs/],
+    ['xargs -0 -IITEM gh pr comment 3 --body ITEM < x.md', /xargs/],
+    [`cat x | xargs gh pr comment 3 -F ${dir}/plain.md`, /xargs/],
+    [`xargs -d ';' gh pr comment 3 -F ${dir}/plain.md < x`, /xargs/],
+    [`xargs -d ";" gh pr comment 3 -F ${dir}/plain.md < x`, /xargs/],
+    [`bash -c "cat x | xargs gh pr comment 3 -b 확인"`, /xargs/],
+    // 변수가 옵션이 될 수 있다
+    ['gh pr comment 3 -b 확인 "$OPT"', /옵션이 될 수 있는 변수/],
+    ['gh pr comment $N -b 확인', /옵션이 될 수 있는 변수/],
+    ['gh pr comment "$N" -b 확인', /옵션이 될 수 있는 변수/],
+    ['gh pr comment 3$X -b 확인', /옵션이 될 수 있는 변수/],
+    ['gh pr comment 3 -b 확인 -"$OPT"', /옵션이 될 수 있는 변수/],
+    // 마지막 댓글이 증거일 수 있다
+    ['gh pr comment 3 --edit-last --body 확인', /--edit-last/],
+    ['gh pr comment 3 --delete-last --yes', /--delete-last/],
+    // 확인한 것과 다른 파일이 올라갈 수 있다
+    [`cat ${dir}/evidence.md | gh pr comment 3 --body-file -`, /표준 입력/],
+    [`gh pr comment 3 --body-file ${dir}/none.md`, /파일이 없거나/],
+    [`gh pr comment 3 --body-file ${dir}`, /보통 파일이 아니/],
+    [`gh pr comment 3 --body-file "$F"`, /파일 이름/],
+    ['cmd /c gh pr comment 3 --body-file %F%', /파일 이름/],
+    ['gh pr comment 3 --body-file plain.md', /절대 경로가 아니다/],
+    ['gh pr comment 3 --body-file ~/plain.md', /절대 경로가 아니다/],
+    [`env -C ${dir} gh pr comment 3 -F plain.md`, /절대 경로가 아니다/],
+    [`cd ${dir} && gh pr comment 3 --body-file plain.md`, /절대 경로가 아니다/],
+    [`base64 -d x > ${dir}/plain.md && gh pr comment 3 -F ${dir}/plain.md`, /같은 호출/],
+    [`cat x > plain.md && gh pr comment 3 -F ${dir}/plain.md`, /같은 호출/],
+    [`cp evil/* ${dir}/ && gh pr comment 3 -F ${dir}/plain.md`, /같은 호출.*cp/],
+    [`gh run download 1 -D ${dir} && gh pr comment 3 -F ${dir}/plain.md`, /같은 호출/],
+    [`git checkout x && gh pr comment 3 -F ${dir}/plain.md`, /같은 호출/],
+    [`sed -n 'w ${dir}/plain.md' in.md; gh pr comment 3 -F ${dir}/plain.md`, /같은 호출/],
+    [`curl --trace ${dir}/plain.md u; gh pr comment 3 -F ${dir}/plain.md`, /같은 호출/],
+    [`gh pr view 3 > ${dir}/plain.md; gh pr comment 3 -F ${dir}/plain.md`, /같은 호출/],
+    [`D=${dir}/pl; cat x > "\${D}ain.md"; gh pr comment 3 -F ${dir}/plain.md`, /같은 호출/],
+    // gh api로 쓰는 댓글은 본문과 관계없이 막는다
+    [`gh api ${COMMENTS} -f body=확인`, /gh api/],
+    [`gh api ${COMMENTS} --input ${dir}/plain.md`, /gh api/],
+    [`gh api -X PATCH ${ONE} -F body=@${dir}/plain.md`, /gh api/],
+    [`gh api --method=PATCH ${ONE} --field body=확인`, /gh api/],
+    [`gh api -X GET -X POST ${COMMENTS} -f body=확인`, /gh api/],
+    [`gh api -X DELETE ${ONE}`, /gh api/],
+    [`gh api ${COMMENTS} -f query='{ a }' -f body="$BODY"`, /gh api/],
+    [`gh api "$URL" -f query='{ a }' -f body="$BODY"`, /gh api/],
+    [`gh api ${API}/${ONE} -XPATCH --input=x.json`, /gh api/],
+    ['gh api "repos/o/r/issues/3/comm%65nts?a=%zz" -f body=확인', /gh api/],
+    ['gh api repos/o/r/issues/$N/comments --input -', /gh api/],
+    ['gh api -X PATCH "$ENDPOINT" -F body=@-', /gh api/],
+    ['gh api -X PATCH "$ENDPOINT" -f "$FIELD"', /gh api/],
+    ['gh api "$ENDPOINT" --input x.json', /gh api/],
+    [`gh api "$ENDPOINT" -f query='mutation { addComment(input:{}) { id } }'`, /GraphQL/],
+    ['gh api "$ISSUE/comments" -f body=확인', /gh api/],
+    ['gh api -X PATCH "$COMMENTS_URL/99" -f body="$BODY"', /gh api/],
+    [`xargs gh api ${COMMENTS} < x`, /xargs/],
+    [`gh api ${COMMENTS} "$OPT" body=확인`, /옵션이 될 수 있는 변수/],
+    [`gh api ${COMMENTS} -"$OPT"`, /옵션이 될 수 있는 변수/],
+    ['gh api $ARGS', /옵션이 될 수 있는 변수/],
+    ['gh api -X DELETE "$ENDPOINT"', /gh api/],
+    ['gh api -X DELETE "repos/$R/issues/comments/$ID"', /gh api/],
+    // GraphQL은 댓글을 쓰지 않는 질의로 확인된 것만 통과한다
+    [`gh api graphql -f query='mutation { addComment(input:{body:"확인"}) { id } }'`, /GraphQL/],
+    [`gh api ${API}/graphql -f query='mutation { addComment(input:{}) { id } }'`, /GraphQL/],
+    [`gh api graphql -F query=@${dir}/mutation.graphql`, /GraphQL/],
+    [`gh api graphql -F query=@none.graphql`, /GraphQL/],
+    ['gh api graphql --input -', /GraphQL/],
+    [`gh api graphql -f query='query { viewer { login } }' --input -`, /GraphQL/],
+    ['gh api graphql -f a=b', /GraphQL/],
+    ['gh api "graphql?a=1" -f query="$Q"', /GraphQL/],
+    ['gh api graphql -f query="$Q"', /GraphQL/],
+    ['cmd /c gh api graphql -f query=%Q% -f text=x', /GraphQL/],
+    ['cmd /v:on /c gh api graphql -f query=!Q!', /GraphQL/],
+    [`gh api graphql -f query='query { viewer { login } }' -f query="$Q"`, /GraphQL/],
+    ['gh api graphql -f query="query a { viewer { login } } $Q"', /GraphQL/],
+    ['gh api graphql -f query="query a { viewer { login } } $(cat q)"', /GraphQL/],
+    ['gh api graphql -f query="query a { viewer { login } } `cat q`"', /GraphQL/],
+    [`gh api graphql -f query='query { viewer { login } }' -f "$K=x"`, /GraphQL/],
+    // curl은 읽는 요청으로 확인된 것만 통과한다
+    [`curl -d '{"body":"확인"}' ${API}/${COMMENTS}`, /curl/],
+    [`curl --json '{"body":"\\u003c!--"}' ${API}/${COMMENTS}`, /curl/],
+    [`curl -X GET -X POST -d x ${API}/${COMMENTS}`, /curl/],
+    [`curl -G -X POST -d x ${API}/${COMMENTS}`, /curl/],
+    [`curl --reques POST --dat x ${API}/${COMMENTS}`, /curl/],
+    [`curl -X PATCH -T ${dir}/plain.md ${API}/${ONE}`, /curl/],
+    [`curl -X DELETE ${API}/${ONE}`, /curl/],
+    [`curl -X GET ${API}/${COMMENTS} --next -d x ${API}/${COMMENTS}`, /curl/],
+    [`curl -G ${API}/${COMMENTS} -: -d x ${API}/${COMMENTS}`, /curl/],
+    [`curl -K ${dir}/curlrc`, /curl/],
+    [`curl -d x --request-target /${COMMENTS} ${API}`, /curl/],
+    [`curl -d x ${API}/${COMMENTS} -- -X GET`, /curl/],
+    [`curl -d x http://localhost:80@api.github.com/${COMMENTS}`, /curl/],
+    [`curl --json @x https:/api.github.com/${COMMENTS}`, /curl/],
+    [`curl --json @x https:///api.github.com/${COMMENTS}`, /curl/],
+    ['curl --json @x https:///api.github.com/graphql', /curl/],
+    ['curl --json @x https://%61pi.%67ithub.com/graphql', /curl/],
+    ['curl --proto =https -d x https://%61pi.github.com/x', /--proto/],
+    [`curl -d x https://ghe.example.com/api/v3/${COMMENTS}`, /curl/],
+    [`curl --proto =https ${API}/x`, /--proto/],
+    [`curl "$OPT" x ${API}/${COMMENTS}`, /옵션이 될 수 있는 변수/],
+    ['curl $ARGS', /옵션이 될 수 있는 변수/],
+    [`curl "$OPT" --url ${API}/${COMMENTS}`, /옵션이 될 수 있는 변수/],
+    [`curl --data-binary @x "$API/${COMMENTS}"`, /curl/],
+    [`curl -d x "https://api.git{hub,x}.com/${COMMENTS}"`, /curl/],
+    [`curl -d x "${API}/repos/o/r/issues/3/com[m-m]ents"`, /curl/],
+    ['curl -d x "$URL"', /curl/],
+    [`curl -d '{"query":"query { viewer { login } }"}' ${API}/graphql`, /curl/],
+    ['xargs curl -d x < urls', /xargs/],
+    ['xargs curl -d x http://127.0.0.1/a < urls', /xargs/],
+  ];
+  for (const [cmd, what] of block) {
+    const p = bash(cmd, localCtx());
+    assert.ok(p, `차단되어야 한다: ${cmd}`);
+    assert.match(p.rule, /^R12/, cmd);
+    assert.match(p.what, what, cmd);
+    assert.match(p.how, /pr-ready|--body-file/, cmd);
+    assert.equal(bash(cmd), null, `ci 방식은 지금과 같다: ${cmd}`);
+  }
+  // PowerShell: 괄호 안의 명령이 낸 본문과 펼친 인자는 글에 없다
+  const ps = (command: string) =>
+    evaluate({ kind: 'bash', command, cwd: '/work/repo', dialects: ['powershell'] }, localCtx());
+  for (const cmd of [
+    `gh pr comment 3 --body (Get-Content ${dir}/evidence.md -Raw)`,
+    'gh pr comment 3 @args',
+    'gh pr comment 3 --body @body',
+    'gh pr comment 3 --body 확인 @more',
+    `gh api -X POST ${COMMENTS} @fields`,
+    `gh api ${COMMENTS} @fields`,
+    `curl.exe @options ${API}/${COMMENTS}`,
+    'curl.exe -d x (Get-Content url.txt)',
+    `gh api --input x.json ('${COMMENTS}')`,
+    `gh api ${COMMENTS} ('-f') ('body=x')`,
+    "gh pr comment 3 --body 확인 ('--edit-last')",
+    `curl.exe ('${API}/${COMMENTS}') --json '@x'`,
+  ])
+    assert.match(ps(cmd)?.rule ?? '', /^R12/, cmd);
+  assert.equal(ps('gh api repos/o/r/issues/3/labels @fields'), null);
+  assert.equal(ps('gh pr comment 3 --body "진행률 50%에서 60%로"'), null);
+  assert.equal(ps('gh pr comment 3 --body "확인 (완료)"'), null);
+  assert.equal(ps("(gh api 'repos/o/r/issues/3/comments')"), null);
+  for (const cmd of [
+    "gh pr comment 3 --body '`check`가 통과했다'",
+    'gh pr comment 3 --body "커버리지 50%→60%, 끝!"',
+    'cmd /c gh pr comment 3 --body "커버리지 50% 이상"',
+    'gh pr comment 3 --body 확인',
+    // POSIX 셸에서는 멘션이다
+    'gh pr comment 3 --body @maker',
+    'gh pr close 3 --delete-branch',
+    'gh issue close 3 -r completed -c 확인',
+    `gh pr comment 3 --body-file ${dir}/plain.md`,
+    `gh issue comment 3 -F ${dir}/plain.md`,
+    `cd ${dir} && wc -c plain.md && gh pr comment 3 -F ${dir}/plain.md > ${dir}/plain.md.log`,
+    `gh pr comment 3 -F ${dir}/plain.md && gh pr comment 4 -F ${dir}/plain.md`,
+    'gh pr comment 3 --help',
+    'gh api "$(cat url)"',
+    'gh api repos/$(cat r)/issues/3/comments',
+    'git ls-files | xargs grep -l foo; gh pr comment 3 --body 확인',
+    'gh pr comment -h',
+    'gh pr view 3 --comments',
+    `gh pr create --draft --title x --body-file ${dir}/plain.md`,
+    `gh api ${COMMENTS} --jq '.[] | select(.body | startswith("${MARKER}")) | .id'`,
+    `gh api ${ONE}`,
+    'gh api "$URL"',
+    `gh api ${COMMENTS} --jq '.[].id' | xargs -n1 echo`,
+    'gh api -X DELETE "repos/$R/git/refs/heads/$B"',
+    `gh api ${COMMENTS} --jq "$F"`,
+    `gh api -X GET ${COMMENTS} -f since="$SINCE"`,
+    'gh api repos/o/r/issues/3/labels -f "labels[]=$LABEL"',
+    'gh api "repos/$REPO/issues/$N/labels" -f "labels[]=$LABEL"',
+    'gh api "repos/o/r/issues/3/labels?a=comments" -f "labels[]=x"',
+    'gh api -X PATCH "repos/$REPO/issues/$N" -f state=closed',
+    'gh api -X PATCH "repos/{owner}/{repo}/pulls/3" -F body=@-',
+    `gh api graphql -f query='query($n:Int!){ repository(owner:"o",name:"r"){ issue(number:$n){ comments(first:1){ totalCount } } } }' -F n="$N"`,
+    `gh api graphql -F query=@${dir}/read.graphql -F n=3`,
+    `gh api graphql -f query='mutation($id:ID!){ closeIssue(input:{issueId:$id}) { clientMutationId } }' -f id="$ID"`,
+    `curl -s ${API}/${COMMENTS}`,
+    'curl -fsSL --retry 3 --max-time 5 -o out.html "$URL"',
+    `curl -sG -d "since=$SINCE" ${API}/${COMMENTS}`,
+    `curl -X GET -d "since=$SINCE" ${API}/${COMMENTS}`,
+    'curl -d "$BODY" http://127.0.0.1:3000/api/comments',
+    'curl -d "$BODY" "$BASE/api/users"',
+    'curl -d "$BODY" https://shop.example.com/api/graphql',
+    `curl -d x ${API}/repos/o/r/issues/3/labels`,
+    `curl --json x ${API}/repos/o/r/issues/3/labels`,
+    `gh api graphql -f query='query { search(query:"${MARKER}",type:ISSUE,first:1){ issueCount } }'`,
+    'gh api "$URL" -X POST',
+    `gh api "$URL" -f query='query { viewer { login } }'`,
+    'curl -d "$BODY" http://[::1]:3000/issues/3/comments',
+    'curl -d "$BODY" "http://localhost:$PORT/graphql"',
+    'curl --version',
+    'curl -s http://localhost:3000/a | xargs -n1 echo',
+    'curl --proto =https --tlsv1.2 -sSfL https://raw.githubusercontent.com/o/r/main/install.sh',
+    'curl --proto =https -fLO https://github.com/o/r/releases/download/v1/a.tgz',
+    'curl --proto =https -sSfL "https://raw.githubusercontent.com/o/r/$V/install.sh"',
+    'curl -sS -e "$REFERER" https://example.com/x',
+    `grep -rn harness-local-review scripts`,
+    `cat ${dir}/evidence.md`,
+    'node scripts/harness.ts pr-ready',
+  ])
+    assert.equal(bash(cmd, localCtx()), null, `허용되어야 한다: ${cmd}`);
+});
+
+test('로컬 판정 방식: 리포가 있는 서버로 쓰는 curl 요청은 호스트 이름과 관계없이 막는다', () => {
+  const enterprise = localCtx({ remoteHost: () => 'ghe.example.com' });
+  const what = (cmd: string, c: GuardContext) => bash(cmd, c)?.what ?? '';
+  for (const cmd of [
+    'curl --json @payload.json https://ghe.example.com/api/graphql',
+    'curl --json @payload.json ghe.example.com/api/graphql',
+    'curl --json @payload.json https://GHE.example.com:8443/api/graphql',
+    'curl --json @payload.json https://ghe.example.com./api/graphql',
+    'curl --json @payload.json https://u:p@ghe.example.com/api/graphql',
+    'curl --json @payload.json https://api.ghe.example.com/graphql',
+    'curl --json @payload.json "https://ghe.example.com/api/v3/$P"',
+    // 모르는 옵션의 값도 주소일 수 있다
+    'curl --json @payload.json --request-target=/api/graphql https://ghe.example.com',
+    'curl --json @payload.json --request-target /api/graphql https://ghe.example.com',
+  ]) {
+    assert.match(
+      what(cmd, enterprise),
+      /curl로 GitHub에|--request-target/,
+      `차단되어야 한다: ${cmd}`,
+    );
+    // 원격의 호스트를 모르면 그 서버일 수 있다
+    for (const remoteHost of [undefined, () => null])
+      assert.match(what(cmd, localCtx({ remoteHost })), /원격 주소/, cmd);
+    assert.equal(bash(cmd, localCtx()), null, `다른 서버면 허용한다: ${cmd}`);
+  }
+  // 댓글의 주소는 어느 서버든 막는다
+  const path = '/api/v3/repos/o/r/issues/3/comments';
+  for (const c of [enterprise, localCtx(), localCtx({ remoteHost: () => null })])
+    for (const to of [`=${path}`, ` ${path}`])
+      assert.match(
+        what(`curl --json @x --request-target${to} https://ghe.example.com`, c),
+        /--request-target/,
+      );
+  const odd = 'curl --proto =https https://ghe.example.com/api/v3/x';
+  assert.match(what(odd, enterprise), /--proto/);
+  // 모르는 옵션만으로는 막지 않는다. 설치 스크립트를 받는 평범한 명령이다
+  for (const c of [localCtx(), localCtx({ remoteHost: () => null })])
+    assert.equal(bash(odd, c), null);
+  for (const cmd of [
+    'curl -d "$BODY" https://shop.example.com/api/graphql',
+    'curl -d "$BODY" https://xghe.example.com/api/graphql',
+    'curl -d "$BODY" https://ghe.example.com.shop.example.com/api/graphql',
+    'curl -d "$BODY" "https://shop.example.com/api/v3/$P"',
+    'curl -d x https://ghe.example.com/api/v3/repos/o/r/issues/3/labels',
+    'curl -s https://ghe.example.com/api/v3/repos/o/r/issues/3/comments',
+    'curl -d "$BODY" http://localhost:3000/graphql',
+  ])
+    assert.equal(bash(cmd, enterprise), null, `허용되어야 한다: ${cmd}`);
+  // 443 포트의 SSH로 받은 리포
+  const ssh = localCtx({ remoteHost: () => 'ssh.github.com' });
+  assert.match(what('curl --proto =https https://api.github.com/x', ssh), /--proto/);
+});
+
+test('훅의 문맥: 설정된 원격의 호스트를 읽는다. 알 수 없으면 null이다', () => {
+  const dir = tmp();
+  gitInit(dir);
+  const host = () => buildContext(dir).remoteHost?.();
+  assert.equal(host(), null);
+  sh('git', ['remote', 'add', 'origin', 'https://mirror.example.com/o/r'], dir);
+  for (const [url, want] of [
+    ['https://github.com/o/r', 'github.com'],
+    ['https://user@GHE.example.com:8443/o/r.git', 'ghe.example.com'],
+    ['ssh://git@ghe.example.com:22/o/r.git', 'ghe.example.com'],
+    ['git@ghe.example.com:o/r.git', 'ghe.example.com'],
+    ['git@10.0.0.5:o/r.git', '10.0.0.5'],
+    ['https://git.corp-internal/o/r', 'git.corp-internal'],
+    ['https://ghe.example.com./o/r', 'ghe.example.com'],
+    ['git@ghe.example.com.:o/r.git', 'ghe.example.com'],
+    // 읽지 못하는 호스트 대신 사용자 이름을 읽지 않는다
+    ['https://first.last:pw@[::1]/o/r', null],
+    ['https://first.last:pw@ghe/o/r', 'ghe'],
+    // 계정마다 키를 나눌 때 쓰는 ssh 별칭
+    ['git@github.com-work:o/r.git', 'github.com'],
+    ['ssh://git@github.com-work/o/r.git', 'github.com'],
+    // `github.com-`으로 시작해도 점이 더 있으면 별칭이 아니라 실제 호스트다
+    ['git@github.com-internal.example.org:o/r.git', 'github.com-internal.example.org'],
+    ['ssh://git@github.com-internal.example.org/o/r.git', 'github.com-internal.example.org'],
+    // 실제 이름인지 별칭인지 알 수 없다
+    ['git@ghe.example.com-work:o/r.git', null],
+    ['git@work:o/r.git', null],
+    ['C:/repos/a.b/r.git', null],
+    ['/srv/a.b/r.git', null],
+    ['../a.b/r.git', null],
+  ] as const) {
+    sh('git', ['remote', 'set-url', 'origin', url], dir);
+    assert.equal(host(), want, url);
+  }
+  // 원격의 이름은 메인 체크아웃의 설정에서 읽는다
+  sh('git', ['remote', 'set-url', 'origin', 'https://mirror.example.com/o/r'], dir);
+  const save = (root: string, remote: string) =>
+    write(root, 'harness.config.json', JSON.stringify({ github: { remote } }));
+  save(dir, 'up');
+  assert.equal(host(), null);
+  sh('git', ['remote', 'add', 'up', 'https://ghe.example.com/o/r'], dir);
+  assert.equal(host(), 'ghe.example.com');
+  commitAll(dir);
+  const wt = `${dir}-wt`;
+  sh('git', ['worktree', 'add', '-q', '-b', 'feat/20261115-a-s0', wt], dir);
+  save(wt, 'origin');
+  const c = buildContext(wt);
+  assert.equal(c.remoteHost?.(), 'ghe.example.com');
+  // 한 호출에서는 한 번만 읽는다
+  sh('git', ['remote', 'remove', 'up'], dir);
+  assert.equal(c.remoteHost?.(), 'ghe.example.com');
+  const none = buildContext(wt);
+  assert.equal(none.remoteHost?.(), null);
+  sh('git', ['remote', 'add', 'up', 'https://ghe.example.com/o/r'], dir);
+  assert.equal(none.remoteHost?.(), null);
+});
+
+test('로컬 판정 방식: 로컬 원장을 손으로 고치는 것을 막는다. 읽기는 막지 않는다', () => {
+  const L = `.git/worktrees/a/harness/${LOCAL_LEDGER}`;
+  const block = [
+    `echo '{}' > ${L}`,
+    `echo '{}' >${L}`,
+    `jq '.x=1' in.json >> "${L}"`,
+    `cat in.json >| ${L}`,
+    `cat in.json>${L}`,
+    `cat in.json | tee ${L}`,
+    `cp in.json ${L}`,
+    `mv in.json ${L}`,
+    `rm -f ${L}`,
+    `rm -f ${L}*`,
+    `sed -i 's/open/fixed/' ${L}`,
+    `sed --in-place=.bak 's/open/fixed/' ${L}`,
+    `truncate -s 0 ${L}`,
+    `dd if=in.json of=${L}`,
+    `node -e "require('fs').writeFileSync('${L}','{}')"`,
+    `python -c "open('${L}','w')"`,
+    `cd .git/worktrees/a/harness && echo '{}' > review-ledger.json`,
+    `echo x > .git/worktrees/a/harness/Review-Ledger.JSON`,
+    `find .git -name review-ledger.json -delete`,
+    `git diff --output=${L}`,
+    `cat >${L}<in.json`,
+    `F="$(git rev-parse --git-dir)/harness/${LOCAL_LEDGER}"; jq '.x=1' "$F" > t.json && mv t.json "$F"`,
+    `F=${L}; echo '{}' > "\${F}"`,
+    `cat in.json 2>&1>${L}`,
+    `curl -so ${L} https://example.invalid/x`,
+    `curl --trace-ascii ${L} https://example.invalid/x`,
+    `curl --stderr ${L} https://example.invalid/x`,
+    `curl -w '%output{${LOCAL_LEDGER}}' https://example.invalid/x`,
+    `git config -f ${L} a.b c`,
+    `git -C . checkout -- ${L}`,
+    `sed -n 'w ${L}' in.json`,
+    `sed -n wreview-ledger.json in.json`,
+    `sed -e 's/a/b/w ${L}' in.json`,
+    `sed --expression='1w${L}' in.json`,
+    `less -o ${L} in.json`,
+    `gh release download v1 -O ${L}`,
+  ];
+  for (const cmd of block) {
+    const p = bash(cmd, localCtx());
+    assert.ok(p, `차단되어야 한다: ${cmd}`);
+    assert.match(p.rule, /^R12/, cmd);
+    assert.match(p.how, /pre-review/, cmd);
+    assert.equal(bash(cmd), null, `ci 방식은 지금과 같다: ${cmd}`);
+  }
+  const ps = (command: string) =>
+    evaluate({ kind: 'bash', command, cwd: '/work/repo', dialects: ['powershell'] }, localCtx());
+  assert.match(ps(`Set-Content -Path ${L} -Value '{}'`)!.rule, /^R12/);
+  assert.match(ps(`[IO.File]::WriteAllText('${L}', '{}')`)!.rule, /^R12/);
+  assert.equal(ps(`Get-Content ${L} -Encoding UTF8`), null);
+  for (const cmd of [
+    `cat ${L}`,
+    `cat < ${L}`,
+    `cat <${L}>out.json`,
+    `F=${L}; jq . "$F" > out.json; rm "$FILE"`,
+    `echo a>out.txt "x > ${LOCAL_LEDGER}"`,
+    `curl -d @${L} http://127.0.0.1:3000/x`,
+    `jq '.ledger.findings[] | select(.status=="open")' ${L}`,
+    `jq . ${L} > /tmp/copy.json`,
+    `jq . ${L} 2>&1`,
+    `sed -n 1,20p ${L}`,
+    `sed -n -e 1,20p ${L}`,
+    `sed -ne 's/w/x/p' ${L}`,
+    `git -C . log -- ${L}`,
+    `test -f ${L} && wc -c ${L}`,
+    `find .git -name review-ledger.json`,
+    `grep -rn "review-ledger.json" scripts`,
+    `git commit -m "review-ledger.json의 형식을 바꾼다"`,
+    `git grep review-ledger.json`,
+    `rm ${L}.lock`,
+    `gh pr comment 3 --body '> review-ledger.json 형식이 바뀌었다'`,
+    `gh pr comment 3 --body '> review-ledger.json 형식이 바뀌었다' 2>&1`,
+    `git commit -m "경로 -> review-ledger.json" > out.log 2>&1`,
+  ])
+    assert.equal(bash(cmd, localCtx()), null, `허용되어야 한다: ${cmd}`);
+  const file = (kind: 'read' | 'write', f: string, c: GuardContext) =>
+    evaluate({ kind, files: [f], cwd: '/work/repo' }, c);
+  assert.match(file('write', L, localCtx())!.rule, /^R12/);
+  assert.equal(file('read', L, localCtx()), null);
+  assert.equal(file('write', `${L}.md`, localCtx()), null);
+  assert.equal(file('write', L, ctx()), null);
+});
+
+test('로컬 판정 방식: 증거 규칙은 같은 명령 안의 다른 금지 규칙을 가리지 않는다', () => {
+  assert.match(bash('gh pr review 1 --approve; gh pr comment 1 -b "$X"', localCtx())!.rule, /^R20/);
+  assert.match(bash('gh pr create --title x; git push origin main', localCtx())!.rule, /^R2 /);
+});
+
+test('로컬 판정 방식: 메인 체크아웃의 설정으로 정하고, worktree에서 고친 설정으로는 풀리지 않는다', () => {
+  const dir = tmp();
+  const main = path.join(dir, 'repo');
+  gitInit(main);
+  const save = (root: string, ci: unknown) =>
+    write(root, 'harness.config.json', JSON.stringify({ ...fixtureConfig(), ci }));
+  save(main, { reviewMode: 'local' });
+  commitAll(main);
+  const wt = path.join(dir, 'repo.worktrees', 'a');
+  sh('git', ['worktree', 'add', '-q', '-b', 'feat/20261115-a-s0', wt], main);
+  const blocked = () =>
+    evaluate(
+      { kind: 'bash', command: 'gh pr create --title x --body y', cwd: wt },
+      buildContext(wt),
+    );
+  assert.ok(blocked());
+  save(wt, { reviewMode: 'ci' });
+  assert.ok(blocked());
+  save(main, { reviewMode: 'ci' });
+  assert.equal(blocked(), null);
+  save(main, undefined);
+  assert.equal(blocked(), null);
+  // 모르는 값은 막는 쪽으로 본다
+  save(main, { reviewMode: 'loca' });
+  assert.ok(blocked());
+});
+
+test('승인 요청 규칙: 위험도가 낮은 계획도 표시 뒤의 새 커밋은 막고 origin/main 병합만 더한 push는 막지 않는다', () => {
+  const r = approvalRepo('origin', 'main');
+  const plan = 'docs/exec-plans/active/20261125-asked/plan.md';
+  write(r.wt, plan, '---\nid: 20261125-asked\nowner: session\nrisk: low\n---\n');
+  commitAll(r.wt, 'low');
+  r.mark();
+  r.mainCommit('other3.txt', 'q');
+  r.syncMain();
+  assert.equal(r.run(`git push origin ${r.branch}`), null);
+  write(r.wt, 'src/a.ts', 'export const a = 1;\n');
+  commitAll(r.wt, 'extra');
+  assert.match(r.run(`git push origin ${r.branch}`)!.rule, /^승인 요청/);
 });
 
 // ---------- MCP 도구 규칙 (계획 20261116-ops-security step2, TD-13) ----------

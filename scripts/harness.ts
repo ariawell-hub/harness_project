@@ -101,7 +101,7 @@ import { secretScan } from './gates/secret-scan.ts';
 import { testEffect } from './gates/test-effect.ts';
 import { getGitHub, runIdOf } from './lib/github.ts';
 import { pickNext } from './runner/next.ts';
-import { runRunner } from './runner/run.ts';
+import { NO_LOCAL_RUN, runRunner } from './runner/run.ts';
 import { runWorkers, workerNames } from './runner/workers.ts';
 import { formatLive, LiveLaunchError, runLive } from './selftest/live.ts';
 import { formatSelfTest, runSelfTest, type SelfTestStats } from './selftest/run.ts';
@@ -119,6 +119,7 @@ const HELP = `하네스 명령 (node scripts/harness.ts <명령>)
   new-task --plan <계획 id> --step <N>     다음 step의 브랜치·worktree
   complete-step                            계획 전용 커밋(현재 worktree의 step 완료 처리)
   pr-ready [--undo]                        승인 요청 전 조건 확인 뒤 PR 초안 해제(--undo: 초안으로 되돌림)
+                                           ci.reviewMode가 local이면 check와 로컬 판정의 증거도 확인하고 증거를 PR 댓글로 게시한다
   pre-review --worktree <경로> [--reviewer claude|codex] [--timeout-min <분>] [--probe-only]
                                            main 체크아웃에서: push 전에 그 worktree HEAD를 CI와 같은 판정으로 로컬에서 먼저
                                            본다(0 차단 지적 없음, 1 있음, 2 판정 못 함, 절차서 5절). 설정 ci.reviewMode가 ci면
@@ -1337,7 +1338,7 @@ async function main(argv: string[]): Promise<number> {
       return r.code;
     }
     case 'pr-ready': {
-      const r = prReady(cwd, { undo: flag('undo') });
+      const r = await prReady(cwd, { undo: flag('undo') });
       log(
         r.undone
           ? `pr-ready: PR #${r.pr}을 초안으로 되돌리고 승인 요청 표시를 지웠다`
@@ -1385,6 +1386,10 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'run': {
+      if (loadConfig(repoInfo(cwd).mainRoot).ci.reviewMode === 'local') {
+        process.stderr.write(`run: ${NO_LOCAL_RUN}\n`);
+        return 1;
+      }
       const tool = (str('tool') ?? 'claude') as 'claude' | 'codex' | 'fake';
       const single = str('worker') ?? process.env.HARNESS_WORKER;
       if (!single) {
@@ -1409,7 +1414,7 @@ async function main(argv: string[]): Promise<number> {
         noWait: flag('no-wait'),
       });
       log(`runner 종료: ${stop}`);
-      return stop === 'error' || stop === 'locked' || stop === 'agent-missing' ? 1 : 0;
+      return ['error', 'locked', 'agent-missing', 'local-review'].includes(stop) ? 1 : 0;
     }
     case 'self-test': {
       if (flag('live')) {

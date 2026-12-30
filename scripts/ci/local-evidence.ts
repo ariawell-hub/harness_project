@@ -178,7 +178,9 @@ export async function localReview(o: {
     }
     const { root, cfg, base } = o;
     const main = o.main ?? `refs/remotes/${cfg.github.remote}/${cfg.github.defaultBranch}`;
+    // PR의 이력에 없는 head는 찾지 못한 것으로 본다: push하기 전에 고쳐 쓴 커밋은 작업 PC에만 남고 CI의 체크아웃에는 없다
     const mergeBase = (head: string): string | null => {
+      if (!gitTry(['merge-base', '--is-ancestor', head, o.headSha], root).ok) return null;
       const r = gitTry(['merge-base', head, main], root);
       return r.ok ? r.stdout.trim() : null;
     };

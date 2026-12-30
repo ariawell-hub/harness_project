@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { newTask } from '../commands/task.ts';
 import { readAttempts } from '../lib/attempts.ts';
+import { runSync } from '../lib/exec.ts';
 import { gitTry, repoInfo, listWorktrees } from '../lib/git.ts';
 import { FakeGitHub, addFakeIssue, initFakeState, type FakeState } from '../lib/github-fake.ts';
 import { openQuestions, parseDoc } from '../lib/plan.ts';
@@ -1674,4 +1675,57 @@ test('questionNotice: 질문의 글 없이 질문이 있는 곳과 답하는 법
   const noOwner = questionNotice({ ...QUESTION_ARGS, owner: '', questions });
   assert.match(noOwner, /^runner의 step 1 세션이 질문 2건을 남겼다\. /);
   assert.ok(!noOwner.includes('@'), '제작자 계정이 없으면 멘션하지 않는다');
+});
+
+test('run: 로컬 판정 방식(ci.reviewMode: local)이면 시작하지 않고 이유를 알린다', () => {
+  // late: 이 PC의 메인 체크아웃은 아직 ci인데 다른 PC가 main을 local로 바꿨다. broken: main의 값을 읽지 못한다
+  const local = setup({ ci: { reviewMode: 'local' } });
+  const late = setup();
+  const broken = setup();
+  const cfg = JSON.parse(readFileSync(path.join(late.fx.root, 'harness.config.json'), 'utf8'));
+  for (const [t, reviewMode] of [
+    [late, 'local'],
+    [broken, 'both'],
+  ] as const)
+    advanceRemote(
+      t.fx,
+      'harness.config.json',
+      JSON.stringify({ ...cfg, ci: { ...cfg.ci, reviewMode } }),
+      { fetch: false },
+    );
+  try {
+    for (const [t, args, why] of [
+      [local, [], /reviewMode: local/],
+      [local, ['--worker', 'runner-1'], /reviewMode: local/],
+      [late, ['--worker', 'runner-1'], /reviewMode: local[\s\S]*runner 종료: local-review/],
+      [broken, ['--worker', 'runner-1'], /reviewMode\)을 읽지 못했다[\s\S]*runner 종료: error/],
+    ] as const) {
+      addFakeIssue(t.state, 'Demo feature', '데모');
+      const before = readFileSync(t.state, 'utf8');
+      const r = runSync(
+        process.execPath,
+        [
+          path.join(t.fx.root, 'scripts/harness.ts'),
+          'run',
+          ...args,
+          '--tool',
+          'fake',
+          '--no-wait',
+          '--max-iterations',
+          '3',
+        ],
+        { cwd: t.fx.root },
+      );
+      assert.equal(r.code, 1, r.stdout);
+      assert.match(r.stderr + r.stdout, why);
+      // 세션을 띄우지 않았고 Issue도 선점하지 않았다
+      assert.equal(t.prompts().length, 0);
+      assert.equal(readFileSync(t.state, 'utf8'), before);
+      assert.equal(listWorktrees(t.fx.root).length, 1);
+    }
+  } finally {
+    local.fx.cleanup();
+    late.fx.cleanup();
+    broken.fx.cleanup();
+  }
 });

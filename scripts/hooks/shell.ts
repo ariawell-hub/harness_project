@@ -1082,7 +1082,8 @@ function normalizeOne(
     const script = powershellScript(plain.slice(1));
     if (script !== null) parseInto(script, out, depth + 1, 'powershell');
   } else if (head === 'cmd') {
-    const k = plain.findIndex((x, idx) => idx > 0 && /^\/[ck]$/i.test(x));
+    // Git Bash는 `/c`를 경로로 바꾸므로 `//c`로 쓴다
+    const k = plain.findIndex((x, idx) => idx > 0 && /^\/{1,2}[ck]$/i.test(x));
     if (k > 0) parseInto(plain.slice(k + 1).join(' '), out, depth + 1, 'cmd');
   } else if (head === 'iex' || head === 'invoke-expression') {
     const rest = plain.slice(1).filter((x) => !/^-c(o(m(m(a(n(d)?)?)?)?)?)?$/i.test(x));

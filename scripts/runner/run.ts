@@ -46,6 +46,7 @@ import type { Entry, Ledger } from '../ci/ledger.ts';
 import { literalBlock } from '../lib/literal.ts';
 import { acquireTurn, prOpenIn } from '../lib/update-turn.ts';
 import { log, nowIso, warn } from '../lib/util.ts';
+import { remoteReviewMode } from '../lib/review-mode.ts';
 import { runCheck } from '../commands/check.ts';
 import {
   ClaimError,
@@ -150,6 +151,7 @@ export type StopReason =
   | 'once'
   | 'locked'
   | 'agent-missing'
+  | 'local-review'
   | 'error';
 
 interface Ctx {
@@ -2386,12 +2388,12 @@ export function cleanupMerged(
 
 // ---------- 정지 알림 (4.5절 멈추는 조건) ----------
 
-/** 알리는 정지 이유. 할 일이 없거나(idle·human) 한 바퀴만 돈 것(once·max-iterations), 시작하지 못한 것은 알리지 않는다 */
+/** 알리는 정지 이유. 할 일이 없거나(idle·human) 한 바퀴만 돈 것(once·max-iterations), 제작자가 판정 방식을 바꾼 것(local-review), 시작하지 못한 것은 알리지 않는다 */
 const STOP_NOTICE: Partial<Record<StopReason, string>> = {
   'time-limit': '실행 시간 상한(limits.runnerMaxHours)에 닿았다',
   'usage-limit':
     '사용량 한도나 환경 장애로 기다린 시간이 상한(limits.usageLimitMaxWaitMin)을 넘었다',
-  error: '오류가 연속으로 나서 멈췄다(runner 로그 runner.jsonl의 error 이벤트에 내용이 있다)',
+  error: '오류로 멈췄다(runner 로그 runner.jsonl의 error 이벤트에 내용이 있다)',
 };
 
 /**
@@ -2491,6 +2493,11 @@ ${marker}`,
 
 // ---------- 메인 루프 ----------
 
+/** 로컬 판정 방식(ci.reviewMode: local)에서 runner를 돌리지 않는 이유 */
+export const NO_LOCAL_RUN =
+  '로컬 판정 방식(ci.reviewMode: local)은 무인 실행을 지원하지 않는다. runner는 초안 해제 전에 로컬 판정과 증거 게시를 하지 않는다(ADR-0010)\n' +
+  '고치는 법: 대화 세션에서 step을 진행하고 pre-review와 pr-ready로 끝내라. 무인 실행이 필요하면 제작자에게 판정 방식을 ci로 바꿔 달라고 요청하라';
+
 export async function runRunner(o: RunnerOptions): Promise<StopReason> {
   const info = repoInfo(o.cwd);
   const main = repoInfo(info.mainRoot);
@@ -2552,6 +2559,20 @@ export async function runRunner(o: RunnerOptions): Promise<StopReason> {
         continue;
       }
       syncMain(ctx);
+      // 다른 PC가 판정 방식을 바꿨을 수 있다. 시작할 때 읽은 설정은 옛것이다
+      const mode = remoteReviewMode(main.mainRoot, cfg);
+      if (mode === null) {
+        const detail = '원격 기본 브랜치에서 판정 방식(ci.reviewMode)을 읽지 못했다';
+        warn(`runner를 멈춘다: ${detail}`);
+        event(ctx, 'error', { detail });
+        stop = 'error';
+        break;
+      }
+      if (mode === 'local') {
+        warn(`runner를 멈춘다: ${NO_LOCAL_RUN}`);
+        stop = 'local-review';
+        break;
+      }
       // 전달이 끝나지 않은 질문을 할 일을 고르기 전에 다시 본다(Issue #211)
       const unposted = retryQuestions(ctx);
       const env: NextEnv = { main: main.mainRoot, cfg, gh, worker: o.worker };

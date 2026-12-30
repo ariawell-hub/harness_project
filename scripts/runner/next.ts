@@ -338,7 +338,13 @@ function inspectPr(
     const behind = isBehind(worktree, remote, defaultBranch, pr.headSha);
     const stepCompleted = stepCompletedAt(worktree, pr.headSha, branch) ?? localCompleted;
     return {
-      prState: classifyPr({ pr, required, behind, stepCompleted }),
+      prState: classifyPr({
+        pr,
+        required,
+        behind,
+        stepCompleted,
+        local: env.cfg.ci.reviewMode === 'local',
+      }),
       required,
       prStepCompleted: stepCompleted,
     };
@@ -844,6 +850,10 @@ function pickFrom(env: NextEnv, locals: LocalPlan[]): Omit<Pick, 'locals'> {
             { kind: 'review', local: l, pr, phase: inPlanReview(l) ? 'plan' : 'code' },
             `PR #${pr.number}에 검증자의 수정 요청 또는 열린 차단 지적이 있다`,
           );
+        case 'draft':
+          // CI가 돌지 않으므로 오래된 CI 대기로 알리지 않는다. 기다리는 PR로만 센다
+          ci++;
+          break;
         case 'wait-ci':
         case 'infra-error': {
           const stall = waitOrStall(

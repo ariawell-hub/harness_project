@@ -8,6 +8,7 @@ import type { RepoInfo } from '../lib/git.ts';
 import { PLANS_DIR, parseBranch } from '../lib/plan.ts';
 import { globToRegExp, type Problem } from '../lib/util.ts';
 import { matchDbCommand } from './db-commands.ts';
+import { createsDraft, ghWords, ledgerFileRule, localReviewRules } from './evidence.ts';
 import {
   baseName,
   commandName,
@@ -58,6 +59,10 @@ export interface GuardContext {
   approvalPending?: (dir: string, branch: string | null) => number | null;
   /** 브랜치 계획의 위험도(low|normal|high). 모르면 null */
   planRisk?: (dir: string, branch: string | null) => string | null;
+  /** 로컬 판정 방식(`ci.reviewMode`가 `ci`가 아니다, ADR-0010)인가. 없으면 아니다 */
+  localReview?: () => boolean;
+  /** 리포의 원격(`github.remote`)이 있는 호스트. 모르면 null(증거 규칙이 막는 쪽으로 본다) */
+  remoteHost?: () => string | null;
   /** MCP 도구 규칙(`guard.mcp`). 없으면 기본값이다. 설정이 틀리면 던지고 훅이 막는다 */
   mcp?: () => McpGuardConfig;
 }
@@ -370,7 +375,7 @@ const SENSITIVE_API =
 
 function ghRules(c: SimpleCommand, cwd: string, ctx: GuardContext): Problem | null {
   const a = c.argv.slice(1);
-  const [g1, g2] = a;
+  const [g1, g2] = ghWords(a);
   const r20 = (what: string) =>
     v(
       'R20 제작자 권한',
@@ -403,7 +408,8 @@ function ghRules(c: SimpleCommand, cwd: string, ctx: GuardContext): Problem | nu
     let method = 'GET';
     let endpoint = '';
     let hasFields = false;
-    for (let i = 1; i < a.length; i++) {
+    for (let i = 0; i < a.length; i++) {
+      if (i === a.indexOf('api')) continue;
       const x = a[i];
       if (x === '-X' || x === '--method') {
         method = (a[i + 1] ?? 'GET').toUpperCase();
@@ -459,16 +465,21 @@ function ghRules(c: SimpleCommand, cwd: string, ctx: GuardContext): Problem | nu
       APPROVAL_DOC,
     );
   }
-  if (g1 === 'pr' && g2 === 'create' && ctx.planRisk) {
+  if (g1 === 'pr' && (g2 === 'create' || g2 === 'new') && !createsDraft(a)) {
+    if (ctx.localReview?.())
+      return v(
+        '승인 요청 순서',
+        '초안이 아닌 PR을 만들려 했다. 로컬 판정 방식에서는 준비가 끝난 뒤에만 초안을 해제한다(CI를 한 번만 돌린다)',
+        '`gh pr create --draft`로 올리고, 판정을 끝낸 뒤 `node scripts/harness.ts pr-ready`로 초안을 해제하라',
+        APPROVAL_DOC,
+      );
     let head: string | null = null;
-    let draft = false;
-    for (let i = 2; i < a.length; i++) {
+    for (let i = 0; i < a.length; i++) {
       const x = a[i];
       if (x === '--head' || x === '-H') head = a[++i] ?? null;
       else if (x.startsWith('--head=')) head = x.slice(7);
-      else if (x === '--draft' || x === '-d') draft = true;
     }
-    if (!draft && ctx.planRisk(cwd, head) === 'high') {
+    if (ctx.planRisk?.(cwd, head) === 'high') {
       return v(
         '승인 요청 순서',
         '위험도 높음 계획의 PR을 초안이 아닌 상태로 만들려 했다. 만들자마자 승인 요청이 된다',
@@ -857,8 +868,8 @@ function followUp(c: SimpleCommand): string | null {
   if (!c.argv.length) return null;
   const head = commandName(c.argv[0]);
   if (head === 'git' && gitSplit(c.argv).sub === 'push') return 'git push';
-  if (head === 'gh' && c.argv[1] === 'pr' && (c.argv[2] === 'create' || c.argv[2] === 'ready'))
-    return `gh pr ${c.argv[2]}`;
+  const [g1, g2] = head === 'gh' ? ghWords(c.argv.slice(1)) : [];
+  if (g1 === 'pr' && /^(create|new|ready)$/.test(g2 ?? '')) return `gh pr ${g2}`;
   return null;
 }
 
@@ -941,7 +952,8 @@ export function evaluateBash(
   const raw = rawRules(command);
   if (raw) return raw;
   let procedural: Problem | null = null;
-  for (const c of parseShell(command, dialect)) {
+  const commands = parseShell(command, dialect);
+  for (const c of commands) {
     // 분석기가 읽지 못한 명령은 통과시키지 않는다: 실행될 명령이 읽은 것과 다를 수 있다
     if (c.incomplete) {
       return v(
@@ -958,6 +970,14 @@ export function evaluateBash(
       secretRules(c, p, ctx) ??
       (head === 'git' ? gitRules(p, cwd, ctx) : null) ??
       (head === 'gh' ? ghRules(p, cwd, ctx) : null) ??
+      (ctx.localReview?.()
+        ? localReviewRules(c, {
+            command,
+            commands,
+            dialect,
+            remoteHost: () => ctx.remoteHost?.() ?? null,
+          })
+        : null) ??
       (c.argv.length ? dbRules(c, ctx, dbCommands) : null) ??
       (p.argv.length ? rmRule(p, cwd, ctx) : null) ??
       (p.argv.length ? externalRules(p) : null);
@@ -1024,6 +1044,8 @@ export function evaluateFile(
     );
   }
   if (kind === 'read') return null;
+  const ledger = ledgerFileRule(abs);
+  if (ledger && ctx.localReview?.()) return ledger;
   const cur = ctx.repo;
   if (!cur) return null;
   // 쓰기 대상이 같은 리포의 다른 worktree면 그 worktree 기준으로 판정한다(Issue #16).

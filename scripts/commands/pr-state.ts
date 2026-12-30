@@ -5,7 +5,7 @@ import path from 'node:path';
 import { isOutside } from '../ci/ledger.ts';
 import { worktreeOfBranch } from '../lib/approval.ts';
 import { loadConfig, type HarnessConfig } from '../lib/config.ts';
-import { gitTry, isBehind, repoInfo, showFile } from '../lib/git.ts';
+import { gitTry, isBehind, repoInfo, showFile, type RepoInfo } from '../lib/git.ts';
 import { getGitHub, type GitHubPort, type PullRequest } from '../lib/github.ts';
 import { findPlan, findPlanAt, parseBranch, parseDoc, parseIndex, readIndex } from '../lib/plan.ts';
 import { prOpenIn, turnLine } from '../lib/update-turn.ts';
@@ -126,6 +126,18 @@ export function gatesMissingLine(names: readonly string[], branch: string): stri
   return `- 게이트 상태 없음: 검증자의 판정은 났는데 ${names.join(', ')}의 상태가 이 head에 없다. 기다려도 오지 않는다(\`gates\` 실행이 취소됐거나 다른 head에 기록됐다). 고치는 법: \`gh run list --workflow gates --branch ${arg} --limit 5\`로 이 PR의 실행을 찾아 \`gh run rerun <실행 번호>\`로 다시 돌린다`;
 }
 
+/** PR의 상태를 볼 설정. 판정 방식은 CI처럼 이 트리가 아니라 메인 체크아웃의 설정으로 정한다(방식을 바꾸는 PR도 main의 방식으로 돈다) */
+export function verdictConfig(info: RepoInfo): HarnessConfig {
+  const cfg = loadConfig(info.root);
+  let reviewMode: HarnessConfig['ci']['reviewMode'] = 'ci';
+  try {
+    ({ reviewMode } = loadConfig(info.mainRoot).ci);
+  } catch {
+    // main에 하네스가 아직 없다(도입하는 PR)
+  }
+  return { ...cfg, ci: { ...cfg.ci, reviewMode } };
+}
+
 /** PR을 필수 체크 상태와 로컬 git의 뒤처짐으로 분류한다(`pr-state`와 `update-turn`이 함께 쓴다) */
 export function inspectVerdict(
   root: string,
@@ -142,7 +154,13 @@ export function inspectVerdict(
   const { remote, defaultBranch } = cfg.github;
   const behind = behindOf(root, remote, defaultBranch, pr.headSha);
   const stepCompleted = stepCompletedOf(root, pr.head, pr.headSha);
-  const verdict = classifyPr({ pr, required, behind: behind === true, stepCompleted });
+  const verdict = classifyPr({
+    pr,
+    required,
+    behind: behind === true,
+    stepCompleted,
+    local: cfg.ci.reviewMode === 'local',
+  });
   return { required, behind, stepCompleted, verdict };
 }
 
@@ -166,7 +184,7 @@ function logTurn(
 
 export function prState(cwd: string, prNumber: number | null): number {
   const info = repoInfo(cwd);
-  const cfg = loadConfig(info.root);
+  const cfg = verdictConfig(info);
   const gh = getGitHub(info.root);
   let pr: PullRequest | null;
   if (prNumber === null) pr = info.branch ? gh.findPRByBranch(info.branch) : null;
@@ -191,10 +209,13 @@ export function prState(cwd: string, prNumber: number | null): number {
     return 0;
   }
   const { required, behind, stepCompleted, verdict } = inspectVerdict(info.root, cfg, gh, pr);
+  // 로컬 판정 방식의 초안에서는 CI가 돌지 않는다(ADR-0010)
+  const idle = cfg.ci.reviewMode === 'local' && pr.isDraft;
   for (const r of required) {
-    log(`- ${r.context} [${r.source}]: ${r.state}${r.description ? ` — ${r.description}` : ''}`);
+    const note = idle && r.state === 'missing' ? '준비 전이라 돌지 않는다' : r.description;
+    log(`- ${r.context} [${r.source}]: ${r.state}${note ? ` — ${note}` : ''}`);
   }
-  const noGates = gatesMissing(required);
+  const noGates = idle ? [] : gatesMissing(required);
   if (noGates.length) log(gatesMissingLine(noGates, pr.head));
   logLongOpen(gh, cfg, pr.number);
   logTurn(info.root, cfg, gh, pr, verdict);

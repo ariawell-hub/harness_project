@@ -1,7 +1,7 @@
 // PR 상태 판정(10.3절 "체크 요약 API는 출처를 보지 않는다"). 계획 20261115-runner-pr-flow step0.
 // 필수 체크는 설정의 context마다 기대 출처가 쓴 가장 최근 결과로 본다. 흉내 체크는 없는 것으로 본다.
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { applyVerdict, emptyLedger, renderLedger, type Ledger } from '../ci/ledger.ts';
@@ -20,6 +20,7 @@ import {
   type PullRequest,
 } from '../lib/github.ts';
 import { acquireTurn, releaseTurn } from '../lib/update-turn.ts';
+import { pickNext, writePrWait } from '../runner/next.ts';
 import {
   classifyPr,
   describeVerdict,
@@ -106,13 +107,19 @@ const PR: PullRequest = {
 
 function classify(
   over: Record<string, CommitCheck['state'] | null> = {},
-  o: { pr?: Partial<PullRequest>; behind?: boolean; stepCompleted?: boolean } = {},
+  o: {
+    pr?: Partial<PullRequest>;
+    behind?: boolean;
+    stepCompleted?: boolean;
+    local?: boolean;
+  } = {},
 ) {
   return classifyPr({
     pr: { ...PR, ...o.pr },
     required: requiredStates(green(over), CI),
     behind: o.behind ?? false,
     stepCompleted: o.stepCompleted ?? true,
+    local: o.local,
   });
 }
 
@@ -186,6 +193,23 @@ test('classifyPr 4: 진행 중이거나 아직 없는 필수 체크가 있으면
   const none = classify({ 'harness-guard': 'failure', 'review-ledger': null });
   assert.deepEqual(none.kind === 'wait-ci' ? none.waiting : [], ['review-ledger']);
   assert.equal(classify({ check: 'pending' }).kind, 'wait-ci');
+});
+
+test('classifyPr: 로컬 판정 방식의 초안은 빠진 필수 체크를 기다리지 않고 draft다. 준비된 PR과 ci 방식은 그대로다', () => {
+  const none = Object.fromEntries(REQUIRED.map((r) => [r.context, null]));
+  const draft = { pr: { isDraft: true }, local: true };
+  assert.equal(classify(none, draft).kind, 'draft');
+  assert.equal(classify({ 'review-ledger': null }, draft).kind, 'draft');
+  // 이 head에서 이미 돈 것은 지금처럼 본다(준비했다가 초안으로 되돌린 PR)
+  assert.equal(classify({ ...none, check: 'pending' }, draft).kind, 'wait-ci');
+  assert.equal(classify({ ...none, check: 'failure' }, draft).kind, 'fix');
+  assert.equal(classify({}, draft).kind, 'ready');
+  assert.equal(
+    classify(none, { ...draft, pr: { isDraft: true, mergeState: 'DIRTY' } }).kind,
+    'conflict',
+  );
+  assert.equal(classify(none, { local: true }).kind, 'wait-ci');
+  assert.equal(classify(none, { pr: { isDraft: true } }).kind, 'wait-ci');
 });
 
 test('classifyPr 5: step이 끝나지 않은 PR(계획 검증 중)은 plan-gate·risk-gate 실패와 뒤처짐을 보지 않는다', () => {
@@ -907,5 +931,76 @@ test('pr-state 명령: round-main.txt의 파일에 원래 등급(P1)으로 낸 �
     assert.ok(!r.stdout.includes('main에서 온 결함'), r.stdout);
   } finally {
     fx.cleanup();
+  }
+});
+
+test('pr-state 명령: 로컬 판정 방식의 초안은 빠진 체크를 준비 전이라 돌지 않는다고 알리고, 오래 기다렸다고 보고하지 않는다', async () => {
+  const run = async (reviewMode: string, isDraft: boolean, tree = reviewMode, first = false) => {
+    const { fx, state, t, head, gh, pr } = await fixtureWithPR({
+      ci: { requiredChecks: REQUIRED, recorderBot: BOT, reviewMode },
+    });
+    const prev = process.env.HARNESS_FAKE_GH;
+    try {
+      gh.setDraft(pr.number, isDraft);
+      const file = path.join(t.worktree, 'harness.config.json');
+      const cfg = JSON.parse(readFileSync(file, 'utf8'));
+      write(
+        t.worktree,
+        'harness.config.json',
+        JSON.stringify({ ...cfg, ci: { ...cfg.ci, reviewMode: tree } }),
+      );
+      // 검증자의 판정은 났는데 나머지 게이트가 없다
+      for (const context of ['plan-gate', 'review/claude', 'review/codex', 'review-ledger'])
+        gh.setCheck(head, { context, state: 'success', creator: BOT });
+      const config = path.join(fx.root, 'harness.config.json');
+      const saved = readFileSync(config, 'utf8');
+      if (first) rmSync(config);
+      const r = cli(['pr-state'], t.worktree, state);
+      writeFileSync(config, saved);
+      assert.equal(r.code, 0, r.stderr);
+      // 이 head를 이틀째 기다린 것으로 만든다(기본 ciStallHours 24)
+      const since = new Date(Date.now() - 48 * 3_600_000).toISOString();
+      writePrWait(t.worktree, { head, since, reported: false });
+      process.env.HARNESS_FAKE_GH = state;
+      const pick = pickNext({
+        main: fx.root,
+        cfg: loadConfig(fx.root),
+        gh: new FakeGitHub(state),
+        worker: 'runner-1',
+      });
+      return { out: r.stdout, next: pick.task.kind };
+    } finally {
+      if (prev === undefined) delete process.env.HARNESS_FAKE_GH;
+      else process.env.HARNESS_FAKE_GH = prev;
+      fx.cleanup();
+    }
+  };
+  const draft = await run('local', true);
+  for (const c of [REQUIRED[0], ...REQUIRED.slice(2, 5)])
+    assert.ok(
+      draft.out.includes(`- ${c.context} [${c.source}]: missing — 준비 전이라 돌지 않는다`),
+      draft.out,
+    );
+  assert.match(draft.out, /^- plan-gate \[recorder\]: success$/m);
+  assert.doesNotMatch(draft.out, /게이트 상태 없음/);
+  assert.match(draft.out, /분류: draft \(.*pr-ready/);
+  assert.notEqual(draft.next, 'report-stall');
+  // 방식을 바꾸는 PR도 main의 방식으로 돈다: 이 트리의 설정은 보지 않는다
+  // 첫 줄에는 head의 sha가 있다
+  const states = (out: string) => out.split('\n').slice(1);
+  assert.deepEqual(states((await run('local', true, 'ci')).out), states(draft.out));
+  // main에 하네스가 아직 없으면(도입하는 PR) ci로 본다
+  const first = await run('ci', true, 'local', true);
+  assert.match(first.out, /분류: wait-ci/);
+  for (const [mode, isDraft, tree] of [
+    ['local', false],
+    ['ci', true],
+    ['ci', true, 'local'],
+  ] as const) {
+    const same = await run(mode, isDraft, tree);
+    assert.doesNotMatch(same.out, /준비 전/);
+    assert.match(same.out, /게이트 상태 없음/);
+    assert.match(same.out, /분류: wait-ci/);
+    assert.equal(same.next, 'report-stall');
   }
 });

@@ -637,6 +637,8 @@ test('settleTurn: 차례를 쥔 내 PR이 갱신할 상태가 아니면 풀고, 
       [{ kind: 'behind' }, kept],
       [{ kind: 'wait-ci', waiting: ['check'] }, kept],
       [{ kind: 'ready' }, kept],
+      // 로컬 판정 방식에서 갱신하려고 초안으로 되돌렸다
+      [{ kind: 'draft' }, kept],
       [{ kind: 'approval' }, freed],
       [{ kind: 'infra-error', failing: [] }, freed],
       [{ kind: 'review' }, freed],

@@ -2,7 +2,7 @@
 //   update-turn           : 이 브랜치의 PR이 갱신할 때(behind)면 차례를 잡는다. 아니면 이유를 알리고 1
 //   update-turn --release : 이 PR이 쥔 차례를 푼다
 //   update-turn --status  : 지금 차례만 보여 준다(원격을 바꾸지 않는다)
-import { loadConfig, type HarnessConfig } from '../lib/config.ts';
+import type { HarnessConfig } from '../lib/config.ts';
 import { gitTry, repoInfo, revParse, type RepoInfo } from '../lib/git.ts';
 import { getGitHub, type GitHubPort, type PullRequest } from '../lib/github.ts';
 import {
@@ -15,7 +15,7 @@ import {
 } from '../lib/update-turn.ts';
 import { log } from '../lib/util.ts';
 import { describeVerdict } from '../runner/pr-state.ts';
-import { inspectVerdict } from './pr-state.ts';
+import { inspectVerdict, verdictConfig } from './pr-state.ts';
 
 interface Ctx {
   info: RepoInfo;
@@ -132,7 +132,7 @@ export function updateTurn(
   if (info.isMainCheckout || !info.branch)
     return refuse('작업 worktree 안에서 실행하라(main 체크아웃에서는 갱신하지 않는다)');
   const gh = o.github ?? getGitHub(info.root);
-  const x: Ctx = { info, cfg: loadConfig(info.root), gh, worker: o.worker };
+  const x: Ctx = { info, cfg: verdictConfig(info), gh, worker: o.worker };
   if (o.status) return status(x);
   return o.release ? release(x) : take(x);
 }
