@@ -67,6 +67,7 @@ import {
 } from './ci/record.ts';
 import { parseReproResults, reproOutputValue, reproResultsData, runRepro } from './ci/repro.ts';
 import { targetCheckOf } from './ci/revert-evidence.ts';
+import { sameTree } from './ci/same-tree.ts';
 import { decodeSelfTest } from './ci/selftest-result.ts';
 import {
   encodeRoundChanged,
@@ -157,7 +158,7 @@ CI(gates 워크플로, 10.4절):
                                            PR 번호를 주면 plan-gate가 원장의 계획 승인을 읽는다(G1, 읽기 토큰은 GH_TOKEN)
                                            브랜치가 revert/<SHA>면 그 커밋의 main check 결론을 읽어 revert-check를 판정한다
                                            (10.3절. GITHUB_REPOSITORY, GH_TOKEN의 checks: read)
-                                           GITHUB_OUTPUT이 있으면 selftest=<true|false>를 쓴다(보호 경로를 바꿨는가)
+                                           GITHUB_OUTPUT이 있으면 selftest=<true|false>를 쓴다(설명 문서가 아닌 보호 경로를 바꿨는가)
   record-status --results <파일> --head-sha <sha> --repo-slug <owner/name> --target-url <url> [--config-root <dir>]
         [--selftest-needed <true|false>]
                                            결과 검사 뒤 커밋 상태 기록(기록 job, 토큰은 GH_TOKEN)
@@ -185,13 +186,15 @@ CI(gates 워크플로, 10.4절):
   review-prompt --base-dir <base> --files <a.md,b.md> --out <파일> [--prompt-base <sha>] [--mode <plan|code>]
                                            검증 프롬프트를 이어 붙인다. 프롬프트 버전이 있으면 그 커밋의 파일을 쓴다(10.2절 (2))
                                            mode가 plan이면 계획 검증 프롬프트(prompt-plan.md)를 첫 파일 뒤에 붙인다
+  same-tree                                main push에서 전체 check를 생략해도 되는지(같은 트리를 PR의 check가 test까지 통과했는가)
+                                           $GITHUB_OUTPUT에 skip=<true|false>를 쓴다. 확인하지 못하면 false다(읽기만)
   revert-plan --event <이벤트 JSON>        main check 실패(workflow_run) 뒤 할 일을 정해 $GITHUB_OUTPUT에 action·data를 쓴다(읽기만, 10.3절)
   revert-act --data <base64 JSON> --run-url <url>
                                            정한 일을 한다: 실패한 job 재실행 | revert/<SHA> PR·자동 병합·Issue 재오픈 | 에스컬레이션
                                            (revert environment의 봇 토큰은 GH_TOKEN. main에 직접 push하지 않는다)
   ledger-ci-failure --config-root <base> --pr-number <N> --head-sha <sha> --repo-slug <owner/name> --run-url <url> --prompt-base <sha>
                                            check 실패를 지적 원장에 남긴다(토큰은 LEDGER_TOKEN)
-  claude-scan --log <stream-json> --pr <pr 폴더> --out <verdict.json>
+  claude-scan --log <stream-json> --pr <pr 폴더> --model <요청한 모델> --out <verdict.json>
                                            Claude 실행 기록 유출 검사. 문제가 없을 때만 판정을 쓴다(비밀은 SCAN_SECRETS)
   codex-auth restore --home <CODEX_HOME>   시크릿(CODEX_AUTH_JSON) → auth.json(0600). 값은 출력하지 않는다
   codex-auth snapshot --auth <auth.json> --out <파일> | diff --snap <파일> --auth <auth.json>
@@ -360,6 +363,7 @@ const OPTIONS: Record<string, { type: OptionKind }> = {
   'repo-slug': { type: 'string' },
   'target-url': { type: 'string' },
   mode: { type: 'string' },
+  model: { type: 'string' },
   issue: { type: 'string' },
   slug: { type: 'string' },
   type: { type: 'string' },
@@ -936,15 +940,17 @@ async function main(argv: string[]): Promise<number> {
     case 'claude-scan': {
       const logFile = str('log');
       const prDir = str('pr');
+      const model = str('model');
       const out = str('out');
-      if (!logFile || !prDir || !out) {
-        process.stderr.write('claude-scan: --log, --pr, --out이 필요하다\n');
+      if (!logFile || !prDir || !model || !out) {
+        process.stderr.write('claude-scan: --log, --pr, --model, --out이 필요하다\n');
         return 2;
       }
       const r = scanClaudeRun({
         log: existsSync(logFile) ? readFileSync(logFile, 'utf8') : '',
         prDir,
         secrets: (process.env.SCAN_SECRETS ?? '').split('\n').filter(Boolean),
+        model,
       });
       for (const l of r.report) log(`claude-scan: ${l}`);
       if (!r.ok) {
@@ -1105,6 +1111,23 @@ async function main(argv: string[]): Promise<number> {
         `skip=false\nnumber=${r.number}\nhead_sha=${r.headSha}\nhead_ref=${r.headRef}\nbase_sha=${r.baseSha}\n`,
       );
       log(`ci-pr: PR #${r.number} head ${r.headSha.slice(0, 12)}`);
+      return 0;
+    }
+    case 'same-tree': {
+      const output = process.env.GITHUB_OUTPUT;
+      if (!output) {
+        process.stderr.write('same-tree: 환경 변수 GITHUB_OUTPUT이 필요하다\n');
+        return 2;
+      }
+      const { root } = repoInfo(cwd);
+      const r = await sameTree({
+        root,
+        cfg: loadConfig(root),
+        repo: process.env.GITHUB_REPOSITORY ?? '',
+        api: githubGet(process.env.GH_TOKEN ?? '', process.env.GITHUB_API_URL),
+      });
+      appendFileSync(output, `skip=${r.same}\n`);
+      log(`same-tree: 전체 check를 ${r.same ? '생략한다' : '돌린다'} — ${r.reason}`);
       return 0;
     }
     case 'revert-plan': {

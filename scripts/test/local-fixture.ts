@@ -124,7 +124,7 @@ export function localRepo(
 /** top 등급의 리뷰 모델 */
 const MODEL: Record<Reviewer, Pick<LocalReview, 'model' | 'effort'>> = {
   claude: { model: 'claude-opus-5-6', effort: 'xhigh' },
-  codex: { model: 'gpt-6.3-astra', effort: 'high' },
+  codex: { model: 'gpt-6.2-sol', effort: 'xhigh' },
 };
 
 export function review(

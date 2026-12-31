@@ -252,7 +252,7 @@ test('review-plan: 제작자의 유효한 승인이 있으면 판정 job에 넘�
   const { level, claude_model, claude_effort, codex_model, codex_effort } = r.outputs;
   assert.deepEqual(
     [level, claude_model, claude_effort, codex_model, codex_effort],
-    ['top', 'claude-opus-5-6', 'xhigh', 'gpt-6.3-astra', 'high'],
+    ['top', 'claude-opus-5-6', 'xhigh', 'gpt-6.2-sol', 'xhigh'],
   );
   assert.match(r.out, /review-plan: 등급을 모르는 작성 모델\(top으로 본다\): unknown\/unknown/);
   // 검증자가 읽는 입력 파일에도 같다

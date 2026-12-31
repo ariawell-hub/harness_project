@@ -44,7 +44,7 @@ function prDir(): string {
 }
 function scan(events: unknown[], pr = prDir()) {
   const log = events.map((e) => JSON.stringify(e)).join('\n') + '\n';
-  return scanClaudeRun({ log, prDir: pr, secrets: [TOKEN] });
+  return scanClaudeRun({ log, prDir: pr, secrets: [TOKEN], model: 'test-model' });
 }
 const reason = (r: ReturnType<typeof scan>) => (r.ok ? '' : r.reason);
 
@@ -188,9 +188,33 @@ test('판정 없음·형식 오류·빈 기록은 실패', () => {
   const bad = scan([init, result({ structured_output: { ...okVerdict, verdict: 'merge' } })]);
   assert.equal(bad.ok, false);
   assert.match(reason(bad), /형식/);
-  assert.equal(scanClaudeRun({ log: '', prDir: prDir(), secrets: [] }).ok, false);
+  assert.equal(scanClaudeRun({ log: '', prDir: prDir(), secrets: [], model: 'm' }).ok, false);
   // init 이벤트가 없으면 세션에 실린 도구를 확인할 수 없다
   assert.equal(scan([result()]).ok, false);
+});
+
+test('요청한 모델이 아닌 모델이 세션이나 응답에 있으면 판정을 내지 않는다', () => {
+  const reply = (model: string) => ({ type: 'assistant', message: { model, content: [] } });
+  assert.ok(scan([init, reply('test-model'), result()]).ok);
+  for (const events of [
+    [{ ...init, model: 'other-model' }, result()],
+    [init, reply('test-model'), reply('other-model'), result()],
+    [{ ...init, model: undefined }, result()],
+  ])
+    assert.match(reason(scan(events)), /요청한 모델\(test-model\)과 다르다/);
+  // 모델 자리에 JSON 이스케이프로 숨긴 비밀 조각이 있어도 돌려주는 값에 나오지 않는다
+  const part = TOKEN.slice(0, 20);
+  const hidden = [...part]
+    .map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+    .join('');
+  const log = [init, reply('HIDDEN'), result()]
+    .map((e) => JSON.stringify(e))
+    .join('\n')
+    .replace('HIDDEN', () => hidden);
+  assert.ok(!log.includes(part) && JSON.parse(log.split('\n')[1]).message.model === part);
+  const r = scanClaudeRun({ log, prDir: prDir(), secrets: [TOKEN], model: 'test-model' });
+  assert.equal(r.ok, false);
+  assert.ok(!JSON.stringify(r).includes(part));
 });
 
 test('구조화 출력이 없으면 result 문자열을 JSON으로 읽는다', () => {

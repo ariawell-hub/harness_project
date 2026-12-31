@@ -637,7 +637,8 @@ test('knownNamesFrom: 이 리포의 워크플로 파일에서 이름을 읽는�
     .filter((f) => /\.ya?ml$/.test(f))
     .map((name) => ({ name, text: readFileSync(path.join(dir, name), 'utf8') }));
   const known = knownNamesFrom(files);
-  assert.deepEqual([...(known.get('check') ?? [])], ['check']);
+  // check job의 `name`은 식이다(ADR-0010). 식의 글자는 이름이 아니다
+  assert.deepEqual([...(known.get('check') ?? [])], ['same-tree', 'check']);
   assert.deepEqual([...(known.get('gates') ?? [])].sort(), ['evaluate', 'record', 'selftest']);
   assert.ok(known.get('judge-codex')?.has('judge'));
   assert.ok(!known.has('check.yml'));

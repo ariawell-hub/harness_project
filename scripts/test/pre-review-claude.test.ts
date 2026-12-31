@@ -41,11 +41,14 @@ test('claudeJudgeArgs: judge-claude.yml 판정 단계의 claude 플래그와 같
   const text = block
     .map((l) => l.trim().replace(/\\$/, ''))
     .join(' ')
-    .replace(/"\$\(cat [^)]*\)"/g, () => (n++ === 0 ? '<PROMPT>' : '<SCHEMA>'));
+    .replace(/"\$\(cat [^)]*\)"/g, () => (n++ === 0 ? '<PROMPT>' : '<SCHEMA>'))
+    // 모델과 추론 강도는 plan job이 정한 값을 환경 변수로 받는다
+    .replace('"$MODEL"', '<MODEL>')
+    .replace('"$EFFORT"', 'xhigh');
   const tokens = text.split(/\s+/).filter(Boolean);
   assert.deepEqual(
     tokens.slice(tokens.indexOf('claude') + 1, tokens.indexOf('>')),
-    claudeJudgeArgs('<PROMPT>', '<SCHEMA>'),
+    claudeJudgeArgs('<PROMPT>', '<SCHEMA>', { model: '<MODEL>', effort: 'xhigh' }),
   );
 });
 

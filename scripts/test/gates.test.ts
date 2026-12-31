@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
-import { runGates } from '../ci/gates.ts';
+import { runGates, selfTestNeeded } from '../ci/gates.ts';
 import { LOCAL_CONTEXTS, RECORDED_CONTEXTS } from '../ci/results.ts';
 import { cacheKey, CHECK_STEPS, runCheck } from '../commands/check.ts';
 import { loadConfig } from '../lib/config.ts';
@@ -11,7 +11,7 @@ import { docLint } from '../gates/doc-lint.ts';
 import { planGate } from '../gates/plan-gate.ts';
 import { revertCheck } from '../gates/revert-check.ts';
 import { gitignoreProblems } from '../gates/secret-scan.ts';
-import { commitAll, fixtureConfig, gitInit, sh, tmp, write } from './helpers.ts';
+import { HARNESS_ROOT, commitAll, fixtureConfig, gitInit, sh, tmp, write } from './helpers.ts';
 import { BRANCH, comments, evidence, localRepo } from './local-fixture.ts';
 
 function repo(): string {
@@ -430,6 +430,48 @@ test('check(test-effect): 단언 실패가 아닌 이유로 실패한 테스트 
 });
 
 // ---------- 판정 방식(ci.reviewMode, ADR-0010) ----------
+
+// ADR-0010, 계획 20261228-local-first-review step4 3절
+test('selfTestNeeded: 바뀐 보호 경로가 모두 설명 문서이면 false이고, 하나라도 다른 보호 경로이면 true다', () => {
+  const root = repo();
+  // 이 리포의 실제 보호 경로로 본다
+  const { protectedPaths } = loadConfig(HARNESS_ROOT);
+  const cfg = { ...loadConfig(root), protectedPaths };
+  const needed = (files: string[]) => {
+    const base = sh('git', ['rev-parse', 'HEAD'], root);
+    for (const f of files) write(root, f, `${files.join()} ${base}\n`);
+    commitAll(root, 'change');
+    return selfTestNeeded({ root, base, cfg });
+  };
+  const docs = [
+    'docs/harness/workflow.md',
+    'docs/harness/changes/20261230-x.md',
+    'ARCHITECTURE.md',
+    'docs/SECURITY.md',
+    'docs/core-beliefs.md',
+  ];
+  // 하나라도 설명 문서로 보지 않으면 true가 된다. 보호 경로가 아닌 파일은 세지 않는다
+  assert.equal(needed([...docs, 'src/a.ts']), false);
+  for (const f of [
+    'docs/exec-plans/TEMPLATE.md',
+    'AGENTS.md',
+    'CLAUDE.md',
+    '.claude/skills/new-task/SKILL.md',
+    '.agents/skills/new-task/SKILL.md',
+    'scripts/cross-review/prompt.md',
+    'scripts/x.ts',
+    'docs/harness/notes.json',
+    'harness.config.json',
+    '.github/workflows/check.yml',
+  ])
+    assert.equal(needed([...docs, f]), true, f);
+  // 보호 경로 밖으로 옮긴 파일은 옛 경로로 센다. 판단하지 못하면 true다
+  const base = sh('git', ['rev-parse', 'HEAD'], root);
+  sh('git', ['mv', 'scripts/x.ts', 'src/x.ts'], root);
+  commitAll(root, 'move');
+  assert.equal(selfTestNeeded({ root, base, cfg }), true);
+  assert.equal(selfTestNeeded({ root, base: 'f'.repeat(40), cfg }), true);
+});
 
 test('runGates: main의 설정이 local일 때만 결과에 review/*와 review-ledger가 있다. PR 트리의 설정은 보지 않는다', async () => {
   // PR 트리와 main의 설정이 서로 반대다

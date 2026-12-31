@@ -17,14 +17,14 @@ interface RawRun {
 }
 
 /**
- * 대상 커밋의 `check` 결론. 이름이 `check`이고 Actions App이 만든 run 가운데 가장 최근 것을 본다.
- * failure·timed_out은 'failure', success는 'success', 없거나 진행 중·취소·그 밖은 'none', 조회 실패는 null
+ * 그 커밋의 `check` run: 이름이 `check`이고 Actions App이 만든 것 가운데 가장 최근 것. 없으면 undefined, 조회 실패는 null.
+ * 건너뛴 job은 이름이 다르다(check.yml의 `check (생략)`)
  */
-export async function targetCheckOf(
+export async function latestCheckOf(
   api: (path: string) => Promise<unknown>,
   repo: string,
   sha: string,
-): Promise<TargetCheck> {
+): Promise<RawRun | undefined | null> {
   if (!SHA_RE.test(sha) || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return null;
   let raw: unknown;
   try {
@@ -39,13 +39,28 @@ export async function targetCheckOf(
   const mine = (runs as RawRun[]).filter(
     (r) => r?.name === CHECK_NAME && r.app?.id === ACTIONS_APP_ID,
   );
-  if (!mine.length) return 'none';
-  const key = (r: RawRun) => [String(r.started_at ?? ''), Number(r.id) || 0] as const;
-  const latest = mine.reduce((a, b) => {
+  if (!mine.length) return undefined;
+  // 시작 시각이 없는 run은 아직 줄 서 있는 것이라 가장 최근으로 본다. 앞선 성공을 지금 결과로 읽지 않는다
+  const key = (r: RawRun) => [String(r.started_at ?? '9999'), Number(r.id) || 0] as const;
+  return mine.reduce((a, b) => {
     const [at, ai] = key(a);
     const [bt, bi] = key(b);
     return bt > at || (bt === at && bi > ai) ? b : a;
   });
+}
+
+/**
+ * 대상 커밋의 `check` 결론. failure·timed_out은 'failure', success는 'success', 없거나 진행 중·취소·생략·그 밖은 'none',
+ * 조회 실패는 null
+ */
+export async function targetCheckOf(
+  api: (path: string) => Promise<unknown>,
+  repo: string,
+  sha: string,
+): Promise<TargetCheck> {
+  const latest = await latestCheckOf(api, repo, sha);
+  if (latest === null) return null;
+  if (!latest) return 'none';
   if (latest.status !== 'completed') return 'none';
   if (latest.conclusion === 'failure' || latest.conclusion === 'timed_out') return 'failure';
   return latest.conclusion === 'success' ? 'success' : 'none';

@@ -41,7 +41,7 @@ test('reviewLevel: ADR-0010 등급표의 각 줄', () => {
     [
       'top',
       'claude-opus-5-6/xhigh',
-      'gpt-6.3-astra/high',
+      'gpt-6.2-sol/xhigh',
       [
         'claude-opus-5-6/xhigh',
         'claude-fable-5-2/high',

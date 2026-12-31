@@ -10,6 +10,7 @@ import type { HarnessConfig } from '../lib/config.ts';
 import { runSync, tail } from '../lib/exec.ts';
 import {
   defaultBase,
+  git,
   gitTry,
   harnessStateDir,
   worktreeTreeHash,
@@ -60,7 +61,7 @@ export interface CheckOptions {
   quiet?: boolean;
   /** 실패 기록을 남기지 않는다(테스트용) */
   noRecord?: boolean;
-  /** test 건너뛰기 판정이 읽는 환경 변수(GITHUB_REF). 기본은 process.env(테스트용) */
+  /** test 건너뛰기 판정과 CI 표시가 읽는 환경 변수(GITHUB_REF, GITHUB_ACTIONS). 기본은 process.env(테스트용) */
   env?: NodeJS.ProcessEnv;
 }
 
@@ -159,6 +160,11 @@ export function testSkip(
 function problemsText(list: Problem[]): string {
   return list.map(formatProblem).join('\n');
 }
+
+/** CI의 check가 남기는 알림(check run annotation)의 제목과 내용: 이 트리에서 test까지 돌려 통과했다. same-tree가 읽는다 */
+export const TESTED_TITLE = 'harness-check';
+export const testedMark = (tree: string, base: string | null): string =>
+  `tree=${tree} base=${base} test=ran`;
 
 export async function runCheck(
   info: RepoInfo,
@@ -309,5 +315,10 @@ export async function runCheck(
   }
   if (!opts.quiet)
     process.stdout.write(ok ? 'check: 통과\n' : 'check: 실패 — 위 항목의 고치는 법을 따르라\n');
+  const tested = ok && results.some((r) => r.name === 'test' && !r.skipped);
+  if (tested && opts.ci && (opts.env ?? process.env).GITHUB_ACTIONS === 'true')
+    process.stdout.write(
+      `::notice title=${TESTED_TITLE}::${testedMark(git(['rev-parse', 'HEAD^{tree}'], root), base)}\n`,
+    );
   return result;
 }
