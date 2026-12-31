@@ -63,7 +63,10 @@ function exec(args: (dir: string) => string[], githubOutput: boolean): Run {
   };
 }
 
-function claude(verdict: unknown, o: { githubOutput?: boolean; broken?: boolean } = {}): Run {
+function claude(
+  verdict: unknown,
+  o: { githubOutput?: boolean; broken?: boolean; model?: string[] } = {},
+): Run {
   return exec((dir) => {
     const pr = path.join(dir, 'pr');
     mkdirSync(path.join(pr, 'src'), { recursive: true });
@@ -91,7 +94,7 @@ function claude(verdict: unknown, o: { githubOutput?: boolean; broken?: boolean 
       log,
       (o.broken ? events.slice(0, 1) : events).map((e) => JSON.stringify(e)).join('\n') + '\n',
     );
-    return ['claude-scan', '--log', log, '--pr', pr];
+    return ['claude-scan', '--log', log, '--pr', pr, ...(o.model ?? ['--model', 'test-model'])];
   }, o.githubOutput ?? true);
 }
 
@@ -115,6 +118,19 @@ function codex(verdict: unknown, o: { githubOutput?: boolean; broken?: boolean }
 }
 
 const reproLines = (r: Run) => (r.output ?? []).filter((l) => l.startsWith('repro'));
+
+test('claude-scan: 요청한 모델을 받지 못했거나 실행 기록의 모델이 다르면 판정을 내지 않는다', () => {
+  for (const [model, code] of [
+    [[], 2],
+    [['--model', ''], 2],
+    [['--model', 'other-model'], 1],
+  ] as const) {
+    const r = claude(withRepro, { model: [...model] });
+    assert.equal(r.code, code, model.join(' '));
+    assert.equal(r.verdictFile, false);
+    assert.deepEqual(reproLines(r), []);
+  }
+});
 
 for (const [name, scan] of [
   ['claude-scan', claude],

@@ -287,8 +287,9 @@ test('recordStatuses: repo·sha 형식이 틀리면 아무것도 쓰지 않고 �
 // 1코어 러너, 없거나 다른 값이면 ubuntu-latest다. 변수 값을 그대로 러너로 쓰지 않아 두 GitHub 호스팅 러너 밖은 고를 수 없다
 const SHORT_JOB_RUNNER =
   "${{ vars.SHORT_JOB_RUNNER == 'ubuntu-slim' && 'ubuntu-slim' || 'ubuntu-latest' }}";
-// 스위치로 고르는 job. main의 정의로 돌아 병합 전에 확인할 수 없어 변수로 켜고 끈다(review-trigger는 PR 쪽 정의지만 같이 켠다)
+// 스위치로 고르는 job. main의 정의로 돌아 병합 전에 확인할 수 없어 변수로 켜고 끈다(review-trigger와 same-tree는 PR 쪽 정의지만 같이 켠다)
 const SHORT_JOBS = [
+  'check/same-tree',
   'gates/evaluate',
   'gates/record',
   'judge-claude/plan',
@@ -303,14 +304,20 @@ const SHORT_JOBS = [
   'judge-codex/record',
   'review-trigger/trigger',
 ];
+// 로컬 판정 방식의 job 조건에서 리포 변수 REVIEW_MODE를 보는 줄(ADR-0010 결정 1). check.yml의 줄은 아래에서 따로 본다
+const REVIEW_MODE_LINES = [
+  "      vars.REVIEW_MODE != 'local' &&", // 두 판정 워크플로의 plan·failed
+  "      (vars.REVIEW_MODE != 'local' || !github.event.pull_request.draft) ||", // gates의 evaluate
+  "    if: vars.REVIEW_MODE != 'local' || !github.event.pull_request.draft", // review-trigger
+];
 /**
- * 비밀이 없는 job에 `vars.`가 없다는 단언에서 스위치 줄 하나만 뺀다. 그 변수는 GitHub이 러너를 고를 때만 읽고
- * job의 단계에는 넘어가지 않는다. 글자 그대로 같은 줄(앞 공백 4칸, 줄 전체)만 빼고 다른 줄은 그대로 둔다
+ * 비밀이 없는 job에 `vars.`가 없다는 단언에서 러너 스위치 줄과 REVIEW_MODE 조건 줄만 뺀다. 그 변수는 GitHub이 러너를 고르고
+ * job을 돌릴지 정할 때만 읽고 job의 단계에는 넘어가지 않는다. 글자 그대로 같은 줄(앞 공백, 줄 전체)만 빼고 다른 줄은 그대로 둔다
  */
 const withoutSwitch = (text: string) =>
   text
     .split('\n')
-    .filter((l) => l !== `    runs-on: ${SHORT_JOB_RUNNER}`)
+    .filter((l) => l !== `    runs-on: ${SHORT_JOB_RUNNER}` && !REVIEW_MODE_LINES.includes(l))
     .join('\n');
 
 test('withoutSwitch: 스위치 줄 하나만 빼고 다른 vars. 줄은 남긴다', () => {
@@ -325,6 +332,8 @@ test('withoutSwitch: 스위치 줄 하나만 빼고 다른 vars. 줄은 남긴�
     "    runs-on: ${{ vars.OTHER_RUNNER == 'ubuntu-slim' && 'ubuntu-slim' || 'ubuntu-latest' }}", // 변수가 다르다
     '    runs-on: ${{ vars.SHORT_JOB_RUNNER }}', // 값을 그대로 쓴다
     '          RUNNER: ${{ vars.SHORT_JOB_RUNNER }}', // 단계의 환경 변수
+    '          MODE: ${{ vars.REVIEW_MODE }}', // 단계의 환경 변수
+    "        if: vars.REVIEW_MODE != 'local' || !github.event.pull_request.draft", // 단계의 조건
   ];
   for (const line of kept) {
     const out = withoutSwitch(`    name: x\n    runs-on: ${SHORT_JOB_RUNNER}\n${line}\n`);
@@ -568,7 +577,7 @@ test('judge-codex.yml: check 완료로 시작, 워크플로 단위 직렬화, SH
   // concurrency는 워크플로 단위(들여쓰기 없음)에만 둔다
   assert.match(
     JUDGE_CODEX,
-    /^concurrency:\n {2}group: codex-auth\n {2}cancel-in-progress: false\n {2}queue: max$/m,
+    /^concurrency:\n(?: {2}#[^\n]*\n)* {2}group: codex-auth\$\{\{ [^\n]* \}\}\n {2}cancel-in-progress: false\n {2}queue: max$/m,
   );
   // 그 밖의 concurrency는 기록 job의 원장 직렬화 하나뿐이다
   assert.equal([...JUDGE_CODEX.matchAll(/concurrency:/g)].length, 2);
@@ -800,6 +809,366 @@ test('judge-claude.yml: check가 실패하면 기록 전용 job이 원장에 실
   assert.match(ci, /RUN_URL: .*github\.event\.workflow_run\.id/);
 });
 
+// ---------- 리뷰 모델 (ADR-0010 결정 7) ----------
+
+test('judge-*.yml: plan job이 정한 리뷰 모델과 추론 강도를 판정 CLI에 넘기고, 값이 없으면 판정하지 않는다', () => {
+  for (const [wf, who, args] of [
+    [JUDGE_CLAUDE, 'claude', '--model "$MODEL" --effort "$EFFORT"'],
+    [JUDGE_CODEX, 'codex', '-c "model=\\"$MODEL\\"" -c "model_reasoning_effort=\\"$EFFORT\\""'],
+  ] as const) {
+    const j = jobs(wf);
+    for (const k of ['model', 'effort'])
+      assert.ok(
+        j.get('plan')!.includes(`\n      ${k}: \${{ steps.plan.outputs.${who}_${k} }}\n`),
+        `${who}: plan 출력 ${k}`,
+      );
+    // 판정 단계 하나가 자기 env로 받아 같은 단계에서 쓴다
+    const steps = j
+      .get('judge')!
+      .split(/^(?= {6}- name: )/m)
+      .filter((s) => /^ {10}timeout \d+m (claude -p|codex exec)/m.test(s));
+    assert.equal(steps.length, 1);
+    const [step] = steps;
+    assert.match(step, /^ {10}MODEL: \$\{\{ needs\.plan\.outputs\.model \}\}$/m);
+    assert.match(step, /^ {10}EFFORT: \$\{\{ needs\.plan\.outputs\.effort \}\}$/m);
+    assert.ok(step.includes(args), args);
+    // 빈 값이면 CLI의 기본 모델로 돌지 않고 단계가 실패한다. `set +e`보다 앞이어야 한다
+    const guard = step.indexOf(': "${MODEL:?}" "${EFFORT:?}"');
+    assert.ok(guard > 0 && guard < step.indexOf('set +e'), who);
+  }
+  // 유출 검사가 실행 기록의 모델을 요청한 모델과 견준다. Codex의 실행 기록에는 모델이 없다
+  const scan = jobs(JUDGE_CLAUDE)
+    .get('judge')!
+    .split(/^(?= {6}- name: )/m)
+    .filter((s) => /^ {8}id: scan$/m.test(s));
+  assert.equal(scan.length, 1);
+  assert.match(scan[0], /^ {10}MODEL: \$\{\{ needs\.plan\.outputs\.model \}\}$/m);
+  assert.match(scan[0], /claude-scan [^\n]*(?:\\\n[^\n]*)* --model "\$MODEL"/);
+});
+
+// ---------- 초안 생략 (ADR-0010 결정 1·3·5) ----------
+
+const CHECK = readFileSync(path.join(HARNESS_ROOT, '.github/workflows/check.yml'), 'utf8');
+const TRIGGER = readFileSync(
+  path.join(HARNESS_ROOT, '.github/workflows/review-trigger.yml'),
+  'utf8',
+);
+
+type Ctx = Record<string, unknown>;
+/**
+ * GitHub 식을 계산한다. 이 리포의 조건이 쓰는 것만 안다: 문자열, `||`·`&&`·`!`, `==`·`!=`, 괄호, 상태 함수, format.
+ * `&&`와 `||`는 GitHub에서도 값을 돌려준다. 없는 값은 빈 문자열과 같다
+ */
+function ghExpr(expr: string, ctx: Ctx): unknown {
+  const js = expr.replace(
+    /'([^']*)'|([A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)+)|([a-z]+)(?=\()|([!=]=)/g,
+    (_, str, ref, fn, op) =>
+      str !== undefined
+        ? JSON.stringify(str)
+        : ref
+          ? `get(${JSON.stringify(ref)})`
+          : fn
+            ? `fns.${fn}`
+            : `${op}=`,
+  );
+  const get = (ref: string) => ref.split('.').reduce<unknown>((v, k) => (v as Ctx)[k] ?? '', ctx);
+  const fns = {
+    always: () => true,
+    cancelled: () => ctx.cancelled === true,
+    format: (s: string, ...a: unknown[]) => s.replace(/\{(\d)\}/g, (_, i) => String(a[Number(i)])),
+  };
+  return new Function('get', 'fns', `return (${js});`)(get, fns);
+}
+/** 문자열 안의 `${{ }}`를 계산한 값으로 바꾼다 */
+const ghText = (text: string, ctx: Ctx) =>
+  text.replace(/\$\{\{ (.*?) \}\}/g, (_, e) => String(ghExpr(e, ctx)));
+/** job의 조건식. 여러 줄(`>-`)이면 한 줄로 잇는다. 없으면 null */
+function condOf(block: string): string | null {
+  const folded = /^ {4}if: >-\n((?: {6}.*\n)+)/m.exec(block);
+  if (folded) return folded[1].trim().split(/\n\s*/).join(' ');
+  const line = /^ {4}if: (.*)$/m.exec(block)?.[1] ?? null;
+  return line && (/^\$\{\{ (.*) \}\}$/.exec(line)?.[1] ?? line);
+}
+/**
+ * 그 이벤트에서 도는 job. GitHub의 규칙대로 상태 함수가 없는 조건은 앞 job이 모두 성공해야 참이 될 수 있다.
+ * 도는 job은 모두 성공하고 출력은 outputs에 준 것뿐이라고 본다
+ */
+function running(wf: string, ctx: Ctx, outputs: Record<string, Ctx> = {}): string[] {
+  const needs: Record<string, { result: string; outputs: Ctx }> = {};
+  for (const [id, block] of jobs(wf)) {
+    const cond = condOf(block);
+    const before = /^ {4}needs: \[?(.*?)\]?$/m.exec(block)?.[1].split(', ') ?? [];
+    const ready =
+      /\b(always|cancelled)\(\)/.test(cond ?? '') ||
+      before.every((n) => needs[n].result === 'success');
+    const run = ready && (cond === null || !!ghExpr(cond, { ...ctx, needs }));
+    needs[id] = { result: run ? 'success' : 'skipped', outputs: run ? (outputs[id] ?? {}) : {} };
+  }
+  return Object.keys(needs).filter((id) => needs[id].result === 'success');
+}
+const groupOf = (wf: string) => /^concurrency:\n(?: {2}#.*\n)* {2}group: (.*)$/m.exec(wf)![1];
+const prCtx = (o: { mode?: string; action?: string; draft?: boolean }): Ctx => ({
+  vars: o.mode === undefined ? {} : { REVIEW_MODE: o.mode },
+  github: {
+    event_name: 'pull_request',
+    ref: 'refs/pull/7/merge',
+    run_id: 99,
+    repository: 'o/r',
+    event: {
+      action: o.action,
+      pull_request: { number: 7, draft: o.draft, head: { repo: { full_name: 'o/r' } } },
+    },
+  },
+});
+
+test('ghExpr: GitHub 식의 값과 우선순위를 그대로 계산한다', () => {
+  const ctx = { a: { b: 'x', 'c-d': 'true' } };
+  assert.equal(ghExpr("a.b == 'x' && 'yes' || 'no'", ctx), 'yes');
+  assert.equal(ghExpr("a.b != 'x' && 'yes' || 'no'", ctx), 'no');
+  assert.equal(ghExpr("a.none == 'x' || !a.none", ctx), true);
+  assert.equal(ghExpr("a.c-d != 'true'", ctx), false);
+  assert.equal(ghExpr("a.none.deep != ''", ctx), false);
+  assert.equal(ghExpr("!(a.b == 'x') && format('-{0}', a.b) || ''", ctx), '');
+  assert.equal(ghText("k-${{ a.b }}${{ a.b == 'x' && format('-{0}', a.b) || '' }}", ctx), 'k-x-x');
+});
+
+test('check.yml: 이벤트·초안·리포 변수마다 check를 돌리거나 생략한다. 생략한 job의 이름은 check가 아니다', () => {
+  assert.match(
+    CHECK,
+    /^on:\n {2}pull_request:\n {4}types: \[opened, synchronize, reopened, ready_for_review\]\n {2}push:\n {4}branches: \[main\]$/m,
+  );
+  const block = jobs(CHECK).get('check')!;
+  // `if`와 `name`의 조건은 글자까지 같다. 다르면 건너뛴 job이 `check`라는 이름의 성공으로 남아 병합을 열 수 있다
+  const cond = /^!cancelled\(\) && \((.*)\)$/.exec(condOf(block)!)?.[1];
+  const name = /^ {4}name: (.*)$/m.exec(block)![1];
+  assert.ok(cond, condOf(block)!);
+  assert.equal(name, `\${{ (${cond}) && 'check' || 'check (생략)' }}`);
+  // 그룹을 가르는 조건은 그 가운데 PR 부분과 같다
+  const prCond = /^\((.*)\) && needs\.same-tree\.outputs\.skip != 'true'$/.exec(cond)?.[1];
+  assert.ok(prCond, cond);
+  assert.equal(
+    groupOf(CHECK),
+    `check-\${{ github.ref }}\${{ !(${prCond}) && format('-{0}', github.run_id) || '' }}`,
+  );
+  // [action, 초안, 변수 없음에서 도는가, 변수 local에서 도는가]
+  const rows: [string, boolean, boolean, boolean][] = [
+    ['opened', true, true, false],
+    ['synchronize', true, true, false],
+    ['reopened', true, true, false],
+    ['opened', false, true, true],
+    ['synchronize', false, true, true],
+    ['reopened', false, true, true],
+    // `--undo` 뒤 다시 준비 완료로 바꾼 것도 같은 이벤트다
+    ['ready_for_review', false, false, true],
+  ];
+  for (const [action, draft, ci, local] of rows)
+    for (const [mode, want] of [
+      [undefined, ci],
+      ['ci', ci],
+      ['on', ci],
+      ['local', local],
+    ] as const) {
+      const ctx = prCtx({ mode, action, draft });
+      const at = `${action} 초안=${draft} 변수=${mode}`;
+      assert.deepEqual(running(CHECK, ctx), want ? ['check'] : [], at);
+      assert.equal(ghText(name, { ...ctx, needs: {} }), want ? 'check' : 'check (생략)', at);
+      // 생략하는 실행은 자기만의 그룹에 있어 진행 중인 check를 취소하지 않는다
+      assert.equal(
+        ghText(groupOf(CHECK), ctx),
+        want ? 'check-refs/pull/7/merge' : 'check-refs/pull/7/merge-99',
+        at,
+      );
+    }
+});
+
+test('check.yml: 취소된 실행에서는 돌 차례인 check도 조건이 거짓이다. 이름은 check로 남는다', () => {
+  // `name`에는 상태 함수를 쓸 수 없어 취소 때만 조건과 이름이 갈린다. GitHub은 이런 job의 결론을 skipped가 아니라
+  // cancelled로 남긴다(`!cancelled()` 조건인 gates의 record job으로 확인: 실행 52683112960, 52469694593, 51562598837).
+  // cancelled는 필수 체크를 채우지 않는다
+  const name = /^ {4}name: (.*)$/m.exec(jobs(CHECK).get('check')!)![1];
+  const push = { event_name: 'push', ref: 'refs/heads/main', run_id: 99, event: {} };
+  for (const [ctx, want] of [
+    [prCtx({ action: 'synchronize', draft: true }), 'check'],
+    [prCtx({ mode: 'local', action: 'ready_for_review', draft: false }), 'check'],
+    [{ ...prCtx({}), github: push }, 'check'],
+    // 생략할 차례였으면 취소되어도 이름이 다르다
+    [prCtx({ mode: 'local', action: 'synchronize', draft: true }), 'check (생략)'],
+    [prCtx({ action: 'ready_for_review', draft: false }), 'check (생략)'],
+  ] as const) {
+    assert.ok(!running(CHECK, { ...ctx, cancelled: true }).includes('check'));
+    assert.equal(ghText(name, { ...ctx, cancelled: true, needs: {} }), want);
+  }
+});
+
+test('check.yml: main push에서는 same-tree가 생략을 확인한 때만 check를 건너뛴다. 변수와 관계없다', () => {
+  const name = /^ {4}name: (.*)$/m.exec(jobs(CHECK).get('check')!)![1];
+  for (const mode of [undefined, 'local']) {
+    const ctx: Ctx = {
+      ...prCtx({ mode }),
+      github: { event_name: 'push', ref: 'refs/heads/main', run_id: 99, event: {} },
+    };
+    assert.equal(ghText(groupOf(CHECK), ctx), 'check-refs/heads/main');
+    // 출력이 없으면(job이 도중에 죽었다) 전부 돌린다
+    for (const [skip, want] of [
+      ['true', false],
+      ['false', true],
+      ['', true],
+      [undefined, true],
+    ] as const) {
+      const outputs = { 'same-tree': { skip } };
+      const got = running(CHECK, ctx, outputs);
+      assert.deepEqual(got, want ? ['same-tree', 'check'] : ['same-tree'], `skip=${skip}`);
+      assert.equal(
+        ghText(name, { ...ctx, needs: { 'same-tree': { outputs: { skip } } } }),
+        want ? 'check' : 'check (생략)',
+      );
+    }
+  }
+});
+
+test('check.yml: same-tree는 읽기 권한만 갖고, 실패해도 실행을 실패로 만들지 않는다', () => {
+  const j = jobs(CHECK);
+  assert.deepEqual([...j.keys()], ['same-tree', 'check']);
+  const same = j.get('same-tree')!;
+  assert.match(
+    same,
+    /^ {4}permissions:\n {6}contents: read\n {6}pull-requests: read\n {6}checks: read\n {4}outputs:\n {6}skip: \$\{\{ steps\.same\.outputs\.skip \}\}$/m,
+  );
+  // revert 워크플로는 실행의 결론을 본다. 이 job의 실패가 main check의 실패로 읽히면 멀쩡한 커밋을 되돌린다
+  assert.match(same, /^ {4}continue-on-error: true$/m);
+  assert.match(same, /^ {4}timeout-minutes: 5$/m);
+  assert.match(same, /^ {8}id: same$/m);
+  assert.match(same, /^ {8}run: node scripts\/harness\.ts same-tree$/m);
+  // 병합 커밋과 그 부모를 견준다
+  assert.match(same, /^ {10}fetch-depth: 2\n {10}persist-credentials: false$/m);
+  assert.doesNotMatch(CHECK, /: write|secrets\.|environment:/);
+  // 전체 check의 권한은 그대로다
+  assert.match(CHECK, /^permissions:\n {2}contents: read$/m);
+  assert.doesNotMatch(j.get('check')!, /permissions:|continue-on-error/);
+});
+
+test('gates.yml·review-trigger.yml: 변수가 local이면 초안 PR에서 아무 job도 돌지 않는다', () => {
+  assert.match(
+    WF,
+    /^on:\n {2}pull_request_target:\n {4}types: \[opened, synchronize, reopened, ready_for_review, edited\]\n(?: {2}#.*\n)* {2}workflow_run:\n {4}workflows: \[review-trigger\]\n {4}types: \[completed\]$/m,
+  );
+  assert.match(TRIGGER, /^on:\n {2}pull_request_review:\n {4}types: \[submitted, dismissed\]$/m);
+  // 아무 job도 돌지 않을 실행은 자기만의 그룹에 있다. 같은 그룹이면 진행 중인 준비 완료 head의 판정을 취소한다
+  assert.equal(
+    groupOf(WF),
+    `gates-\${{ github.event.pull_request.number || github.event.workflow_run.head_sha }}\${{ !(${condOf(jobs(WF).get('evaluate')!)}) && format('-{0}', github.run_id) || '' }}`,
+  );
+  const evaluated = { evaluate: { skip: 'false', selftest: 'true' } };
+  for (const [mode, draft, want] of [
+    [undefined, true, true],
+    [undefined, false, true],
+    ['ci', true, true],
+    ['local', true, false],
+    ['local', false, true],
+  ] as const) {
+    const at = `변수=${mode} 초안=${draft}`;
+    for (const action of ['opened', 'synchronize', 'reopened', 'edited', 'ready_for_review']) {
+      const ctx = prCtx({ mode, action, draft });
+      (ctx.github as Ctx).event_name = 'pull_request_target';
+      assert.deepEqual(
+        running(WF, ctx, evaluated),
+        want ? ['evaluate', 'selftest', 'record'] : [],
+        `${at} ${action}`,
+      );
+      assert.equal(ghText(groupOf(WF), ctx), want ? 'gates-7' : 'gates-7-99', `${at} ${action}`);
+      // 포크 PR은 어느 방식에서도 판정하지 않는다
+      (ctx.github as Ctx).repository = 'o/other';
+      assert.deepEqual(running(WF, ctx, evaluated), [], `${at} 포크`);
+    }
+    assert.deepEqual(running(TRIGGER, prCtx({ mode, draft })), want ? ['trigger'] : [], at);
+    // 리뷰 뒤 재판정: 건너뛴 review-trigger의 완료로는 돌지 않는다
+    for (const [conclusion, run] of [
+      ['success', true],
+      ['failure', true],
+      ['skipped', false],
+    ] as const) {
+      const ctx = {
+        ...prCtx({ mode }),
+        github: {
+          event_name: 'workflow_run',
+          run_id: 99,
+          event: { workflow_run: { conclusion, head_sha: 'abc' } },
+        },
+      };
+      assert.equal(running(WF, ctx).includes('evaluate'), run, `${at} ${conclusion}`);
+      assert.equal(ghText(groupOf(WF), ctx), run ? 'gates-abc' : 'gates-abc-99', conclusion);
+    }
+  }
+});
+
+test('judge-*.yml: 변수가 local이거나 check를 건너뛴 실행의 완료이면 아무 job도 돌지 않는다', () => {
+  const done = (mode: string | undefined, conclusion: string, event = 'pull_request'): Ctx => ({
+    vars: mode === undefined ? {} : { REVIEW_MODE: mode },
+    github: {
+      repository: 'o/r',
+      run_id: 99,
+      event: {
+        workflow_run: {
+          conclusion,
+          event,
+          head_repository: { full_name: 'o/r' },
+          head_branch: 'feat/x',
+        },
+      },
+    },
+  });
+  for (const wf of [JUDGE_CLAUDE, JUDGE_CODEX]) {
+    const first = (ctx: Ctx) => running(wf, ctx).filter((id) => id === 'plan' || id === 'failed');
+    const failed = wf === JUDGE_CLAUDE ? ['failed'] : [];
+    for (const mode of [undefined, 'ci']) {
+      assert.deepEqual(first(done(mode, 'success')), ['plan']);
+      assert.deepEqual(first(done(mode, 'failure')), failed);
+    }
+    for (const c of ['success', 'failure', 'skipped', 'cancelled', 'timed_out'])
+      assert.deepEqual(running(wf, done('local', c)), [], `local ${c}`);
+    for (const c of ['skipped', 'cancelled'])
+      assert.deepEqual(running(wf, done(undefined, c)), [], c);
+    assert.deepEqual(running(wf, done(undefined, 'success', 'push')), [], 'main push');
+    // 할 일이 없는 실행은 자기만의 그룹에 있다: 진행 중인 판정을 취소하거나 인증 줄에 서지 않는다
+    const base = wf === JUDGE_CLAUDE ? 'judge-claude-o/r-feat/x' : 'codex-auth';
+    for (const c of ['success', 'failure'])
+      assert.equal(ghText(groupOf(wf), done(undefined, c)), base, c);
+    for (const c of ['skipped', 'cancelled', 'timed_out'])
+      assert.equal(ghText(groupOf(wf), done(undefined, c)), `${base}-99`, c);
+  }
+});
+
+test('워크플로: 리포 변수는 job의 조건·이름·그룹과 러너, App의 Client ID에만 쓴다', () => {
+  // 변수는 협업자도 바꿀 수 있다. 단계에 넘어가면 증거를 인정할지 정하는 데 쓰일 수 있다(main의 설정이 정한다)
+  const dir = path.join(HARNESS_ROOT, '.github/workflows');
+  const seen: string[] = [];
+  for (const f of readdirSync(dir).filter((x) => /\.ya?ml$/.test(x)))
+    for (const line of readFileSync(path.join(dir, f), 'utf8').split('\n')) {
+      if (!/\bvars\./.test(line)) continue;
+      const names = [...line.matchAll(/\bvars\.([A-Za-z_]+)/g)].map((m) => m[1]);
+      const at = `${f}: ${line.trim()}`;
+      if (names.includes('REVIEW_MODE')) {
+        seen.push(f);
+        assert.deepEqual([...new Set(names)], ['REVIEW_MODE'], at);
+        if (f === 'check.yml') assert.match(line, /^( {2}group| {4}name| {4}if): /, at);
+        else if (f === 'gates.yml' && /^ {2}group: /.test(line)) continue;
+        else assert.ok(REVIEW_MODE_LINES.includes(line), at);
+      } else
+        assert.ok(
+          line === `    runs-on: ${SHORT_JOB_RUNNER}` ||
+            /^ {10}client-id: \$\{\{ vars\.(RECORDER|STORE)_APP_CLIENT_ID \}\}$/.test(line),
+          at,
+        );
+    }
+  assert.deepEqual([...new Set(seen)].sort(), [
+    'check.yml',
+    'gates.yml',
+    'judge-claude.yml',
+    'judge-codex.yml',
+    'review-trigger.yml',
+  ]);
+});
+
 // ---------- 재현 job (10.2절 (3), 10.4절) ----------
 
 test('judge-*.yml: 재현 job은 비밀·environment·쓰기 권한 없이 base 스크립트로 PR 트리에서 테스트를 돌린다', () => {
@@ -999,7 +1368,7 @@ test('워크플로: check job은 arm64 2코어 러너, 1분 미만 job은 러너
   assert.deepEqual(runsOn(), want);
 });
 
-test('워크플로: runs-on의 식은 러너 스위치 13개와 q10-trial의 행렬뿐이고, ubuntu-slim은 스위치 줄에만 나온다', () => {
+test('워크플로: runs-on의 식은 러너 스위치 14개와 q10-trial의 행렬뿐이고, ubuntu-slim은 스위치 줄에만 나온다', () => {
   const got = runsOn();
   const withExpr = Object.keys(got)
     .filter((id) => got[id].includes('${{'))

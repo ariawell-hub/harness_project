@@ -185,13 +185,23 @@ export async function judgePlan(o: RunGatesOptions, ev?: EvidenceCheck): Promise
   }
 }
 
+/** 보호 경로 가운데 사람과 에이전트가 읽기만 하는 설명 문서. 자체 테스트의 시나리오가 내용을 보지 않는다 */
+const GUIDE_DOCS = [
+  'docs/harness/**/*.md',
+  'ARCHITECTURE.md',
+  'docs/SECURITY.md',
+  'docs/core-beliefs.md',
+];
+
 /**
- * 이 PR에 자체 테스트(gates 워크플로 selftest job, 12.4절)가 필요한가: 보호 경로를 바꿨다(harness-guard와 같은 판단).
+ * 이 PR에 자체 테스트(gates 워크플로 selftest job, 12.4절)가 필요한가: 설명 문서가 아닌 보호 경로를 바꿨다.
  * 판단하지 못하면 true다(fail-closed)
  */
 export function selfTestNeeded(o: { root: string; base: string; cfg: HarnessConfig }): boolean {
   try {
-    return changedFiles(o.root, o.base).some((f) => matchesAny(f.path, o.cfg.protectedPaths));
+    return changedFiles(o.root, o.base).some(
+      (f) => matchesAny(f.path, o.cfg.protectedPaths) && !matchesAny(f.path, GUIDE_DOCS),
+    );
   } catch {
     return true;
   }

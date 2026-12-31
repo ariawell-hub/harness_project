@@ -89,6 +89,8 @@ function runsOfPr(
   const commits = new Set(p.commits);
   const candidates = runs.filter((r) => {
     if (r.path !== CHECK_WORKFLOW || r.event !== 'pull_request') return false;
+    // 초안이라 건너뛴 실행(ADR-0010)은 검사한 것이 없다
+    if (r.conclusion === 'skipped') return false;
     if (!r.sameRepo || r.branch !== p.head) return false;
     const t = Date.parse(r.createdAt);
     return !Number.isNaN(t) && t >= opened && t <= merged;

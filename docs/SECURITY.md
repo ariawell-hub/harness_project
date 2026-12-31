@@ -125,7 +125,7 @@ main의 필수 상태 체크는 제작자가 리포 설정에서 등록한다(�
 
 ## 1분 미만 job의 러너 변수 (제작자)
 
-리포 변수 `SHORT_JOB_RUNNER`가 1분 미만 job 13개(`gates`의 `evaluate`·`record`, 두 판정 워크플로의 `plan`·`repro`·`record`와 `judge-claude`의 `failed`·`ci-failure`, `judge-codex`의 `pubkey`·`store`, `review-trigger`의 `trigger`)의 러너를 고른다(ADR-0008 B1, Issue #240). 워크플로의 식이 두 러너 가운데 하나만 고르므로 변수로 다른 러너는 고를 수 없다. GitHub 식의 비교는 대소문자를 가리지 않는다.
+리포 변수 `SHORT_JOB_RUNNER`가 1분 미만 job 14개(`check`의 `same-tree`, `gates`의 `evaluate`·`record`, 두 판정 워크플로의 `plan`·`repro`·`record`와 `judge-claude`의 `failed`·`ci-failure`, `judge-codex`의 `pubkey`·`store`, `review-trigger`의 `trigger`)의 러너를 고른다(ADR-0008 B1, Issue #240). 워크플로의 식이 두 러너 가운데 하나만 고르므로 변수로 다른 러너는 고를 수 없다. GitHub 식의 비교는 대소문자를 가리지 않는다.
 
 | `SHORT_JOB_RUNNER`의 값                             | 러너                                        |
 | --------------------------------------------------- | ------------------------------------------- |

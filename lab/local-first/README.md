@@ -31,3 +31,17 @@ Codex가 막은 head를 Claude 두 모델이 같은 입력으로 보면 무엇�
 - Codex가 많이 막은 head만 골랐으므로 Codex에 유리한 표본이다. Codex가 놓치고 Claude가 막는 비율은 재지 않았다.
 - 같은 문제인지는 봇(`claude-opus-5-6`)이 두 근거를 읽고 정했다.
 - 이 결과로 등급표를 바꾸지 않는다.
+
+## 워크플로 패치 적용 방법 (step4, 제작자)
+
+[workflows.patch](workflows.patch)는 워크플로 다섯 개(`check.yml`, `gates.yml`, `judge-claude.yml`, `judge-codex.yml`, `review-trigger.yml`)만 바꾼다. 봇 토큰에는 `workflow` 권한이 없어 제작자가 올린다. 절차는 [SECURITY.md](../../docs/SECURITY.md)의 "워크플로 변경 절차"다.
+
+바뀌는 것:
+
+- `check.yml`: 준비 완료 이벤트를 받는다. 리포 변수 `REVIEW_MODE`가 `local`이면 초안에서 `check`를 건너뛴다. main에서는 작은 job `same-tree`가 먼저 돌아, PR에서 이미 통과한 트리면 `check`를 건너뛴다.
+- `gates.yml`, `review-trigger.yml`: 변수가 `local`이면 초안에서 돌지 않는다.
+- `judge-claude.yml`, `judge-codex.yml`: 변수가 `local`이면 돌지 않는다. 판정에 쓸 모델과 추론 강도를 CLI에 넘긴다. Claude는 실행 기록의 모델이 요청과 다르면 판정을 내지 않는다.
+
+이 커밋만으로는 초안 생략이 켜지지 않는다. 변수 `REVIEW_MODE`가 없으면 지금처럼 돈다. 변수는 step5가 병합된 뒤 따로 요청한다. main의 같은 트리 생략과 모델 지정은 병합하면 바로 적용된다.
+
+되돌릴 때는 `judge-claude.yml`만 옛 내용으로 바꾸지 않는다. `claude-scan`이 요청한 모델(`--model`)을 꼭 받으므로, 옛 워크플로와 새 스크립트가 만나면 `review/claude`가 모두 `error`가 된다(통과로 새지는 않는다). PR 전체를 되돌린다.

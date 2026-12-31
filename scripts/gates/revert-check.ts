@@ -102,7 +102,7 @@ export function revertCheck(o: {
   }
   if (o.targetCheck === 'success') problems.push(`대상 ${short}의 main check가 성공이다`);
   if (o.targetCheck === 'none')
-    problems.push(`대상 ${short}에 끝난 main check 기록이 없다(진행 중·취소 포함)`);
+    problems.push(`대상 ${short}에 끝난 main check 기록이 없다(진행 중·취소·생략 포함)`);
 
   if (problems.length) {
     const more = problems.length > 1 ? ` 외 ${problems.length - 1}건` : '';

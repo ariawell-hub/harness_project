@@ -48,7 +48,7 @@ test('pre-review(local): 위험도 normal·규모 medium이어도 두 검증자�
       one.reviews.map((x) => [x.reviewer, x.mode, x.verdict, x.headSha, x.model, x.promptHash]),
       [
         ['claude', 'code', 'approve', first, 'claude-opus-5-6', promptHash(judge.prompt)],
-        ['codex', 'code', 'approve', first, 'gpt-6.3-astra', promptHash(exec.stdin!)],
+        ['codex', 'code', 'approve', first, 'gpt-6.2-sol', promptHash(exec.stdin!)],
       ],
     );
 

@@ -598,6 +598,19 @@ test('steadyMetrics: 첫 실행이 첫 시도에 통과한 PR만 첫 통과다',
   });
 });
 
+test('steadyMetrics: 초안이라 건너뛴 check 실행은 첫 실행으로 세지 않는다 (ADR-0010)', () => {
+  const skipped = run({ createdAt: '2026-11-11T01:30:00Z', conclusion: 'skipped' });
+  const passed = run({ createdAt: '2026-11-11T04:00:00Z', runNumber: 2 });
+  const of = (...runs: ReturnType<typeof run>[]) =>
+    steadyMetrics(input({ prs: [pr(1)], runs })).firstPass;
+  const first = { passed: 1, withRuns: 1, rate: 1, unlinkable: 0, noRuns: 0 };
+  assert.deepEqual(of(skipped, passed), first);
+  // 초안에서 교체한 커밋의 건너뛴 실행도 검사한 것이 없다
+  assert.deepEqual(of({ ...skipped, headSha: sha('f') }, passed), first);
+  assert.deepEqual(of(skipped, { ...passed, conclusion: 'failure' }).passed, 0);
+  assert.deepEqual(of(skipped).noRuns, 1);
+});
+
 test('steadyMetrics: 같은 head 브랜치 이름으로 열린 PR이 하나뿐일 때만 실행을 잇는다', () => {
   const base = { prs: [pr(1)], runs: [run()] };
   const one = steadyMetrics(input({ ...base, headPrCounts: new Map([[1, 1]]) }));

@@ -10,6 +10,7 @@
 #         판정이 없거나 깨졌으면 error, 이 검증자가 필요 없으면 "해당 없음(통과)"이다.
 #         이어서 지적 원장 댓글을 고치고 review-ledger를 쓴다(10.2절 (4)). PR마다 차례로 돈다.
 # failed·ci-failure: check가 실패로 끝나면 failed(비밀 없음)가 PR을 정하고 ci-failure(recorder, LLM 없음)가 원장에 실패를 남긴다.
+# 리포 변수 REVIEW_MODE가 local이면 어느 job도 돌지 않는다(ADR-0010). 그때의 판정은 작업 PC에서 하고 gates가 증거를 본다.
 # PR 유래 값은 run 스크립트에 직접 넣지 않고 env로만 넘긴다. Actions 캐시는 복원하지 않는다. 액션은 커밋 SHA로 고정한다.
 name: judge-claude
 
@@ -21,13 +22,15 @@ on:
 permissions: {}
 
 concurrency:
-  group: judge-claude-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  # check를 건너뛰었거나 취소된 실행의 완료는 할 일이 없다. 따로 두어 진행 중인 판정을 취소하지 않게 한다
+  group: judge-claude-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}${{ github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.conclusion != 'failure' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   plan:
     name: plan
     if: >-
+      vars.REVIEW_MODE != 'local' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository
@@ -59,6 +62,9 @@ jobs:
       # 계획 검증(G1, 4.1절): PR이 계획 폴더만 바꿨으면 plan, 그 밖은 code. plan_hash는 계획 핵심 섹션 해시
       mode: ${{ steps.plan.outputs.mode }}
       plan_hash: ${{ steps.plan.outputs.plan_hash }}
+      # 리뷰 모델과 추론 강도(ADR-0010 결정 7): 작성 모델의 등급보다 낮지 않게 review-plan이 정한다
+      model: ${{ steps.plan.outputs.claude_model }}
+      effort: ${{ steps.plan.outputs.claude_effort }}
     steps:
       - name: main 정의 체크아웃 (실행할 스크립트, github.sha)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -172,7 +178,11 @@ jobs:
         working-directory: pr
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          MODEL: ${{ needs.plan.outputs.model }}
+          EFFORT: ${{ needs.plan.outputs.effort }}
         run: |
+          # 모델이 비었으면 CLI의 기본 모델로 판정하지 않고 실패한다
+          : "${MODEL:?}" "${EFFORT:?}"
           set +e
           timeout 20m claude -p "$(cat "$RUNNER_TEMP/prompt.md")" \
             --restricted \
@@ -183,17 +193,19 @@ jobs:
             --disable-slash-commands \
             --no-session-persistence \
             --json-schema "$(cat ../base/scripts/cross-review/verdict.schema.json)" \
-            --output-format stream-json --verbose > "$RUNNER_TEMP/claude-stream.jsonl"
+            --output-format stream-json --verbose \
+            --model "$MODEL" --effort "$EFFORT" > "$RUNNER_TEMP/claude-stream.jsonl"
           echo "judge-claude: claude 종료 코드 $?"
 
       - name: 유출 검사 (LLM 없음. 통과해야 판정이 나간다)
         id: scan
         env:
           SCAN_SECRETS: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          MODEL: ${{ needs.plan.outputs.model }}
         run: |
           OUT="$RUNNER_TEMP/verdict.json"
           node base/scripts/harness.ts claude-scan --log "$RUNNER_TEMP/claude-stream.jsonl" \
-            --pr "$GITHUB_WORKSPACE/pr" --out "$OUT"
+            --pr "$GITHUB_WORKSPACE/pr" --model "$MODEL" --out "$OUT"
           echo "verdict=$(base64 -w0 "$OUT")" >> "$GITHUB_OUTPUT"
 
   repro:
@@ -324,6 +336,7 @@ jobs:
   failed:
     name: failed
     if: >-
+      vars.REVIEW_MODE != 'local' &&
       github.event.workflow_run.conclusion == 'failure' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository

@@ -72,8 +72,8 @@ const COLUMNS = [
 
 /**
  * 워크플로 파일들의 글에서 허용 목록을 만든다. 워크플로 이름은 파일 이름(확장자 제외),
- * job 이름은 `jobs:` 아래의 키와 그 `name:` 값이다. YAML 파서를 쓰지 않고 줄 단위로 읽는다:
- * 읽지 못한 이름은 `(기타)`가 될 뿐이다
+ * job 이름은 `jobs:` 아래의 키와 그 `name:` 값이다(값이 식이면 이름이 아니므로 뺀다). YAML 파서를 쓰지 않고
+ * 줄 단위로 읽는다: 읽지 못한 이름은 `(기타)`가 될 뿐이다
  */
 export function knownNamesFrom(files: { name: string; text: string }[]): KnownNames {
   const known: KnownNames = new Map();
@@ -92,7 +92,7 @@ export function knownNamesFrom(files: { name: string; text: string }[]): KnownNa
         continue;
       }
       const name = /^ {4}name:\s*(.+?)\s*$/.exec(line);
-      if (name) jobs.add(name[1].replace(/^(['"])(.*)\1$/, '$2'));
+      if (name && !name[1].includes('${{')) jobs.add(name[1].replace(/^(['"])(.*)\1$/, '$2'));
     }
     known.set(f.name.replace(/\.ya?ml$/, ''), jobs);
   }

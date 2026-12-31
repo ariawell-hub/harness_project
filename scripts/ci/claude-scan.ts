@@ -1,8 +1,9 @@
 // Claude 판정 job의 유출 검사(10.4절 "판정 job 안의 유출 검사"). LLM 단계 뒤 같은 job에서 LLM 없이 돈다.
 // stream-json 실행 기록 전체와 판정에서 인증 값(원문·조각·인코딩)을 찾고, pr/ 밖을 가리킨 도구 호출(실제 경로 기준),
-// 허용 밖 도구, MCP 서버를 본다. 문제가 없을 때만 판정을 낸다. 값과 실행 기록 원문은 돌려주지 않는다.
+// 허용 밖 도구, MCP 서버, 요청과 다른 모델을 본다. 문제가 없을 때만 판정을 낸다. 값과 실행 기록 원문은 돌려주지 않는다.
 import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { claudeRunModels } from '../commands/pre-review-claude.ts';
 import { secretNeedles, validateVerdict } from './verdict.ts';
 
 // StructuredOutput: --json-schema가 판정을 받으려고 더하는 도구
@@ -64,7 +65,13 @@ function targets(u: ToolUse): string[] {
   return t;
 }
 
-export function scanClaudeRun(o: { log: string; prDir: string; secrets: string[] }): ClaudeScan {
+export function scanClaudeRun(o: {
+  log: string;
+  prDir: string;
+  secrets: string[];
+  /** 요청한 모델(ADR-0010 결정 7) */
+  model: string;
+}): ClaudeScan {
   const report: string[] = [];
   const fail = (reason: string, errorText?: string): ClaudeScan => ({
     ok: false,
@@ -141,6 +148,9 @@ export function scanClaudeRun(o: { log: string; prDir: string; secrets: string[]
   if (mcp) return fail('MCP 서버가 세션에 실려 있다');
   if (otherTools) return fail('허용 밖 도구를 호출했다');
   if (outsideOk) return fail('pr/ 밖을 가리킨 도구 호출이 거부되지 않았다');
+  // 실행 기록에서 읽은 이름은 사유에 넣지 않는다: JSON을 풀면 위의 원문 검사가 보지 못한 비밀 조각이 드러날 수 있다
+  if (claudeRunModels(o.log).some((m) => m !== o.model))
+    return fail(`실행 기록의 모델이 요청한 모델(${o.model})과 다르다`);
 
   let verdict: unknown = result.structured_output;
   if (verdict === undefined && typeof result.result === 'string') {

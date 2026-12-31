@@ -71,7 +71,7 @@ import type { Risk } from '../gates/risk-gate.ts';
 import { parseBranch, parseDoc } from '../lib/plan.ts';
 import { planReader } from '../lib/plan-read.ts';
 import type { ReviewModel } from '../lib/review-level.ts';
-import { claudeJudgeArgs, claudeRunModels, runClaudeProbe } from './pre-review-claude.ts';
+import { claudeJudgeArgs, runClaudeProbe } from './pre-review-claude.ts';
 
 /** `--timeout-min`의 상한(분). spawnSync의 시간 제한으로 넘길 수 있는 유한한 값이어야 한다 */
 export const MAX_TIMEOUT_MIN = 24 * 60;
@@ -1275,11 +1275,13 @@ function claudeTail(c: Tail, config: { dir: string; given: boolean }): PreReview
   writeFileSync(path.join(workDir, 'claude-stream.jsonl'), run.stdout ?? '');
 
   // 8. 결과: CI 유출 검사와 같은 함수(로컬은 비밀 값 목록 없이: 인증 파일을 읽지 않는다). 실행 오류면 그 문구를 알린다
-  const scan = scanClaudeRun({ log: run.stdout ?? '', prDir: pr, secrets: [] });
+  const scan = scanClaudeRun({
+    log: run.stdout ?? '',
+    prDir: pr,
+    secrets: [],
+    model: c.review.model,
+  });
   if (!scan.ok) return stop(scan.errorText ? `${scan.reason}: ${scan.errorText}` : scan.reason);
-  const models = claudeRunModels(run.stdout ?? '');
-  if (models.some((m) => m !== c.review.model))
-    return stop(`실행 기록의 모델(${models.join(', ')})이 요청한 모델(${c.review.model})과 다르다`);
   return finish(c, 'claude', scan.verdict, claudeArgs, env, true);
 }
 

@@ -55,7 +55,7 @@ export const DEFAULT_LEVELS: ReviewLevel[] = [
       ...each(SOL, { minEffort: 'xhigh', maxEffort: 'xhigh' }),
     ],
     claude: { model: 'claude-opus-5-6', effort: 'xhigh' },
-    codex: { model: 'gpt-6.3-astra', effort: 'high' },
+    codex: { model: 'gpt-6.2-sol', effort: 'xhigh' },
   },
   {
     name: 'base',

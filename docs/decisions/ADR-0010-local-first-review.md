@@ -42,10 +42,11 @@ review_cycle: on-change
 | 등급   | 작성 모델과 추론 강도                                                                                                    | Claude 리뷰                | Codex 리뷰              |
 | ------ | ------------------------------------------------------------------------------------------------------------------------ | -------------------------- | ----------------------- |
 | `max`  | Opus 5.6 max, Fable 5.2 xhigh 이상, GPT Astra xhigh 이상, GPT Sol max 이상                                               | `claude-fable-5-2` / xhigh | `gpt-6.3-astra` / xhigh |
-| `top`  | Opus 5.6 xhigh, Fable 5.2 high 이하, GPT Astra high, GPT Sol xhigh. **모르는 모델이나 강도도 여기**                      | `claude-opus-5-6` / xhigh  | `gpt-6.3-astra` / high  |
+| `top`  | Opus 5.6 xhigh, Fable 5.2 high 이하, GPT Astra high, GPT Sol xhigh. **모르는 모델이나 강도도 여기**                      | `claude-opus-5-6` / xhigh  | `gpt-6.2-sol` / xhigh   |
 | `base` | 표에 적은 그 아래: Opus 5.6 high 이하, Opus 5.5, Sonnet, Haiku, GPT Astra medium 이하, GPT Sol high 이하, GPT Terra·Luna | `claude-opus-5-6` / high   | `gpt-6.2-sol` / high    |
 
 - `top` 줄은 제작자가 정했다: Opus 5.6 xhigh가 썼으면 Opus 5.6 xhigh나 Fable high 이상, Codex는 Sol xhigh나 Astra high 이상이 리뷰한다. `max`와 `base` 줄은 같은 원칙으로 봇이 넣은 추천안이다. 두 회사의 모델을 견준 등급은 재서 정한 것이 아니라 제작자의 판단이다.
+- `top`의 Codex 리뷰는 2026-12-30에 `gpt-6.3-astra` high에서 같은 등급의 `gpt-6.2-sol` xhigh로 바꿨다(제작자 결정). 판정 한 번에 입력 토큰이 최대 377만 개 들어 구독 한도를 빨리 썼다. 공식 표의 토큰 단가는 Sol이 Astra의 4분의 1이다(<https://learn.chatgpt.com/docs/pricing>, 2026-12-30에 봄). 추론 강도가 높아 토큰은 더 쓸 수 있다. 구독 한도가 단가와 같은 비율로 줄어드는지는 재지 않았다.
 - 한 PR을 여러 모델이 썼으면 가장 높은 등급을 쓴다. 위험도 높음이면 `top`보다 낮추지 않는다.
 - 작성 모델은 커밋마다 트레일러(`Harness-Author: <모델>/<추론 강도>`)로 남긴다. git 훅(`commit-msg`. `harness.ts start`가 둔다)이 세션 기록에서 읽어 넣는다. 읽지 못하면 `unknown`을 넣고 `top`으로 본다. 사람이 쓴 커밋도 `top`이다. 자동으로 병합된 커밋은 세지 않고, 충돌을 풀며 고친 병합 커밋은 센다.
 - 정한 모델을 쓸 수 없으면(사용 한도, 권한) 더 낮은 모델로 대신하지 않고 판정 없이 멈춘다(10.1절 "검증자 장애"와 같다). 같은 등급의 다른 모델은 제작자가 설정으로 바꾼다.

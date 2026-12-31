@@ -88,7 +88,7 @@ const rev = (over: Partial<LocalReview> = {}): LocalReview => ({
   ...over,
 });
 const codex = (over: Partial<LocalReview> = {}) =>
-  rev({ reviewer: 'codex', model: 'gpt-6.3-astra', effort: 'high', ...over });
+  rev({ reviewer: 'codex', model: 'gpt-6.2-sol', effort: 'xhigh', ...over });
 const both = (over: Partial<LocalReview> = {}) => [rev(over), codex(over)];
 const ev = (reviews: LocalReview[], findings: Entry[] = []): Evidence => ({
   version: 1,
@@ -126,7 +126,7 @@ test('checkEvidence: 모두 맞으면 세 상태가 success이고, 설명에 로
     r.results.map((x) => [x.context, x.description]),
     [
       ['review/claude', `로컬 승인 (claude-opus-5-6/xhigh) patch:${PATCH}`],
-      ['review/codex', `로컬 승인 (gpt-6.3-astra/high) patch:${PATCH}`],
+      ['review/codex', `로컬 승인 (gpt-6.2-sol/xhigh) patch:${PATCH}`],
       ['review-ledger', '로컬 원장: 차단 지적 없음 (전체 0, 미룸 0)'],
     ],
   );
@@ -146,7 +146,7 @@ test('checkEvidence: 검증자마다 따로 본다. 원인이 다르면 사유 �
       { codeDiffers: (h) => (h === H('2') ? '다르다' : null) },
     ],
     [R.changes, [rev(), codex({ verdict: 'request_changes' })], {}],
-    [R.level, [rev(), codex({ model: 'gpt-6.2-sol' })], {}],
+    [R.level, [rev(), codex({ effort: 'high' })], {}],
     [R.level, [rev(), codex({ effort: 'medium' })], {}],
     // 표에 없는 모델은 높은지 알 수 없다
     [R.level, [rev(), codex({ model: 'gpt-9' })], {}],
