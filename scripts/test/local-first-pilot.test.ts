@@ -505,6 +505,24 @@ test('verify merged: 리뷰로 돈 gates는 head가 아니라 때로 잇는다. 
     ),
     /1번 모자란다/,
   );
+  // 이을 수 없는 job 하나가 여러 PR의 빠진 기록을 채우지 못한다. 적힌 순서와 상관없이 때로 잇는다
+  const three = (...times: string[]) => {
+    const prs = threeMerged().map((p, i) => ({ ...p, reviewed: [s(`03:30:0${i}`)] }));
+    const jobs = times.map((when) => ({ ...lost, head: null, at: s(when) }));
+    return problems(record('merged', prs, jobs), 'merged');
+  };
+  assert.equal(three('03:30:14', '03:30:12', '03:30:13'), '');
+  assert.match(three('03:30:14', '03:30:13'), /^#5: gates.*1번 모자란다\(workflow_run\)$/);
+  // 앞 PR의 리뷰가 더 늦어도 제 때의 것을 쓴다
+  const [early, later, rest] = threeMerged();
+  const swapped = [
+    { ...early, reviewed: [s('03:30:00')] },
+    { ...later, reviewed: [s('03:26:00')] },
+    rest,
+  ];
+  const both = ['03:30:12', '03:26:12'].map((when) => ({ ...lost, head: null, at: s(when) }));
+  for (const prs of [swapped, [swapped[1], swapped[0], rest]])
+    assert.equal(problems(record('merged', prs, both), 'merged'), '');
   // 잇달아 낸 리뷰는 앞 실행을 취소할 수 있지만 마지막 것의 실행은 있어야 한다
   assert.equal(out(['03:10:00', '03:14:00'], run('03:14:12')), '');
   assert.match(out(['03:10:00', '03:14:00'], run('03:10:12')), /1번 모자란다/);

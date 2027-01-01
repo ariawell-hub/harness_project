@@ -488,24 +488,27 @@ function checkPassed(p: PilotPr, bad: (why: string) => void): void {
       bad('통과한 check의 완료 시각이 없거나 시작보다 앞선다');
 }
 
+/** 리뷰로 `gates`가 다시 돈 때. 다시 실행한 것은 뺀다 */
+const reviewRuns = (jobs: PilotJob[]): number[] =>
+  jobs
+    .filter(
+      (j) =>
+        j.workflow === 'gates' &&
+        j.job === 'evaluate' &&
+        j.event === 'workflow_run' &&
+        j.attempt === 1 &&
+        minutes(j) > 0,
+    )
+    .map((j) => ms(j.at))
+    .sort((a, b) => a - b);
+
 /**
  * 리뷰로 `gates`가 다시 돈 것이 리뷰의 기록과 맞는가. 실행은 리뷰보다 늦게 생겨서, 그 사이에 push하면
- * 다른 head의 것이 되거나 상태를 남기지 못해 이을 수 없는 job이 된다. 그래서 head가 아니라 때로 잇는다
+ * 다른 head의 것이 되거나 상태를 남기지 못해 이을 수 없는 job이 된다. 그래서 head가 아니라 때로 잇는다.
+ * `spare`는 이을 수 없는 것들의 때다. 하나를 두 번 쓰지 않게, 쓴 것은 뺀다
  */
-function reviewsAgree(p: PilotPr, unlinked: PilotJob[], bad: (why: string) => void): void {
+function reviewsAgree(p: PilotPr, spare: number[], bad: (why: string) => void): void {
   const ready = (t: number) => t < closedAt(p) && !draftAt(p, t);
-  const timesIn = (jobs: PilotJob[]) =>
-    jobs
-      .filter(
-        (j) =>
-          j.workflow === 'gates' &&
-          j.job === 'evaluate' &&
-          j.event === 'workflow_run' &&
-          j.attempt === 1 &&
-          minutes(j) > 0,
-      )
-      .map((j) => ms(j.at))
-      .sort((a, b) => a - b);
   const follows = (run: number, review: number) => run >= review && run - review < GATES_MS;
   const reviews = p.reviewed
     .map(ms)
@@ -513,20 +516,22 @@ function reviewsAgree(p: PilotPr, unlinked: PilotJob[], bad: (why: string) => vo
     .sort((a, b) => a - b);
   const left = [...reviews];
   let extra = 0;
-  for (const run of timesIn(p.jobs).filter(ready)) {
+  const ran = reviewRuns(p.jobs);
+  for (const run of ran.filter(ready)) {
     const i = left.findIndex((review) => follows(run, review));
     if (i < 0) extra += 1;
     else left.splice(i, 1);
   }
   if (extra) bad(`gates가 까닭 없이 ${extra}번 더 돌았다(workflow_run)`);
   // 잇달아 낸 리뷰는 앞 실행을 취소해 기록이 적을 수 있다. 마지막 것은 남는다
-  const ran = [...timesIn(p.jobs), ...timesIn(unlinked)];
-  const lost = reviews.filter(
-    (review, i) =>
-      !(reviews[i + 1] - review < GATES_MS) && !ran.some((run) => follows(run, review)),
-  );
-  if (lost.length)
-    bad(`gates가 다시 돌 때가 더 있었는데 기록이 ${lost.length}번 모자란다(workflow_run)`);
+  let lost = 0;
+  for (const [i, review] of reviews.entries()) {
+    if (reviews[i + 1] - review < GATES_MS || ran.some((run) => follows(run, review))) continue;
+    const k = spare.findIndex((run) => follows(run, review));
+    if (k < 0) lost += 1;
+    else spare.splice(k, 1);
+  }
+  if (lost) bad(`gates가 다시 돌 때가 더 있었는데 기록이 ${lost}번 모자란다(workflow_run)`);
 }
 
 function verifyMerged(f: PilotFile, ctx: Context): string[] {
@@ -536,6 +541,7 @@ function verifyMerged(f: PilotFile, ctx: Context): string[] {
   if (!f.prs.some((p) => p.planReviewed)) out.push('계획 검증(G1)을 거친 PR이 없다');
   let sum: number | null = milliOf(f.unlinked);
   if (sum === null) out.push('PR에 이을 수 없는 job의 단가를 모른다');
+  const spare = reviewRuns(f.unlinked);
   for (const p of f.prs) {
     const bad = (why: string) => out.push(`#${p.pr}: ${why}`);
     if (p.role !== 'merged' || p.mergedAt === null || p.closedAt === null) bad('병합되지 않았다');
@@ -555,7 +561,7 @@ function verifyMerged(f: PilotFile, ctx: Context): string[] {
     )
       bad('병합할 때 이미 통과한 check가 없다');
     statusesAsExpected(p, ctx, bad);
-    reviewsAgree(p, f.unlinked, bad);
+    reviewsAgree(p, spare, bad);
     if (!p.jobs.some((j) => j.head === null && minutes(j) > 0))
       bad('병합 뒤 main에서 돈 job의 기록이 없다');
     if (
