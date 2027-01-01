@@ -62,6 +62,10 @@ const draftPush = (head = sha('a'), when = at('01:00')) => [
   }),
 ];
 
+/** 병합 뒤 main에서 돈 것. 같은 트리면 이 job만 돈다 */
+const mainRun = () =>
+  job({ workflow: 'check', job: 'same-tree', event: 'push', head: null, at: at('04:01') });
+
 /** 01:00에 초안으로 열고 02:00에 준비 완료로 바꿔 `check`와 `gates`가 한 번씩 돈 PR */
 function base(pr: number, role: PilotPr['role']): PilotPr {
   const check = checkJob();
@@ -115,11 +119,16 @@ const openPr = (pr = 2) =>
     'failure',
     'open-blocking: 열린 차단 지적 1건: F1',
   );
-const mergedPr = (pr: number, o: Partial<PilotPr> = {}): PilotPr => ({
-  ...base(pr, 'merged'),
-  mergedAt: at('04:00'),
-  ...o,
-});
+const mergedPr = (pr: number, o: Partial<PilotPr> = {}): PilotPr => {
+  const p = base(pr, 'merged');
+  return { ...p, mergedAt: at('04:00'), jobs: [...p.jobs, mainRun()], ...o };
+};
+/** `check`가 한 번 더 돈 PR. job과 체크가 함께 는다 */
+const withCheck = (p: PilotPr, o: Partial<PilotJob> & { at: string }): PilotPr => {
+  const ran = checkJob({ workflow: 'check', seconds: 20, ...o });
+  const row = { ...p.checks[0], head: ran.head!, run: ran.run, startedAt: o.at, completedAt: o.at };
+  return { ...p, jobs: [...p.jobs, ran], checks: [...p.checks, row] };
+};
 
 const reject = (...prs: PilotPr[]) => record('reject', prs);
 const merged = (...prs: PilotPr[]) => record('merged', prs);
@@ -129,6 +138,22 @@ const threeMerged = () => [
   mergedPr(5),
 ];
 const problems = (f: unknown, stage: 'reject' | 'merged') => verify(f, stage).join('\n');
+/** 준비된 채로 main을 병합해 head가 둘이고, 리뷰로 gates가 한 번 더 돈 PR */
+const twoHeads = (p: PilotPr): PilotPr => ({
+  ...withCheck(
+    {
+      ...p,
+      jobs: [
+        ...p.jobs,
+        ...gatesJobs({ at: at('03:00'), head: sha('b') }),
+        ...gatesJobs({ at: at('03:30'), head: sha('b'), event: 'workflow_run' }),
+      ],
+    },
+    { at: at('03:00'), head: sha('b'), seconds: 400 },
+  ),
+  lastHead: sha('b'),
+  reviewed: [at('03:29')],
+});
 
 test('verify reject: 병합된 PR 없이 거부 시험 둘이 기대와 같으면 통과한다', () => {
   assert.equal(problems(reject(missingPr(), openPr()), 'reject'), '');
@@ -274,21 +299,8 @@ test('verify merged: 코드 변경과 계획 검증을 거친 것이 든 PR 셋�
   assert.equal(problems(merged(...threeMerged()), 'merged'), '');
   // 새 head(main 병합 갱신)와 재검증이 있어도 따로 세어 통과한다
   const [a, b, c] = threeMerged();
-  c.jobs.push(
-    job({
-      workflow: 'check',
-      job: 'check',
-      at: at('03:00'),
-      head: sha('b'),
-      seconds: 400,
-      labels: ['ubuntu-24.04-arm'],
-    }),
-    ...gatesJobs({ at: at('03:00'), head: sha('b') }),
-    ...gatesJobs({ at: at('03:30'), head: sha('b'), event: 'workflow_run' }),
-  );
-  c.lastHead = sha('b');
-  c.reviewed = [at('03:29')];
-  const f = merged(a, b, c);
+  const two = twoHeads(c);
+  const f = merged(a, b, two);
   assert.deepEqual(
     f.summary[2].heads.map((h) => [h.head[0], h.check, h.gates]),
     [
@@ -299,14 +311,15 @@ test('verify merged: 코드 변경과 계획 검증을 거친 것이 든 PR 셋�
   // 이 PR은 check가 둘이라 $0.07을 넘지만 평균은 아래다
   assert.equal(problems(f, 'merged'), '');
   // 앞 head일 때의 리뷰는 새 head에서 다시 돈 까닭이 아니다
-  assert.match(problems(merged(a, b, { ...c, reviewed: [at('02:30')] }), 'merged'), /까닭/);
+  assert.match(problems(merged(a, b, { ...two, reviewed: [at('02:30')] }), 'merged'), /까닭/);
 });
 
 test('verify merged: 수나 종류가 모자라거나 병합되지 않은 PR을 거부한다', () => {
   const [a, b, c] = threeMerged();
   assert.match(problems(merged(a, b), 'merged'), /3개/);
   assert.match(problems(merged(a, b, { ...c, pr: a.pr }), 'merged'), /같은 PR/);
-  assert.match(problems(merged(a, b, { ...c, mergedAt: null }), 'merged'), /병합/);
+  assert.match(problems(merged(a, b, { ...c, mergedAt: null }), 'merged'), /병합되지/);
+  assert.match(problems(merged(a, b, { ...c, closedAt: null }), 'merged'), /병합되지/);
   assert.match(problems(merged({ ...a, codeFiles: 0 }, b, c), 'merged'), /코드/);
   assert.match(problems(merged(a, { ...b, planReviewed: false }, c), 'merged'), /계획 검증/);
   // CI 판정으로 병합한 PR은 local의 시험이 아니다
@@ -318,26 +331,37 @@ test('verify merged: 초안에서 돈 job, 빠진 검증, 까닭 없는 재검�
   const [a, b, c] = threeMerged();
   const draft = { ...c, jobs: [...c.jobs, checkJob({ at: at('01:00') })] };
   assert.match(problems(merged(a, b, draft), 'merged'), /초안.*job/);
+  // 초안에서 돈 것은 준비된 head의 검증으로 세지 않는다
+  assert.deepEqual(merged(a, b, draft).summary[2].heads[0].check, { first: 1, again: {} });
+  // 초안일 때의 수정·리뷰·다시 열기는 아무것도 돌리지 않는다. 기록이 모자란 것이 아니다
+  const quiet = { edited: [at('01:30')], reviewed: [at('01:31')], reopened: [at('01:32')] };
+  assert.equal(problems(merged(a, b, { ...c, ...quiet }), 'merged'), '');
   const noGates = {
     ...c,
     jobs: c.jobs.filter((j) => j.workflow !== 'gates' || j.seconds === null),
   };
   assert.match(problems(merged(a, b, noGates), 'merged'), /gates/);
   const noCheck = { ...c, jobs: c.jobs.filter((j) => j.job !== 'check') };
-  assert.match(problems(merged(a, b, noCheck), 'merged'), /check/);
+  assert.match(problems(merged(a, b, noCheck), 'merged'), /check가 돌지 않았다/);
   // 같은 head의 check가 한 번 더 돌았다: 다시 연 기록이 있으면 재검증이고, 없으면 잘못이다
-  const twice = {
-    ...c,
-    jobs: [...c.jobs, checkJob({ workflow: 'check', at: at('03:00'), seconds: 20 })],
-  };
+  const twice = withCheck(c, { at: at('03:00') });
   assert.match(problems(merged(a, b, twice), 'merged'), /까닭/);
-  assert.equal(problems(merged(a, b, { ...twice, reopened: [at('02:59')] }), 'merged'), '');
+  const both = { ...twice, jobs: [...twice.jobs, ...gatesJobs({ at: at('03:00') })] };
+  assert.equal(problems(merged(a, b, { ...both, reopened: [at('02:59')] }), 'merged'), '');
   // `--undo` 뒤 다시 준비 완료로 바꾼 것, 다시 실행한 것도 재검증이다
   const undone = {
-    ...twice,
+    ...both,
     changes: [...c.changes, { at: at('02:50'), draft: true }, { at: at('02:59'), draft: false }],
   };
   assert.equal(problems(merged(a, b, undone), 'merged'), '');
+  // 준비된 채로 받은 head도 `--undo` 뒤의 준비 완료는 모두 재검증이다
+  const late = twoHeads(c);
+  const undoneLate = {
+    ...withCheck(late, { at: at('03:45'), head: sha('b') }),
+    changes: [...c.changes, { at: at('03:40'), draft: true }, { at: at('03:45'), draft: false }],
+  };
+  undoneLate.jobs.push(...gatesJobs({ at: at('03:45'), head: sha('b') }));
+  assert.equal(problems(merged(a, b, undoneLate), 'merged'), '');
   // gates도 같다. 본문 수정과 리뷰는 gates만 다시 돌린다. 초안일 때의 것은 까닭이 되지 않는다
   const gates = (event: string, o: Partial<PilotPr> = {}) =>
     problems(
@@ -348,8 +372,12 @@ test('verify merged: 초안에서 돈 job, 빠진 검증, 까닭 없는 재검�
   assert.match(gates('pull_request_target', { edited: [at('01:30')] }), /까닭/);
   assert.match(gates('pull_request_target', { reviewed: [at('02:59')] }), /까닭/);
   assert.equal(gates('pull_request_target', { edited: [at('02:59')] }), '');
-  assert.equal(gates('pull_request_target', { reopened: [at('02:59')] }), '');
-  assert.equal(gates('pull_request_target', { changes: undone.changes }), '');
+  // 까닭이 있는데 기록이 모자라도 거부한다: 취소됐거나 자료가 빠졌다
+  assert.match(gates('pull_request_target', { reopened: [at('02:59')] }), /check.*1번.*모자란다/);
+  assert.match(
+    gates('pull_request_target', { edited: [at('02:50'), at('02:59')] }),
+    /gates.*1번.*모자란다/,
+  );
   assert.match(gates('workflow_run'), /까닭/);
   assert.match(gates('workflow_run', { edited: [at('02:59')] }), /까닭/);
   assert.equal(gates('workflow_run', { reviewed: [at('02:59')] }), '');
@@ -363,10 +391,158 @@ test('verify merged: 초안에서 돈 job, 빠진 검증, 까닭 없는 재검�
   assert.equal(problems(merged(a, b, rerun), 'merged'), '');
 });
 
+test('verify: 성공한 check에는 시작한 뒤의 완료 시각이 있어야 한다', () => {
+  for (const o of [
+    { completedAt: null },
+    { completedAt: at('02:00') },
+    { conclusion: null },
+    { completedAt: '어제' },
+  ] as Partial<PilotPr['checks'][number]>[]) {
+    const p = missingPr();
+    Object.assign(p.checks[0], o);
+    assert.notEqual(problems(reject(p, openPr()), 'reject'), '', JSON.stringify(o));
+    const [a, b, c] = threeMerged();
+    Object.assign(c.checks[0], o);
+    assert.notEqual(problems(merged(a, b, c), 'merged'), '', JSON.stringify(o));
+  }
+});
+
+test('verify: 칸의 꼴이 틀리면 거부한다. job의 초는 0 이상의 정수나 null이다', () => {
+  for (const seconds of [undefined, -1, 1.5, '30', NaN]) {
+    const f = merged(...threeMerged());
+    // 1분보다 짧은 job은 초를 지워도 금액이 같아 요약으로는 드러나지 않는다
+    Object.assign(f.prs[2].jobs.at(-1)!, { seconds });
+    assert.match(problems(f, 'merged'), /형식.*seconds/, String(seconds));
+  }
+  // 계산에 쓰지 않는 앞 head의 시각도 본다
+  const [a, b, c] = threeMerged();
+  const two = twoHeads(c);
+  two.checks[0] = { ...two.checks[0], completedAt: '어제' };
+  assert.match(problems(merged(a, b, two), 'merged'), /형식.*completedAt/);
+});
+
+test('verify merged: 리뷰나 수정, 다시 실행으로 돈 것은 첫 검증이 아니다', () => {
+  const [a, b, c] = threeMerged();
+  const first = (workflow: string, o: Partial<PilotJob>, pr: Partial<PilotPr> = {}) => {
+    const jobs = c.jobs.map((j) =>
+      j.workflow === workflow && j.seconds !== null && j.head ? { ...j, ...o } : j,
+    );
+    return problems(merged(a, b, { ...c, jobs, ...pr }), 'merged');
+  };
+  assert.equal(first('gates', {}), '');
+  const review = { event: 'workflow_run', at: at('02:15') };
+  assert.match(first('gates', review, { reviewed: [at('02:14')] }), /gates가 돌지 않았다/);
+  const edit = { at: at('02:15') };
+  assert.match(first('gates', edit, { edited: [at('02:14')] }), /gates가 돌지 않았다/);
+  assert.match(first('gates', { attempt: 2 }), /gates가 돌지 않았다/);
+  assert.match(first('check-ready', { attempt: 2 }), /check가 돌지 않았다/);
+  // PR #341: 준비 완료 때의 check는 건너뛰고, 다시 연 때의 것만 돌았다
+  assert.match(first('check-ready', edit, { reopened: [at('02:14')] }), /check가 돌지 않았다/);
+});
+
+test('verify merged: 병합한 뒤의 수정과 리뷰는 재검증으로 세지 않고 금액에는 넣는다', () => {
+  const [a, b, c] = threeMerged();
+  const late = { edited: [at('04:10')], reviewed: [at('04:20')] };
+  // 실행이 있어도(같은 날 잰 것) 없어도(다른 날의 실행은 잰 기간 밖이다) 통과한다
+  assert.equal(problems(merged(a, b, { ...c, ...late }), 'merged'), '');
+  const f = merged(a, b, { ...c, ...late, jobs: [...c.jobs, ...gatesJobs({ at: at('04:10') })] });
+  assert.equal(problems(f, 'merged'), '');
+  assert.deepEqual(f.summary[2].heads[0].gates, { first: 1, again: {} });
+  assert.equal(f.summary[2].usd, 0.05);
+});
+
+test('verify merged: 준비된 head의 실행 기록이 통째로 없으면 거부한다', () => {
+  const [a, b, c] = threeMerged();
+  const two = twoHeads(c);
+  const without = (head: string) => ({ ...two, jobs: two.jobs.filter((j) => j.head !== head) });
+  assert.match(problems(merged(a, b, without(sha('b'))), 'merged'), /마지막 head/);
+  // 앞 head는 남은 체크로 안다
+  assert.match(problems(merged(a, b, without(sha('a'))), 'merged'), /체크와 실행 기록/);
+  // 체크까지 없으면 마지막 head의 번호로 안다
+  const bare = { ...c, lastHead: sha('b') };
+  assert.match(problems(merged(a, b, bare), 'merged'), /마지막 head/);
+});
+
+test('verify merged: 필수 체크가 하나라도 빠지거나 통과하지 않았으면 거부한다', () => {
+  for (const { context } of base(1, 'merged').required) {
+    const change = (o: object) => {
+      const [a, b, c] = threeMerged();
+      Object.assign(
+        c.required.find((r) => r.context === context)!,
+        o,
+      );
+      return problems(merged(a, b, c), 'merged');
+    };
+    assert.ok(change({ context: 'x' }).includes(`${context} 상태가 없다`), context);
+    assert.ok(change({ state: 'failure' }).includes(context), context);
+    assert.ok(change({ by: CFG.github.bot }).includes(context), context);
+  }
+});
+
+test('verify: 잰 자료의 어느 칸이나 항목이 빠져도 거부한다', () => {
+  type Any = Record<string, unknown> | unknown[];
+  const files: [string, () => PilotFile][] = [
+    ['reject', () => record('reject', [missingPr(), openPr()], [mainRun()])],
+    [
+      'merged',
+      () => {
+        const [a, b, c] = threeMerged();
+        return record('merged', [a, b, twoHeads(c)], [mainRun()]);
+      },
+    ],
+  ];
+  /** 자료 안의 모든 칸과 배열 항목. 요약은 자료에서 다시 계산하므로 뺀다 */
+  const places = (v: unknown, at: (string | number)[] = []): (string | number)[][] =>
+    !v || typeof v !== 'object'
+      ? []
+      : Object.entries(v).flatMap(([k, x]) => {
+          const here = [...at, Array.isArray(v) ? Number(k) : k];
+          return here[0] === 'summary' ? [] : [here, ...places(x, here)];
+        });
+  for (const [stage, make] of files) {
+    assert.equal(problems(make(), stage as 'reject'), '');
+    const passed: string[] = [];
+    for (const place of places(make())) {
+      const f = make();
+      const key = place.at(-1)!;
+      const parent = place.slice(0, -1).reduce<Any>((v, k) => v[k as never] as Any, f as never);
+      const gone = (parent as never)[key] as unknown;
+      if (Array.isArray(parent)) parent.splice(Number(key), 1);
+      else delete (parent as Record<string, unknown>)[key];
+      // 요약도 남은 자료에 맞춘다. 어긋난 요약 덕분에 거부되면 빠진 자료를 본 것이 아니다
+      let again = f;
+      try {
+        again = record(f.stage, f.prs, f.unlinked);
+        // `record`가 도로 채우는 칸
+        if (place.length === 1) delete (again as unknown as Record<string, unknown>)[key];
+      } catch {
+        // 계산할 수 없는 자료다
+      }
+      if (problems(again, stage as 'reject') === '')
+        passed.push(
+          Array.isArray(parent) ? `${place.at(-2)}: ${JSON.stringify(gone)}` : place.join('.'),
+        );
+    }
+    // 빠져도 이 파일만으로는 알 수 없는 것. 목록이 다 왔는지는 measure가 본다(total_count).
+    // 거부 시험의 gates는 횟수를 재지 않는다. 돌았다는 것은 검증 App이 쓴 상태로 안다
+    const known = (x: string) =>
+      /^jobs: .*("seconds":null|"job":"record")/.test(x) ||
+      (stage === 'reject' && /^jobs: .*"job":"evaluate"/.test(x)) ||
+      /^unlinked: /.test(x) ||
+      /^labels: /.test(x);
+    assert.deepEqual(
+      passed.filter((x) => !known(x)),
+      [],
+      stage,
+    );
+  }
+});
+
 test('verify merged: PR당 평균 금액이 $0.07을 넘거나 단가를 모르면 거부한다', () => {
   const [a, b, c] = threeMerged();
-  // check 8분(arm64 $0.005) + gates job 둘(1코어 $0.002) = $0.044
-  assert.equal(merged(a, b, c).summary[0].usd, 0.044);
+  // check 8분(arm64 $0.005) + gates job 둘과 병합 뒤 main의 job(1코어 $0.002) = $0.046
+  assert.equal(merged(a, b, c).summary[0].usd, 0.046);
+  assert.equal(merged(a, b, c).summary[0].heads.length, 1);
   const costly = (p: PilotPr) => ({
     ...p,
     jobs: p.jobs.map((j) => (j.job === 'check' ? { ...j, seconds: 14 * 60 } : j)),
@@ -378,31 +554,19 @@ test('verify merged: PR당 평균 금액이 $0.07을 넘거나 단가를 모르�
   };
   assert.equal(merged(a, b, unknown).summary[2].usd, null);
   assert.match(problems(merged(a, b, unknown), 'merged'), /단가/);
-  // 병합 뒤 main에서 돈 job도 그 PR의 금액이다. head의 검증으로는 세지 않는다
-  const main = job({
-    workflow: 'check',
-    job: 'same-tree',
-    event: 'push',
-    head: null,
-    at: at('04:01'),
-  });
-  const f = merged(a, b, { ...c, jobs: [...c.jobs, main] });
-  assert.equal(f.summary[2].usd, 0.046);
-  assert.equal(f.summary[2].heads.length, 1);
-  assert.equal(problems(f, 'merged'), '');
 });
 
 test('verify: PR에 이을 수 없는 job은 금액에 모두 더하고, 초안일 때 돈 것이면 거부한다', () => {
   const lost = (o: Partial<PilotJob>) =>
     job({ workflow: 'gates', job: 'evaluate', event: 'workflow_run', head: null, ...o });
-  // 셋의 합 $0.132에 $0.076을 더하면 평균 $0.0693, $0.08을 더하면 $0.0707이다
+  // 셋의 합 $0.138에 $0.07을 더하면 평균 $0.0693, $0.074를 더하면 $0.0707이다
   const of = (minutes: number, when = at('03:30')) =>
     problems(
       record('merged', threeMerged(), [lost({ seconds: minutes * 60, at: when })]),
       'merged',
     );
-  assert.equal(of(38), '');
-  assert.match(of(40), /\$0\.07/);
+  assert.equal(of(35), '');
+  assert.match(of(37), /\$0\.07/);
   assert.match(of(1, at('01:30')), /이을 수 없는/);
   assert.equal(of(1, at('00:30')), '');
   const unknown = record('merged', threeMerged(), [lost({ labels: ['(기타)'] })]);
@@ -476,8 +640,20 @@ function github(
         merged_at: at('04:00'),
         merge_commit_sha: sha('b'),
         draft: false,
+        commits: 2,
         head: { sha: sha('a') },
         ...o.pull,
+      },
+    ],
+    'pulls/7/commits': [{ sha: sha('c') }, { sha: sha('a') }],
+    // 번호를 이을 수 없어 job에는 없는 앞 head
+    [`commits/${sha('c')}/check-runs?check_name=check&filter=all`]: [
+      {
+        html_url: `https://github.com/o/r/actions/runs/9/job/98`,
+        started_at: at('01:01'),
+        completed_at: at('01:09'),
+        conclusion: 'success',
+        app: { id: ACTIONS },
       },
     ],
     'issues/7/timeline': [
@@ -592,8 +768,14 @@ test('measure: GitHub에서 읽은 것만으로 PR의 기록을 만든다', () =
       [50, 'same-tree', 60, true],
     ],
   );
-  assert.equal(p.checks.length, 1);
-  assert.deepEqual([p.checks[0].app, p.checks[0].run], [ACTIONS, 12]);
+  // 체크는 PR의 모든 커밋에서 찾는다. job이 이어지지 않은 head도 드러나게 한다
+  assert.deepEqual(
+    p.checks.map((c) => [c.head[0], c.app, c.run]),
+    [
+      ['a', ACTIONS, 12],
+      ['c', ACTIONS, 9],
+    ],
+  );
   // 문맥마다 마지막 상태만, 필수 체크만
   assert.deepEqual(p.required, [
     { context: 'review/claude', state: 'success', by: BOT, description: '로컬 승인 (m)' },
@@ -622,6 +804,8 @@ test('measure: 남의 증거로 계획 검증을 인정하지 않고, 이을 수
   // 병합 단계에서 아직 열려 있는 PR
   const open = { pull: { closed_at: null, merged_at: null } };
   assert.throws(() => measure({ ...o, gh: github(open) }), /닫히지/);
+  // 커밋 목록이 다 오지 않았다(GitHub은 250개까지만 준다)
+  assert.throws(() => measure({ ...o, gh: github({ pull: { commits: 251 } }) }), /커밋.*다 읽지/);
   // 병합 직후: main의 실행이 아직 보이지 않거나, 끝나지 않았거나, job 목록에 없다. 재면 금액이 적게 나온다
   for (const mainRuns of [
     [],

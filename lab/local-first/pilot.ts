@@ -29,6 +29,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const ACTIONS_APP_ID = 15368;
 /** 수용 기준 6: PR당 금액의 평균이 이보다 크면 안 된다(천분의 1달러) */
 const MAX_MILLI = 70;
+const CHECK_WORKFLOWS = ['check', 'check-ready'];
 const REVIEW_CONTEXTS = ['review/claude', 'review/codex', 'review-ledger'];
 
 export type Stage = 'reject' | 'merged';
@@ -70,7 +71,7 @@ export interface PilotPr {
   planReviewed: boolean;
   lastHead: string;
   jobs: PilotJob[];
-  /** 모든 head의 `check`라는 이름의 체크 */
+  /** PR의 모든 커밋에 있는 `check`라는 이름의 체크. `jobs`와 따로 읽어, 이어지지 않은 head를 드러낸다 */
   checks: {
     head: string;
     /** Actions 실행 번호. 다른 App의 것이면 null */
@@ -83,7 +84,10 @@ export interface PilotPr {
   /** 마지막 head의 필수 체크 가운데 커밋 상태인 것. `by`는 쓴 계정이다 */
   required: { context: string; state: string; by: string; description: string }[];
 }
-/** 첫 검증과 재검증의 수. 재검증은 실행을 만든 이벤트로 나누고, 다시 실행한 것은 `rerun`이다 */
+/**
+ * 첫 검증과 재검증의 수. 첫 검증은 준비 완료나 준비된 채의 push가 만든 실행이다(없으면 0).
+ * 재검증은 실행을 만든 이벤트로 나누고, 다시 실행한 것은 `rerun`이다
+ */
 interface Counted {
   first: number;
   again: Record<string, number>;
@@ -141,14 +145,21 @@ function draftAt(p: PilotPr, t: number): boolean {
   return draft;
 }
 
+/** 닫힌 뒤의 수정과 리뷰로 돈 것은 병합을 위한 검증이 아니다(금액에는 넣는다) */
+const closedAt = (p: PilotPr): number => (p.closedAt === null ? Infinity : ms(p.closedAt));
+
 interface HeadSpan {
   head: string;
   from: number;
   to: number;
   /** 이 커밋이 head인 동안 처음으로 준비 완료였던 때. 없으면 null */
   readyAt: number | null;
-  /** head인 동안 초안에서 준비 완료로 바뀐 횟수 */
-  readied: number;
+  /** head인 동안 준비 완료로 다시 바꾸거나 닫았다 다시 연 때. `check`와 `gates`가 다시 돈다 */
+  restarted: number[];
+  /** 준비된 head의 제목·본문·base를 바꾼 때. `gates`만 다시 돈다 */
+  edited: number[];
+  /** 준비된 head에 리뷰를 내거나 철회한 때. `gates`가 `workflow_run`으로 다시 돈다 */
+  reviewed: number[];
 }
 /** PR의 head들과 그 기간. push마다 실행이 생기므로(건너뛰어도) 그 커밋의 첫 실행이 head가 된 때다 */
 function headSpans(p: PilotPr): HeadSpan[] {
@@ -157,30 +168,52 @@ function headSpans(p: PilotPr): HeadSpan[] {
     if (j.head !== null) first.set(j.head, Math.min(first.get(j.head) ?? Infinity, ms(j.at)));
   const sorted = [...first].sort((a, b) => a[1] - b[1]);
   return sorted.map(([head, from], i) => {
-    const to = sorted[i + 1]?.[1] ?? Infinity;
-    const ready = p.changes.filter((c) => !c.draft && ms(c.at) >= from && ms(c.at) < to);
+    const to = sorted[i + 1]?.[1] ?? closedAt(p);
+    const within = (times: string[]) => times.map(ms).filter((x) => x >= from && x < to);
+    /** 초안일 때의 것은 아무것도 돌리지 않는다 */
+    const inReady = (times: string[]) => within(times).filter((x) => !draftAt(p, x));
+    const ready = within(p.changes.filter((c) => !c.draft).map((c) => c.at));
+    const drafted = draftAt(p, from);
     return {
       head,
       from,
       to,
-      readyAt: draftAt(p, from) ? (ready.length ? ms(ready[0].at) : null) : from,
-      readied: ready.length,
+      readyAt: drafted ? (ready[0] ?? null) : from,
+      restarted: [...ready.slice(drafted ? 1 : 0), ...inReady(p.reopened)],
+      edited: inReady(p.edited),
+      reviewed: inReady(p.reviewed),
     };
   });
 }
 
-function count(p: PilotPr, head: string, workflows: string[], job: string): Counted {
+/** 준비된 head에서 돈 것만 센다. `causes`는 같은 이벤트로 다시 돌린 때다 */
+function count(
+  p: PilotPr,
+  span: HeadSpan,
+  o: { workflows: string[]; job: string; event: string; causes: number[] },
+): Counted {
   const ran = p.jobs
     .filter(
-      (j) => j.head === head && workflows.includes(j.workflow) && j.job === job && minutes(j) > 0,
+      (j) =>
+        j.head === span.head &&
+        o.workflows.includes(j.workflow) &&
+        j.job === o.job &&
+        minutes(j) > 0 &&
+        !draftAt(p, ms(j.at)) &&
+        ms(j.at) < closedAt(p),
     )
     .sort((a, b) => ms(a.at) - ms(b.at) || a.run - b.run || a.attempt - b.attempt);
+  // 수정·리뷰·다시 열기로 돈 것이나 다시 실행한 것만 있으면, 첫 실행은 취소됐거나 기록에서 빠진 것이다
+  const first = ran.find(
+    (j) => j.attempt === 1 && j.event === o.event && !o.causes.some((c) => c <= ms(j.at)),
+  );
   const again: Record<string, number> = {};
-  for (const j of ran.slice(1)) {
-    const why = j.attempt > 1 ? 'rerun' : j.event;
-    again[why] = (again[why] ?? 0) + 1;
-  }
-  return { first: Math.min(ran.length, 1), again };
+  for (const j of ran)
+    if (j !== first) {
+      const why = j.attempt > 1 ? 'rerun' : j.event;
+      again[why] = (again[why] ?? 0) + 1;
+    }
+  return { first: first ? 1 : 0, again };
 }
 
 function milliOf(jobs: PilotJob[]): number | null {
@@ -206,8 +239,18 @@ function summarize(p: PilotPr): Summary {
       .filter((h) => h.readyAt !== null)
       .map((h) => ({
         head: h.head,
-        check: count(p, h.head, ['check', 'check-ready'], 'check'),
-        gates: count(p, h.head, ['gates'], 'evaluate'),
+        check: count(p, h, {
+          workflows: CHECK_WORKFLOWS,
+          job: 'check',
+          event: 'pull_request',
+          causes: h.restarted,
+        }),
+        gates: count(p, h, {
+          workflows: ['gates'],
+          job: 'evaluate',
+          event: 'pull_request_target',
+          causes: [...h.restarted, ...h.edited],
+        }),
       })),
   };
 }
@@ -222,6 +265,77 @@ export const record = (stage: Stage, prs: PilotPr[], unlinked: PilotJob[] = []):
 
 // ---------- 확인 ----------
 
+type Is = (v: unknown) => boolean;
+const isText: Is = (v) => typeof v === 'string';
+const isFlag: Is = (v) => typeof v === 'boolean';
+const isTime: Is = (v) => typeof v === 'string' && !Number.isNaN(Date.parse(v));
+const isSha: Is = (v) => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
+const whole =
+  (min: number): Is =>
+  (v) =>
+    Number.isSafeInteger(v) && (v as number) >= min;
+const orNull =
+  (is: Is): Is =>
+  (v) =>
+    v === null || is(v);
+const listOf =
+  (is: Is): Is =>
+  (v) =>
+    Array.isArray(v) && v.every(is);
+/** 칸이 모두 있고 꼴이 맞는가. 아니면 그 칸의 이름을 담아 던진다. 빠진 칸은 계산에서 조용히 0이나 거짓이 된다 */
+const shape =
+  <T>(fields: Record<keyof T, Is>): Is =>
+  (v) => {
+    for (const [key, is] of Object.entries<Is>(fields))
+      if (!is(obj(v)[key])) throw new Error(`${key}가 없거나 꼴이 틀리다`);
+    return true;
+  };
+const isJob = shape<PilotJob>({
+  run: whole(1),
+  attempt: whole(1),
+  workflow: isText,
+  job: isText,
+  event: isText,
+  at: isTime,
+  head: orNull(isSha),
+  seconds: orNull(whole(0)),
+  labels: listOf(isText),
+});
+const isPr = shape<PilotPr>({
+  pr: whole(1),
+  role: isText,
+  createdAt: isTime,
+  closedAt: orNull(isTime),
+  mergedAt: orNull(isTime),
+  draftAtOpen: isFlag,
+  changes: listOf(shape<PilotPr['changes'][number]>({ at: isTime, draft: isFlag })),
+  reopened: listOf(isTime),
+  edited: listOf(isTime),
+  reviewed: listOf(isTime),
+  codeFiles: whole(0),
+  planReviewed: isFlag,
+  lastHead: isSha,
+  jobs: listOf(isJob),
+  checks: listOf(
+    shape<PilotPr['checks'][number]>({
+      head: isSha,
+      run: orNull(whole(1)),
+      startedAt: isTime,
+      completedAt: orNull(isTime),
+      conclusion: orNull(isText),
+      app: whole(1),
+    }),
+  ),
+  required: listOf(
+    shape<PilotPr['required'][number]>({
+      context: isText,
+      state: isText,
+      by: isText,
+      description: isText,
+    }),
+  ),
+});
+
 /** 어긋난 점들. 비어 있으면 통과다 */
 export function verify(file: unknown, stage: string): string[] {
   try {
@@ -230,6 +344,8 @@ export function verify(file: unknown, stage: string): string[] {
       return ['형식: 잰 파일이 아니거나 PR이 없다'];
     if (stage !== 'reject' && stage !== 'merged') return [`단계는 reject나 merged다: ${stage}`];
     if (f.stage !== stage) return [`단계가 다르다: ${stage}를 확인하는데 파일은 ${f.stage}다`];
+    f.prs.forEach(isPr);
+    if (!listOf(isJob)(f.unlinked)) return ['형식: 이을 수 없는 job의 목록이 없다'];
     const out: string[] = [];
     if (!isDeepStrictEqual(f.summary, f.prs.map(summarize)))
       out.push('요약이 잰 원자료에서 다시 계산한 값과 다르다');
@@ -274,30 +390,36 @@ function verifyReject(f: PilotFile, ctx: Context): string[] {
     const bad = (why: string) => out.push(`#${p.pr}(${p.role}): ${why}`);
     if (p.mergedAt !== null) bad('병합됐다');
     draftSkipped(p, bad);
-    for (const context of ctx.contexts) {
-      const got = p.required.find((r) => r.context === context);
-      if (!got) bad(`${context} 상태가 없다`);
-      else if (got.by !== ctx.bot) bad(`${context}를 검증 App이 아닌 ${got.by}가 썼다`);
-      else {
-        const [state, code] =
-          p.role === 'missing' && REVIEW_CONTEXTS.includes(context)
-            ? ['error', EVIDENCE_REASONS.missing]
-            : p.role === 'open' && context === 'review-ledger'
-              ? ['failure', EVIDENCE_REASONS.open]
-              : ['success', null];
-        // 열린 지적이 있는 PR의 review/*는 판정마다 다르다. 여기서 정하지 않는다
-        if (p.role === 'open' && context.startsWith('review/')) continue;
-        if (got.state !== state || (code !== null && !got.description.startsWith(`${code}: `)))
-          bad(
-            `${context}가 ${got.state}(${got.description})다. ${state}${code ? `(${code})` : ''}여야 한다`,
-          );
-      }
-    }
+    checkPassed(p, bad);
+    statusesAsExpected(p, ctx, bad);
   }
   return out;
 }
 
-/** 초안에서 검사가 돌지 않았고, 준비 완료로 바꾼 뒤에 돈 `check`만 성공인가 */
+/** 검증 App이 쓴 필수 체크가 모두 있고, 역할마다 기대한 상태인가. 병합된 PR은 모두 성공이다 */
+function statusesAsExpected(p: PilotPr, ctx: Context, bad: (why: string) => void): void {
+  for (const context of ctx.contexts) {
+    const got = p.required.find((r) => r.context === context);
+    if (!got) bad(`${context} 상태가 없다`);
+    else if (got.by !== ctx.bot) bad(`${context}를 검증 App이 아닌 ${got.by}가 썼다`);
+    else {
+      const [state, code] =
+        p.role === 'missing' && REVIEW_CONTEXTS.includes(context)
+          ? ['error', EVIDENCE_REASONS.missing]
+          : p.role === 'open' && context === 'review-ledger'
+            ? ['failure', EVIDENCE_REASONS.open]
+            : ['success', null];
+      // 열린 지적이 있는 PR의 review/*는 판정마다 다르다. 여기서 정하지 않는다
+      if (p.role === 'open' && context.startsWith('review/')) continue;
+      if (got.state !== state || (code !== null && !got.description.startsWith(`${code}: `)))
+        bad(
+          `${context}가 ${got.state}(${got.description})다. ${state}${code ? `(${code})` : ''}여야 한다`,
+        );
+    }
+  }
+}
+
+/** 초안에서 검사가 돌지 않았고, 준비 완료로 바꾸기 전에 시작한 `check`가 없는가 */
 function draftSkipped(p: PilotPr, bad: (why: string) => void): void {
   const { draftJobs } = summarize(p);
   if (draftJobs) bad(`초안에서 과금되는 job이 ${draftJobs}개 돌았다`);
@@ -311,7 +433,20 @@ function draftSkipped(p: PilotPr, bad: (why: string) => void): void {
     )
   )
     bad('초안일 때 시작한 check가 있다');
-  const mine = p.checks.filter((c) => c.head === p.lastHead && c.app === ACTIONS_APP_ID);
+}
+
+/** 체크와 실행 기록이 서로 맞고, 마지막 head의 `check`가 통과했는가 */
+function checkPassed(p: PilotPr, bad: (why: string) => void): void {
+  const ours = p.checks.filter((c) => c.app === ACTIONS_APP_ID);
+  // 둘은 따로 읽은 것이다. 한쪽에만 있으면 head나 실행이 기록에서 빠졌다
+  const rows = new Set(ours.map((c) => `${c.head} ${c.run}`));
+  const ran = new Set(
+    p.jobs
+      .filter((j) => j.head !== null && CHECK_WORKFLOWS.includes(j.workflow) && j.job === 'check')
+      .map((j) => `${j.head} ${j.run}`),
+  );
+  if (!isDeepStrictEqual(rows, ran)) bad('check의 체크와 실행 기록이 서로 맞지 않는다');
+  const mine = ours.filter((c) => c.head === p.lastHead);
   if (mine.some((c) => c.conclusion === 'skipped' || c.conclusion === 'neutral'))
     bad('검사하지 않고 성공으로 치는 check가 있다');
   // GitHub은 워크플로마다 가장 최근 것을 본다. 앞서 성공했어도 다시 실행해 실패했으면 막힌 PR이다
@@ -319,10 +454,12 @@ function draftSkipped(p: PilotPr, bad: (why: string) => void): void {
   for (const c of [...mine].sort((a, b) => ms(a.startedAt) - ms(b.startedAt)))
     latest.set(p.jobs.find((j) => j.run === c.run)?.workflow, c);
   if (latest.has(undefined)) bad('어느 실행의 것인지 모르는 check가 있다');
-  if (!latest.size) bad('준비 완료 뒤에 돈 check(GitHub Actions)가 없다');
+  if (!latest.size) bad('마지막 head에서 돈 check(GitHub Actions)가 없다');
   for (const c of latest.values())
     if (c.conclusion !== 'success')
       bad(`마지막 check가 통과하지 않았다(${c.conclusion ?? '도는 중'})`);
+    else if (c.completedAt === null || ms(c.completedAt) < ms(c.startedAt))
+      bad('통과한 check의 완료 시각이 없거나 시작보다 앞선다');
 }
 
 function verifyMerged(f: PilotFile, ctx: Context): string[] {
@@ -334,7 +471,11 @@ function verifyMerged(f: PilotFile, ctx: Context): string[] {
   if (sum === null) out.push('PR에 이을 수 없는 job의 단가를 모른다');
   for (const p of f.prs) {
     const bad = (why: string) => out.push(`#${p.pr}: ${why}`);
-    if (p.role !== 'merged' || p.mergedAt === null) bad('병합되지 않았다');
+    if (p.role !== 'merged' || p.mergedAt === null || p.closedAt === null) bad('병합되지 않았다');
+    checkPassed(p, bad);
+    statusesAsExpected(p, ctx, bad);
+    if (!p.jobs.some((j) => j.head === null && minutes(j) > 0))
+      bad('병합 뒤 main에서 돈 job의 기록이 없다');
     if (
       !p.required.some(
         (r) =>
@@ -347,29 +488,27 @@ function verifyMerged(f: PilotFile, ctx: Context): string[] {
       bad('로컬 판정으로 승인된 PR이 아니다');
     const s = summarize(p);
     if (s.draftJobs) bad(`초안에서 과금되는 job이 ${s.draftJobs}개 돌았다`);
-    if (!s.heads.length) bad('준비 완료인 head가 없다');
+    if (s.heads.at(-1)?.head !== p.lastHead) bad('마지막 head의 실행 기록이 없다');
     for (const h of s.heads) {
       const at = h.head.slice(0, 7);
       if (h.check.first !== 1) bad(`${at}: check가 돌지 않았다`);
       if (h.gates.first !== 1) bad(`${at}: gates가 돌지 않았다`);
-      // 같은 head에서 다시 도는 까닭: 둘 다 다시 열기와 `--undo` 뒤의 준비 완료, gates는 수정과 리뷰도다.
-      // 초안일 때의 것은 아무것도 돌리지 않는다. 다시 실행한 것(rerun)은 그대로 까닭이다
+      // 재검증의 수는 다시 돌린 때의 수와 같아야 한다. 다시 실행한 것(rerun)은 그대로 까닭이다
       const span = headSpans(p).find((x) => x.head === h.head)!;
-      const inReady = (times: string[]) =>
-        times.filter((t) => ms(t) >= span.from && ms(t) < span.to && !draftAt(p, ms(t))).length;
-      const again = span.readied - (draftAt(p, span.from) ? 1 : 0) + inReady(p.reopened);
       const why: Record<'check' | 'gates', Record<string, number>> = {
-        check: { pull_request: again },
+        check: { pull_request: span.restarted.length },
         gates: {
-          pull_request_target: again + inReady(p.edited),
-          workflow_run: inReady(p.reviewed),
+          pull_request_target: span.restarted.length + span.edited.length,
+          workflow_run: span.reviewed.length,
         },
       };
       for (const name of ['check', 'gates'] as const)
-        for (const [event, n] of Object.entries(h[name].again)) {
-          const extra = n - (why[name][event] ?? 0);
-          if (event !== 'rerun' && extra > 0)
-            bad(`${at}: ${name}가 까닭 없이 ${extra}번 더 돌았다(${event})`);
+        for (const event of new Set([...Object.keys(why[name]), ...Object.keys(h[name].again)])) {
+          if (event === 'rerun') continue;
+          const extra = (h[name].again[event] ?? 0) - (why[name][event] ?? 0);
+          if (extra > 0) bad(`${at}: ${name}가 까닭 없이 ${extra}번 더 돌았다(${event})`);
+          if (extra < 0)
+            bad(`${at}: ${name}가 다시 돌 때가 더 있었는데 기록이 ${-extra}번 모자란다(${event})`);
         }
     }
     const milli = milliOf(p.jobs);
@@ -505,8 +644,14 @@ export function measure(o: {
       (j) => j.pr === pr || (j.offPr && mainRuns.some((r) => r.id === j.runId)),
     );
     const jobs = toJobs(mine);
-    const heads = [...new Set([lastHead, ...jobs.flatMap((j) => (j.head ? [j.head] : []))])];
-    const checks = heads.flatMap((head) =>
+    // job이 이어지지 않은 head도 드러나게 PR의 커밋에서도 찾는다. GitHub은 커밋을 250개까지만 준다
+    const commits = gh.list(`pulls/${pr}/commits`).map((c) => text(obj(c).sha, 'sha'));
+    if (commits.length !== v.commits)
+      throw new Error(
+        `PR #${pr}의 커밋을 다 읽지 못했다(${String(v.commits)}개 가운데 ${commits.length}개)`,
+      );
+    const heads = new Set([lastHead, ...jobs.flatMap((j) => (j.head ? [j.head] : [])), ...commits]);
+    const checks = [...heads].flatMap((head) =>
       gh.list(`commits/${head}/check-runs?check_name=check&filter=all`).map((c) => {
         const r = obj(c);
         const run = /\/actions\/runs\/(\d+)\//.exec(String(r.html_url))?.[1];
@@ -578,9 +723,11 @@ const jqFor = (p: string): string =>
           ? '.[] | {context, state, description, creator: {login: .creator.login}} | tojson'
           : p.endsWith('/files')
             ? '.[] | {filename} | tojson'
-            : p.endsWith('/comments')
-              ? '.[] | {id, user: {login: .user.login}, body} | tojson'
-              : '{created_at, closed_at, merged_at, merge_commit_sha, draft, head: {sha: .head.sha}} | tojson';
+            : p.endsWith('/commits')
+              ? '.[] | {sha} | tojson'
+              : p.endsWith('/comments')
+                ? '.[] | {id, user: {login: .user.login}, body} | tojson'
+                : '{created_at, closed_at, merged_at, merge_commit_sha, draft, commits, head: {sha: .head.sha}} | tojson';
 
 const EDITS_QUERY = `query($owner: String!, $repo: String!, $pr: Int!) {
   repository(owner: $owner, name: $repo) {
