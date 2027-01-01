@@ -454,6 +454,8 @@ test('이 리포의 설정: 테스트가 읽는 파일은 건너뛰기 대상이
     'lab/q10-db/q10-trial-workflow.patch',
     // profile-web-db.test.ts가 웹 프로파일 README의 DB 절과 맞대는 실측 결과: 보호 경로라 건너뛰지 않는다(Issue #225)
     'lab/q10-db/results/darwin-arm64.json',
+    // local-first-pilot.test.ts가 불러 쓰는 시험 스크립트: 보호 경로라 건너뛰지 않는다(Issue #333)
+    'lab/local-first/pilot.ts',
   ];
   for (const f of read) assert.equal(testInert(f, cfg), false, f);
   for (const f of [

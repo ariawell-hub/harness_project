@@ -32,7 +32,22 @@ Codex가 막은 head를 Claude 두 모델이 같은 입력으로 보면 무엇�
 - 같은 문제인지는 봇(`claude-opus-5-6`)이 두 근거를 읽고 정했다.
 - 이 결과로 등급표를 바꾸지 않는다.
 
-## 워크플로 패치 적용 방법 (step4, 제작자)
+## 워크플로 패치 적용 방법 (step5, 제작자)
+
+[check-ready.patch](check-ready.patch)는 워크플로 두 개만 바꾼다: `check.yml`(수정)과 `check-ready.yml`(새 파일). 봇 토큰에는 `workflow` 권한이 없어 제작자가 올린다. 절차는 [SECURITY.md](../../docs/SECURITY.md)의 "워크플로 변경 절차"다.
+
+바뀌는 것: 준비 완료로 바꾼 때(`ready_for_review`)의 `check`를 `check.yml`에서 빼고 `check-ready.yml`이 돌린다. 변수 `REVIEW_MODE`가 `local`일 때만 돈다. 검사 단계는 같다.
+
+이유: step4의 `check.yml`은 변수가 없는 리포에서 준비 완료로 바꾸면 `check`를 건너뛴 실행을 하나 더 만들었다. GitHub은 필수 체크를 볼 때 워크플로마다 가장 최근 실행만 세므로, 그 실행이 같은 head의 앞선 통과를 가렸다. PR #341은 승인 뒤에도 `BLOCKED`였고, 닫았다 다시 열어 `check`를 새로 돌린 뒤 병합됐다.
+
+## 시험을 재는 스크립트 (step5)
+
+[pilot.ts](pilot.ts)는 `local` 방식의 시험 PR을 재고 확인한다. `measure`는 GitHub을 읽기만 하고, `verify`는 네트워크 없이 잰 파일의 원자료에서 다시 계산해 견준다. 사용법은 파일의 첫 주석에 있다. 거부 시험(`reject`)을 통과한 뒤에 병합 시험(`merged`)을 한다.
+
+- 어느 PR의 것인지 이을 수 없는 과금 job(병합 직전에 시작해 상태를 남기지 못한 실행)은 `unlinked`에 따로 적고 금액에 모두 더한다. 적게 센 값으로 "예산 안"이라고 판단하지 않게 한다.
+- `ci` 방식으로 병합한 PR #341을 재 보았다(2026-12-31): PR 하나에 $0.314(이을 수 없는 job $0.004 포함)이고, `verify --stage merged`는 초안에서 돈 job 25개, 로컬 판정이 아닌 승인, 금액 초과로 거부한다.
+
+## 워크플로 패치 적용 방법 (step4, 제작자. 2026-12-31에 적용함)
 
 [workflows.patch](workflows.patch)는 워크플로 다섯 개(`check.yml`, `gates.yml`, `judge-claude.yml`, `judge-codex.yml`, `review-trigger.yml`)만 바꾼다. 봇 토큰에는 `workflow` 권한이 없어 제작자가 올린다. 절차는 [SECURITY.md](../../docs/SECURITY.md)의 "워크플로 변경 절차"다.
 

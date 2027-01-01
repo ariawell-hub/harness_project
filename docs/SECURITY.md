@@ -143,6 +143,49 @@ main의 필수 상태 체크는 제작자가 리포 설정에서 등록한다(�
 
 봇은 이 변수를 만들거나 바꾸거나 지우지 않는다(R20. L1 훅이 `gh variable set/delete`와 `gh api …/actions/variables`를 막는다). 개인 계정 리포에서는 리포의 다른 협업자도 리포 변수를 바꿀 수 있지만, 위 표대로 두 러너 사이를 오갈 뿐이다.
 
+## 로컬 판정 방식의 변수 (제작자)
+
+반복 검증을 작업 PC에서 하고 GitHub 검증은 준비된 head에서 한 번만 하는 방식이다([ADR-0010](decisions/ADR-0010-local-first-review.md)). 두 값으로 켠다. 설정 `ci.reviewMode`는 **무엇이 병합을 정하는지**를, 리포 변수 `REVIEW_MODE`는 **과금되는 job을 끌지**를 정한다. 설정은 봇이 PR로 바꾸고(위험도 높음이라 제작자가 승인한다) 변수는 제작자가 바꾼다.
+
+| main의 설정 `ci.reviewMode` | 변수 `REVIEW_MODE` | 결과                                                                                               |
+| --------------------------- | ------------------ | -------------------------------------------------------------------------------------------------- |
+| `ci`(없어도 같다)           | 없음               | 기본. push마다 CI의 두 판정이 병합을 정한다                                                        |
+| `ci`                        | `local`            | 판정이 돌지 않아 병합이 막힌다. 안전하지만 쓸 수 없다                                              |
+| `local`                     | 없음               | 로컬 판정의 증거가 병합을 정한다. 초안에서도 `check`와 `gates`가 돌아 요금은 다 줄지 않는다        |
+| `local`                     | `local`            | 목표 상태. 초안에서는 GitHub 검증이 돌지 않고, 준비 완료로 바꾸면 `check`와 `gates`가 한 번씩 돈다 |
+
+잃는 보장: `local`에서는 작성자가 리뷰 승인을 위조할 수 없다는 보장이 없다. 증거를 봇 계정이 쓰므로, 봇이 지어낸 증거를 GitHub에서는 알 수 없다. 전체 목록은 ADR-0010의 "잃는 보장"이다. 외부 개발자가 PR을 올리는 리포에서는 켜지 않는다.
+
+켜기 전에:
+
+1. 작업 PC에 리뷰 전용 Codex 폴더를 만들고 로그인한다. 평소 쓰는 `~/.codex`에 전역 지침 파일이 있으면 `pre-review`가 거부하기 때문이다. 기존 폴더의 `auth.json`을 복사하지 않고 새로 로그인한다.
+
+   ```bash
+   mkdir -p ~/.codex-review && CODEX_HOME=~/.codex-review codex login
+   ```
+
+   봇은 이 폴더를 `CODEX_HOME`으로 넘겨 `pre-review`를 부른다. 확인: `pre-review --probe-only`가 두 검증자 모두 종료 코드 0으로 끝난다.
+
+2. GitHub 지출 한도를 정한다. <https://github.com/settings/billing> → Budgets and alerts → New budget에서 Actions의 예산을 만들고 "Stop usage when budget limit is reached"를 고른다. 이 항목을 고르지 않으면 한도를 넘어도 알림만 오고 멈추지 않는다([GitHub 문서](https://docs.github.com/en/billing/how-tos/set-up-budgets)). 예산은 만든 뒤의 사용량부터 센다. 한도에 닿으면 `check`가 돌지 못해 병합이 멈출 수 있다.
+
+켜기: 설정을 `local`로 바꾼 PR이 병합된 뒤에 한다. GitHub → 리포 → Settings → Secrets and variables → Actions → Variables 탭 → New repository variable. Name `REVIEW_MODE`, Value `local`. 시크릿이 아니라 변수다. 봇이 Issue로 요청할 때 하고, 넣은 뒤 알려 준다.
+
+확인: 봇은 다음 초안 PR의 push에서 `check`와 `gates`의 job이 건너뛰어지고, `pr-ready` 뒤에 `check`(`check-ready` 워크플로)와 `gates`가 도는 것을 본다. 봇은 이 변수를 만들거나 바꾸거나 지우지 않는다(R20. L1 훅이 막는다).
+
+되돌리기:
+
+1. 봇이 설정을 `ci`로 바꾸는 PR을 올린다. 이 PR은 main의 설정(`local`)으로 검증받는다. 제작자가 승인하면 병합된다.
+2. 병합된 뒤 제작자가 같은 화면에서 변수 `REVIEW_MODE`를 지운다. 지울 때까지는 위 표의 둘째 줄이라 새 PR의 병합이 막힌다.
+3. 열려 있던 PR은 CI 판정을 새로 받는다. 로컬 판정의 승인은 이어받지 않는다. 다음 push로 `check`를 돌리거나 PR을 닫았다 다시 연다.
+
+비상 절차: `local` 경로가 고장 나 되돌리는 PR도 병합되지 않을 때만 쓴다. **제작자가 한다. 봇은 어느 단계도 하지 않는다**(R20).
+
+1. 변수 `REVIEW_MODE`를 지운다.
+2. 열린 PR의 자동 병합을 모두 끈다(PR 화면의 "Disable auto-merge"). 다음 단계에서 필수 체크를 끄면, 검증을 기다리던 PR이 검증 없이 병합될 수 있다.
+3. Settings → Branches → `main` 보호 규칙 → Edit에서 "Require status checks to pass before merging"을 잠시 끈다. 끄기 전에 등록된 체크와 출처를 적어 둔다("필수 체크 등록"의 표와 같다).
+4. 설정을 `ci`로 되돌리는 PR의 변경이 그 한 줄뿐인지 보고 직접 병합한다. 다른 PR은 병합하지 않는다.
+5. 바로 "Require status checks to pass before merging"을 다시 켜고 체크와 출처를 되돌린다. 봇이 `node scripts/harness.ts required-checks`로 확인한다. 확인한 뒤에 봇이 자동 병합을 다시 켠다.
+
 ## 에이전트용 브라우저 프로필 (제작자)
 
 대화 세션의 에이전트는 MCP 도구로 Chrome을 직접 조종한다(Claude in Chrome 확장, Playwright). L1 훅은 브라우저 도구의 입력에 GitHub 주소가 있으면 막지만(설계서 13.1절), 브라우저 안에서 링크를 누르거나 이미 열린 탭을 조작해 GitHub에 닿는 경로는 보지 못한다. 그 브라우저 프로필에 제작자 GitHub 계정이 로그인되어 있으면 에이전트가 제작자 이름으로 PR을 승인하거나 설정을 바꿀 수 있다(E5, R20).
@@ -212,7 +255,7 @@ GitHub은 공개 리포에서 `pull_request_target` 이벤트로 도는 워크�
    | 이벤트                | 쓰는 워크플로                                                       |
    | --------------------- | ------------------------------------------------------------------- |
    | `push`                | `check`(main)                                                       |
-   | `pull_request`        | `check`                                                             |
+   | `pull_request`        | `check`, `check-ready`                                              |
    | `pull_request_target` | `gates`                                                             |
    | `pull_request_review` | `review-trigger`                                                    |
    | `workflow_run`        | `gates`, `judge-claude`, `judge-codex`, `revert`                    |

@@ -143,6 +143,9 @@ export function adoptConfig(i: AdoptConfigInput): Json {
   if (i.bot) github.bot = i.bot;
   if (facts.git.defaultBranch) github.defaultBranch = facts.git.defaultBranch;
   github.collaborators = [];
+  // 템플릿 리포가 고른 판정 방식이다. 대상은 기본값(ci)으로 시작하고, local은 제작자가 고른다(ADR-0010)
+  const ci: Json = { ...(template.ci as Json) };
+  delete ci.reviewMode;
   const protectedPaths = template.protectedPaths as string[];
   // exclude는 없을 수 있다(doc-lint가 빈 목록으로 본다). 더할 것이 없으면 템플릿의 값 그대로 둔다(PR #310 원장 F7)
   const docLint = base.docLint as { exclude?: string[] };
@@ -170,7 +173,7 @@ export function adoptConfig(i: AdoptConfigInput): Json {
       : docLint,
     testEffect: vitest ? { ...webTestEffect, files: testFiles } : null,
     // 템플릿의 재현 설정은 이 리포의 scripts/test와 node --test용이다
-    ci: { ...(template.ci as Json), repro: null },
+    ci: { ...ci, repro: null },
     // deps-guard는 pnpm lockfile만 읽는다. 다른 lockfile을 넣으면 의존성 통제가 도는 것처럼 보인다
     deps: { ...(template.deps as Json), lockfiles: pnpmLock ? ['pnpm-lock.yaml'] : [] },
   };

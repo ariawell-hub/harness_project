@@ -22,6 +22,7 @@ Claude Code 대화 세션은 SessionStart 훅이 이 명령을 실행해 결과�
 3. **TDD 구현**: step 하나씩. 실패하는 테스트 → 구현 → 리팩터.
 4. **자체 검증**: step의 AC 명령 + `check` + [자체 리뷰 체크리스트](scripts/cross-review/checklist.md)
    - 판정 라운드가 되는 push 전, main 체크아웃에서 `node scripts/harness.ts pre-review --worktree <worktree 경로>`([workflow.md](docs/harness/workflow.md) 5절 "push 전 사전 리뷰")
+   - 판정 방식(`harness.config.json`의 `ci.reviewMode`)이 `local`이면 리뷰는 로컬에서 끝내고 GitHub 검증은 `pr-ready` 뒤에 한 번만 돈다. 순서가 다르다([workflow.md](docs/harness/workflow.md) 5절 "로컬 판정 방식", [ADR-0010](docs/decisions/ADR-0010-local-first-review.md))
 5. **완료 처리**: `node scripts/harness.ts complete-step` (계획 전용 커밋)
 6. **PR**: push → PR(`Refs #N`, 마지막 step만 `Closes #N`) → `gh pr merge --auto --squash`
    - main에 뒤처지거나 충돌한 PR은 rebase하지 않고 `origin/main`을 병합해 일반 push로 갱신한다([workflow.md](docs/harness/workflow.md) 5절, ADR-0006).

@@ -849,6 +849,10 @@ test('judge-*.yml: plan job이 정한 리뷰 모델과 추론 강도를 판정 C
 // ---------- 초안 생략 (ADR-0010 결정 1·3·5) ----------
 
 const CHECK = readFileSync(path.join(HARNESS_ROOT, '.github/workflows/check.yml'), 'utf8');
+const CHECK_READY = readFileSync(
+  path.join(HARNESS_ROOT, '.github/workflows/check-ready.yml'),
+  'utf8',
+);
 const TRIGGER = readFileSync(
   path.join(HARNESS_ROOT, '.github/workflows/review-trigger.yml'),
   'utf8',
@@ -932,17 +936,27 @@ test('ghExpr: GitHub 식의 값과 우선순위를 그대로 계산한다', () =
   assert.equal(ghText("k-${{ a.b }}${{ a.b == 'x' && format('-{0}', a.b) || '' }}", ctx), 'k-x-x');
 });
 
-test('check.yml: 이벤트·초안·리포 변수마다 check를 돌리거나 생략한다. 생략한 job의 이름은 check가 아니다', () => {
+/** PR의 `check`를 돌리는 워크플로와 그 job의 조건·이름 */
+const PR_CHECKS = [CHECK, CHECK_READY].map((wf) => {
+  const block = jobs(wf).get('check')!;
+  return { wf, block, cond: condOf(block)!, name: /^ {4}name: (.*)$/m.exec(block)![1] };
+});
+/** 그 동작(activity type)에 실행이 생기는 워크플로 */
+const triggered = (action: string) =>
+  PR_CHECKS.filter((w) => /^ {4}types: \[(.*)\]$/m.exec(w.wf)![1].split(', ').includes(action));
+
+test('check.yml·check-ready.yml: 이벤트·초안·리포 변수마다 check를 돌리거나 생략한다. 생략한 job의 이름은 check가 아니다', () => {
   assert.match(
     CHECK,
-    /^on:\n {2}pull_request:\n {4}types: \[opened, synchronize, reopened, ready_for_review\]\n {2}push:\n {4}branches: \[main\]$/m,
+    /^on:\n {2}pull_request:\n {4}types: \[opened, synchronize, reopened\]\n {2}push:\n {4}branches: \[main\]$/m,
   );
-  const block = jobs(CHECK).get('check')!;
+  assert.match(CHECK_READY, /^on:\n {2}pull_request:\n {4}types: \[ready_for_review\]$/m);
   // `if`와 `name`의 조건은 글자까지 같다. 다르면 건너뛴 job이 `check`라는 이름의 성공으로 남아 병합을 열 수 있다
-  const cond = /^!cancelled\(\) && \((.*)\)$/.exec(condOf(block)!)?.[1];
-  const name = /^ {4}name: (.*)$/m.exec(block)![1];
-  assert.ok(cond, condOf(block)!);
-  assert.equal(name, `\${{ (${cond}) && 'check' || 'check (생략)' }}`);
+  const [main, ready] = PR_CHECKS;
+  const cond = /^!cancelled\(\) && \((.*)\)$/.exec(main.cond)?.[1];
+  assert.ok(cond, main.cond);
+  assert.equal(main.name, `\${{ (${cond}) && 'check' || 'check (생략)' }}`);
+  assert.equal(ready.name, `\${{ (${ready.cond}) && 'check' || 'check (생략)' }}`);
   // 그룹을 가르는 조건은 그 가운데 PR 부분과 같다
   const prCond = /^\((.*)\) && needs\.same-tree\.outputs\.skip != 'true'$/.exec(cond)?.[1];
   assert.ok(prCond, cond);
@@ -950,6 +964,8 @@ test('check.yml: 이벤트·초안·리포 변수마다 check를 돌리거나 �
     groupOf(CHECK),
     `check-\${{ github.ref }}\${{ !(${prCond}) && format('-{0}', github.run_id) || '' }}`,
   );
+  // check-ready는 PR마다 그룹 하나다. 변수가 같은 동안에는 모두 돌거나 모두 건너뛰어 가를 것이 없다
+  assert.equal(groupOf(CHECK_READY), 'check-ready-${{ github.ref }}');
   // [action, 초안, 변수 없음에서 도는가, 변수 local에서 도는가]
   const rows: [string, boolean, boolean, boolean][] = [
     ['opened', true, true, false],
@@ -970,34 +986,96 @@ test('check.yml: 이벤트·초안·리포 변수마다 check를 돌리거나 �
     ] as const) {
       const ctx = prCtx({ mode, action, draft });
       const at = `${action} 초안=${draft} 변수=${mode}`;
-      assert.deepEqual(running(CHECK, ctx), want ? ['check'] : [], at);
+      const hit = triggered(action);
+      assert.equal(hit.length, 1, at);
+      const [{ wf, name }] = hit;
+      assert.deepEqual(running(wf, ctx), want ? ['check'] : [], at);
       assert.equal(ghText(name, { ...ctx, needs: {} }), want ? 'check' : 'check (생략)', at);
-      // 생략하는 실행은 자기만의 그룹에 있어 진행 중인 check를 취소하지 않는다
-      assert.equal(
-        ghText(groupOf(CHECK), ctx),
-        want ? 'check-refs/pull/7/merge' : 'check-refs/pull/7/merge-99',
-        at,
-      );
+      // check.yml에서 생략하는 실행은 자기만의 그룹에 있어 진행 중인 check를 취소하지 않는다
+      if (wf === CHECK)
+        assert.equal(
+          ghText(groupOf(wf), ctx),
+          want ? 'check-refs/pull/7/merge' : 'check-refs/pull/7/merge-99',
+          at,
+        );
     }
 });
 
-test('check.yml: 취소된 실행에서는 돌 차례인 check도 조건이 거짓이다. 이름은 check로 남는다', () => {
+test('check: 건너뛰거나 취소된 실행이 같은 head의 통과를 가리지 않는다. 검사하지 않은 head는 필수 체크를 채우지 않는다', () => {
+  // GitHub은 필수 체크를 볼 때 워크플로마다 가장 최근 실행만 본다. 건너뛴 job의 이름은 식을 풀지 않은 채 남고
+  // 결론은 성공으로 친다. 준비 완료의 건너뛴 실행이 check.yml에 있으면 PR이 병합되지 않는다(PR #341, 실행 52959994880)
+  // overlap: 앞 실행이 끝나기 전에 다음 이벤트가 온다. 같은 그룹의 앞 실행은 취소되고, 취소된 `check`가 남으면 막힌 것으로 본다
+  const satisfied = (mode: string | undefined, events: [string, boolean][], overlap: boolean) => {
+    const latest = new Map<string, { name: string; group: string; cancelled: boolean }>();
+    for (const [action, draft] of events)
+      for (const { wf, name } of triggered(action)) {
+        const ctx = prCtx({ mode, action, draft });
+        const ran = running(wf, ctx).includes('check');
+        const group = ghText(groupOf(wf), ctx);
+        if (overlap) for (const r of latest.values()) if (r.group === group) r.cancelled = true;
+        latest.set(wf, {
+          name: ran ? ghText(name, { ...ctx, needs: {} }) : name,
+          group,
+          cancelled: false,
+        });
+      }
+    const named = [...latest.values()].filter((r) => r.name === 'check');
+    return named.length > 0 && named.every((r) => !r.cancelled);
+  };
+  const push: [string, boolean] = ['synchronize', true];
+  const ready: [string, boolean] = ['ready_for_review', false];
+  const reopen: [string, boolean] = ['reopened', false];
+  for (const [mode, events, want] of [
+    [undefined, [push], true],
+    [undefined, [push, ready], true],
+    [undefined, [push, ready, ready], true],
+    [undefined, [push, ready, reopen], true],
+    ['local', [push], false],
+    ['local', [push, ready], true],
+    ['local', [push, ready, ready], true],
+    // 준비 완료의 check가 도는 중에 닫았다 다시 연다. 준비된 PR에 push한 뒤 초안으로 되돌렸다 다시 준비한다
+    ['local', [push, ready, reopen], true],
+    ['local', [['synchronize', false], ready], true],
+    ['local', [['opened', false]], true],
+  ] as [string | undefined, [string, boolean][], boolean][])
+    for (const overlap of [false, true])
+      assert.equal(
+        satisfied(mode, events, overlap),
+        want,
+        `변수=${mode} 겹침=${overlap} ${JSON.stringify(events)}`,
+      );
+});
+
+test('check-ready.yml: check job은 check.yml과 같은 검사를 같은 권한으로 돌린다', () => {
+  const steps = (block: string) => block.slice(block.indexOf('    runs-on: ')).trimEnd();
+  const [main, ready] = PR_CHECKS;
+  assert.equal(steps(ready.block), steps(main.block));
+  assert.deepEqual([...jobs(CHECK_READY).keys()], ['check']);
+  assert.match(CHECK_READY, /^permissions:\n {2}contents: read$/m);
+  assert.doesNotMatch(CHECK_READY, /: write|secrets\.|environment:/);
+  assert.doesNotMatch(ready.block, /permissions:|continue-on-error|needs:/);
+  // 판정·revert 워크플로는 이름이 check인 워크플로의 완료를 본다
+  assert.match(CHECK, /^name: check$/m);
+  assert.match(CHECK_READY, /^name: check-ready$/m);
+});
+
+test('check.yml·check-ready.yml: 취소된 실행에서는 돌 차례인 check도 돌지 않는다. 이름은 check로 남는다', () => {
   // `name`에는 상태 함수를 쓸 수 없어 취소 때만 조건과 이름이 갈린다. GitHub은 이런 job의 결론을 skipped가 아니라
   // cancelled로 남긴다(`!cancelled()` 조건인 gates의 record job으로 확인: 실행 52683112960, 52469694593, 51562598837).
   // cancelled는 필수 체크를 채우지 않는다
-  const name = /^ {4}name: (.*)$/m.exec(jobs(CHECK).get('check')!)![1];
+  const [main, ready] = PR_CHECKS;
   const push = { event_name: 'push', ref: 'refs/heads/main', run_id: 99, event: {} };
-  for (const [ctx, want] of [
-    [prCtx({ action: 'synchronize', draft: true }), 'check'],
-    [prCtx({ mode: 'local', action: 'ready_for_review', draft: false }), 'check'],
-    [{ ...prCtx({}), github: push }, 'check'],
+  for (const [w, ctx, want] of [
+    [main, prCtx({ action: 'synchronize', draft: true }), 'check'],
+    [main, { ...prCtx({}), github: push }, 'check'],
     // 생략할 차례였으면 취소되어도 이름이 다르다
-    [prCtx({ mode: 'local', action: 'synchronize', draft: true }), 'check (생략)'],
-    [prCtx({ action: 'ready_for_review', draft: false }), 'check (생략)'],
+    [main, prCtx({ mode: 'local', action: 'synchronize', draft: true }), 'check (생략)'],
   ] as const) {
-    assert.ok(!running(CHECK, { ...ctx, cancelled: true }).includes('check'));
-    assert.equal(ghText(name, { ...ctx, cancelled: true, needs: {} }), want);
+    assert.ok(!running(w.wf, { ...ctx, cancelled: true }).includes('check'));
+    assert.equal(ghText(w.name, { ...ctx, cancelled: true, needs: {} }), want);
   }
+  // 상태 함수가 없는 조건에는 GitHub이 success()를 붙인다. 취소된 실행에서는 거짓이다
+  assert.doesNotMatch(ready.cond, /\b(always|cancelled|failure|success)\(/);
 });
 
 test('check.yml: main push에서는 same-tree가 생략을 확인한 때만 check를 건너뛴다. 변수와 관계없다', () => {
@@ -1150,7 +1228,8 @@ test('워크플로: 리포 변수는 job의 조건·이름·그룹과 러너, Ap
       if (names.includes('REVIEW_MODE')) {
         seen.push(f);
         assert.deepEqual([...new Set(names)], ['REVIEW_MODE'], at);
-        if (f === 'check.yml') assert.match(line, /^( {2}group| {4}name| {4}if): /, at);
+        if (f === 'check.yml' || f === 'check-ready.yml')
+          assert.match(line, /^( {2}group| {4}name| {4}if): /, at);
         else if (f === 'gates.yml' && /^ {2}group: /.test(line)) continue;
         else assert.ok(REVIEW_MODE_LINES.includes(line), at);
       } else
@@ -1161,6 +1240,7 @@ test('워크플로: 리포 변수는 job의 조건·이름·그룹과 러너, Ap
         );
     }
   assert.deepEqual([...new Set(seen)].sort(), [
+    'check-ready.yml',
     'check.yml',
     'gates.yml',
     'judge-claude.yml',
@@ -1357,6 +1437,7 @@ test('워크플로: check job은 arm64 2코어 러너, 1분 미만 job은 러너
   // selftest·판정 job·revert는 VM 러너(ubuntu-latest)에 둔다. q10-trial은 제작자가 손으로 돌리는 실물 확인이다(OS 행렬. Issue #180)
   const want: Record<string, string> = {
     'check/check': 'ubuntu-24.04-arm',
+    'check-ready/check': 'ubuntu-24.04-arm',
     'gates/selftest': 'ubuntu-latest',
     'judge-claude/judge': 'ubuntu-latest',
     'judge-codex/judge': 'ubuntu-latest',
@@ -1391,11 +1472,11 @@ test('워크플로: runs-on의 식은 러너 스위치 14개와 q10-trial의 행
     assert.ok(l.endsWith(`runs-on: ${SHORT_JOB_RUNNER}`), `스위치 밖의 ubuntu-slim: ${l}`);
 });
 
-test('워크플로: gitleaks를 받는 job은 check와 selftest 둘뿐이다', () => {
+test('워크플로: gitleaks를 받는 job은 두 워크플로의 check와 selftest뿐이다', () => {
   // 고정값(파일의 아키텍처, 체크섬)은 harness-guard.test.ts의 selftest 테스트가 job마다 본다.
   // 다른 job이 gitleaks를 받기 시작하면 여기서 실패한다. 그 job의 고정값을 그 테스트에 더한다
   const got = [...workflowJobs()].filter(([, block]) => /gitleaks_/i.test(block)).map(([id]) => id);
-  assert.deepEqual(got.sort(), ['check/check', 'gates/selftest']);
+  assert.deepEqual(got.sort(), ['check-ready/check', 'check/check', 'gates/selftest']);
 });
 
 // ---------- 오래된 승인 철회 규칙 세트(Issue #250 step1) ----------

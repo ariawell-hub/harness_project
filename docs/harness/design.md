@@ -125,7 +125,7 @@ review_cycle: quarterly
 |---|---|---|
 | E1 | 에이전트 전용 GitHub 계정. 작성용은 머신 계정 + 리포 한정 토큰(contents·pull requests·issues 쓰기, admin 없음. `workflows` 쓰기는 구축 단계에만 주고 운영 단계에서 회수한다. 이 리포의 봇 토큰은 2026-11-18에 `workflow` 권한 없이 다시 발급했다). 토큰 만료는 90일 이하. 검증 결과 기록용은 별도 GitHub App(10.4절) | 에이전트가 제작자 계정을 쓰면 보호 설정을 바꿀 수 있고, 제작자가 에이전트 PR을 승인할 수 없다(GitHub은 자기 PR 승인을 막는다) |
 | E2 | **GitHub Pro(개인 계정)를 결제한다(결정).** 리포를 조직에 둔다면 Team이 같은 역할을 한다 | 비공개 리포에서 브랜치 보호·rulesets·필수 상태 체크, 브랜치별로 제한한 CI 환경(environment)을 쓰려면 Pro 이상이 필요하다. 없으면 L3에 기댄 "차단"이 모두 권고 수준으로 떨어진다 |
-| E3 | CI에서 Claude Code·Codex를 **구독 요금제 토큰**으로 실행한다(결정). 둘 다 판정(`judge` job)은 GitHub 호스팅 VM(일회용) 러너에서 실행하고, 인증 정보는 도구별 environment에 둔다(10.4절, 13.3절). 판정 워크플로의 1분 미만 job(기록 job, Codex 인증 저장 job 포함)은 러너 스위치를 켜면 1코어 컨테이너 러너에서 돈다(10.4절). self-hosted 러너는 쓰지 않는다. Codex 인증 방식은 Q20 시험에서 확인했다(2026-11-14, 조건부 통과: 실행 중 인증 갱신은 관찰하지 못함, 13.3절) | 교차 검증을 CI에서 실행해야 작성자가 승인을 위조할 수 없다(10.1절) |
+| E3 | CI에서 Claude Code·Codex를 **구독 요금제 토큰**으로 실행한다(결정. 설정 `ci.reviewMode`가 `ci`일 때다. `local`이면 두 도구가 작업 PC에서 판정하고 GitHub에서는 `gates`가 그 증거를 검사한다, 10.1절 "판정 방식", [ADR-0010](../decisions/ADR-0010-local-first-review.md)). 둘 다 판정(`judge` job)은 GitHub 호스팅 VM(일회용) 러너에서 실행하고, 인증 정보는 도구별 environment에 둔다(10.4절, 13.3절). 판정 워크플로의 1분 미만 job(기록 job, Codex 인증 저장 job 포함)은 러너 스위치를 켜면 1코어 컨테이너 러너에서 돈다(10.4절). self-hosted 러너는 쓰지 않는다. Codex 인증 방식은 Q20 시험에서 확인했다(2026-11-14, 조건부 통과: 실행 중 인증 갱신은 관찰하지 못함, 13.3절) | 교차 검증을 CI에서 실행해야 작성자가 승인을 위조할 수 없다(10.1절). **`local`에는 이 보장이 없다**: 증거는 봇 계정이 쓰므로, 지어낸 증거를 GitHub에서 알아볼 수 없다 |
 | E4 | 에이전트 환경에 운영 DB·인프라 자격증명이 없다. 에이전트가 닿는 곳에는 유출돼도 피해가 작은 개발·테스트 전용 키만 둔다 | 되돌릴 수 없는 작업은 권한으로 막는다(B9). 에이전트는 자기가 실행하는 테스트를 통해서도 환경의 키를 알 수 있다(14.2절) |
 | E5 | **(필수) 제작자 자격증명 위생.** 에이전트가 실행되는 모든 머신(macOS·Windows)에는 제작자의 GitHub 토큰(`gh` 로그인, git 자격증명 도우미·OS 자격증명 저장소에 저장된 토큰 등)을 두지 않고, 제작자 승인은 GitHub 웹·모바일에서만 한다. 에이전트가 조작하는 브라우저 프로필(검증용 임시 프로필, 대화 세션이 MCP 도구로 조종하는 Chrome 프로필)에는 제작자 GitHub 로그인을 두지 않는다(확인 방법: `docs/SECURITY.md`). 제작자·봇 계정 모두 패스키 등으로 2단계 인증을 켠다 | 에이전트는 별도 OS 사용자로 분리하지 않고 제작자와 같은 사용자로 실행한다(사용자 결정). 훅이 없는 도구나 훅 우회가 생겨도 제작자를 사칭할 수단이 남지 않게 한다(R20). 브라우저 안의 클릭으로 GitHub에 닿는 경로는 훅이 보지 못한다(13.1절) |
 
@@ -418,7 +418,7 @@ review_cycle: quarterly
 | R9 | 하네스 파일 변경 통제 | B3 | 검출(구축 단계) / 차단(운영 단계) | 구축: `harness-guard`(main의 정의로 실행) + 샌드박스·권한 완화 설정의 규칙 탐지 + 하네스 자체 테스트(12.4절) + 체크리스트·변경 기록(`CHANGELOG` 또는 그 PR의 변경 조각)<br>운영: CODEOWNERS로 제작자 승인 필수 | 병합 불가. 남는 위험은 10.4절 |
 | R10 | 시크릿 커밋·push 금지 | B9 | 절차(push 전) + 검출(push 후) | `.gitignore`에 `.env`, `.env.*` 등록(`.env.example` 제외). 이 항목이 지워지면 `harness-guard`가 표시<br>L0(4단계부터)·L1: 에이전트의 `.env*` 읽기, `git add -f`, `--no-verify` 차단(보조 수단. 에이전트가 실행하는 테스트는 같은 값을 환경 변수로 읽을 수 있다)<br>L2: pre-commit·pre-push 시크릿 스캔(gitleaks 등)<br>L3: CI 시크릿 스캔(PR의 모든 커밋). 이 시점에는 이미 원격에 올라간 상태다 | push 전에는 로컬에서 차단. push 후 검출되면 병합 불가 + 유출로 보고 즉시 키 교체(14.2절) |
 | R11 | 아키텍처 경계 준수 | B7 | 검출 | L3: 프로파일별 구조 테스트·의존성 린트 | 병합 불가. 에러 메시지에 수정 지침 포함 |
-| R12 | 교차 검증 없이 병합 금지 | B4 | 차단 | L3: 위험도별 검증자의 커밋 상태(`review/*`)를 필수 체크로 등록. 이 상태는 기록 job만 쓸 수 있다(10.4절) | 병합 불가 |
+| R12 | 교차 검증 없이 병합 금지 | B4 | `ci`: 차단<br>`local`: 검출(증거 누락, 낡은 증거, 낮은 등급) + 절차(증거 위조) | L3: 위험도별 검증자의 커밋 상태(`review/*`)를 필수 체크로 등록. 이 상태는 기록 job만 쓸 수 있다(10.4절)<br>`local`([ADR-0010](../decisions/ADR-0010-local-first-review.md)): 기록 job이 쓰는 값은 `gates`가 PR의 증거 댓글을 검사한 결과다. 증거는 작성자가 쓰는 값이다. L1이 증거를 손으로 쓰는 명령을 막지만 우회될 수 있다(B9) | 병합 불가. `local`에서 지어낸 증거는 막지 못한다 |
 | R13 | DB 위험 작업 금지(14.3절) | B9 | 차단(실행) + 검출(코드) | 권한: 운영 DB 자격증명 없음, 실데이터 없는 공유 DB만 읽기 전용(E4)<br>L0(4단계부터)·L1: 금지 명령·원격 DB 접속 차단. L0 도입 전에는 이 부분이 절차 수준<br>L3: 마이그레이션·데이터 스크립트는 내용과 무관하게 `risk-gate`가 위험도 "높음"(fail-closed) → 제작자 승인 | 차단. 꼭 필요하면 14.5절 예외 절차 |
 | R14 | 기타 파괴적 명령·운영 배포 금지(14.4절) | B9 | 차단(운영·외부) + 절차(로컬) | 권한: 운영·인프라 자격증명 없음. main 병합이 운영 배포를 일으키지 않게 배포 설정을 분리<br>L0(4단계부터): 쓰기 범위·네트워크 제한. L0 도입 전에는 이 부분이 절차 수준<br>L1: 재귀 삭제, `reset --hard` 등 차단. MCP 도구의 삭제 계열(이름의 단어 `delete`·`trash` 등)과 메일 발송 차단(13.1절)<br>L3: 브랜치 보호(force push 금지) | 차단. 로컬 최대 피해: 작업 중 변경 손실 |
 | R15 | PR 크기 상한·단일 목적 | B10 | 검출(경고) | L3: `pr-size`. 처음에는 경고로 운영하고, 지표를 본 뒤 차단으로 전환(Q9) | 경고. 차단 전환 후에는 병합 불가 |
@@ -468,7 +468,7 @@ review_cycle: quarterly
   - 판정은 두 번 한다: `check`를 시작할 때와 `test` 직전. 둘 다 "건너뛰어도 된다"일 때만 건너뛴다. 시작할 때는 검사 대상 변경을 보고(CI는 커밋된 변경만), `test` 직전에는 `test`가 실제로 보게 될 작업 트리 전체를 본다. 앞선 검사가 도중에 파일을 바꿔도 그 변경이 판정에 든다.
   - `test`를 건너뛴 실행과 두 판정이 다른 실행의 결과는 캐시에 남기지 않는다. 캐시에 있는 결과는 모두 `test`를 실제로 돌린 것이라, 같은 트리의 기본 브랜치 `check`가 건너뛴 결과를 재사용할 길이 없다.
   - 근거: PR의 `check`가 보는 트리는 기본 브랜치의 끝에 그 PR의 변경을 더한 것이다. 변경이 테스트가 읽지 않는 파일뿐이면 `test` 결과는 기본 브랜치에서 이미 확인한 결과와 같다. 분류가 틀렸을 때는 병합 뒤 기본 브랜치의 `check`가 전부 돌아 잡고 revert 흐름(10.3절)이 돈다.
-  - 다른 하위 검사(`fmt`, `lint`, `test-effect`, `doc-lint`, `bypass-scan`, `secret-scan`)는 그대로 돈다. 보호 경로를 바꾼 PR의 자체 테스트 job(12.4절)도 그대로다.
+  - 다른 하위 검사(`fmt`, `lint`, `test-effect`, `doc-lint`, `bypass-scan`, `secret-scan`)는 그대로 돈다. 하네스를 바꾼 PR의 자체 테스트 job(12.4절)도 그대로다.
   - 목록은 검사 범위를 줄이는 설정이다. 넓히는 변경은 검사 약화이고(R4) `harness-guard`가 신호로 올린다(10.4절). 설정 파일이 보호 경로라 목록을 바꾸는 PR에서는 항상 `test`가 돈다.
   - 이 리포의 목록은 계획 폴더 둘(`docs/exec-plans/active/**`, `docs/exec-plans/completed/**`), `lab/**`, 테스트가 읽지 않는 문서(루트 `README.md`, `docs/references/**`, `docs/generated/**`. Issue #322)다. 테스트 픽스처가 실제 리포에서 복사해 가는 파일(절차서, 기술 부채 표, 계획 템플릿, 설정, 워크플로)과 테스트가 읽는 문서(`docs/index.md`, `docs/QUALITY_SCORE.md`, `adopt`가 대상 리포로 복사·생성하는 `docs/decisions/**`·`docs/product/**` 등)는 넣지 않는다. 그래서 이 리포에서 건너뛰기 대상인 문서는 좁다. 프로파일에는 이 키가 없다(리포마다 테스트가 읽는 경로가 다르다).
   - `scripts/test/check-skip.test.ts`가 이 관계를 훑어 확인한다. ① `scripts/test/`의 테스트가 따옴표 안에 적은 리포의 `lab/`·`docs/` 파일은 대상이 아니다(픽스처가 만드는 `.gitkeep`은 뺀다). ② 리포 파일 가운데 `lab/` 밖의 대상은 `adopt` 분류가 `skip`이다. 복사·병합·생성하는 템플릿 파일은 `adopt` 테스트가 읽는다. ③ 테스트가 이 리포의 루트 `README.md`를 읽지 않는다. 따옴표 안의 `README.md`와 `HARNESS_ROOT`를 함께 쓰는 테스트 파일은 이유를 적은 허용 목록에 있어야 한다.
@@ -787,7 +787,24 @@ pnpm test src/auth/login-guard.spec.ts
 | 사람(외주 개발자 등) | Claude Code 새 세션 | Codex |
 
 - 검증자 A는 "같은 도구의 서브에이전트" 요구를 CI에서 구현한 것이다. 작성 과정의 맥락이 전혀 없는 새 세션이라 서브에이전트와 같은 효과를 낸다. 검증자 B는 다른 모델이라서 한 모델 고유의 맹점을 보완한다.
-- 로컬에서 서브에이전트로 미리 점검하는 것은 자유다(빠른 피드백). 대화 세션은 판정 라운드가 되는 push 전에 CI와 같은 Claude·Codex 판정을 로컬에서 먼저 받는다(`pre-review`, 13.3절, [ADR-0008](../decisions/ADR-0008-actions-cost.md) A2). 리뷰어는 CI가 그 위험도에서 판정하는 검증자 가운데서 위험도·규모로 고른다. 하지만 **병합 판단에는 CI 검증 결과만 쓴다**.
+- 로컬에서 서브에이전트로 미리 점검하는 것은 자유다(빠른 피드백). 대화 세션은 판정 라운드가 되는 push 전에 CI와 같은 Claude·Codex 판정을 로컬에서 먼저 받는다(`pre-review`, 13.3절, [ADR-0008](../decisions/ADR-0008-actions-cost.md) A2). 리뷰어는 CI가 그 위험도에서 판정하는 검증자 가운데서 위험도·규모로 고른다. 하지만 **병합 판단에는 CI 검증 결과만 쓴다**(`ci` 방식). `local` 방식에서는 `pre-review`의 판정이 증거로 남아 병합 판단에 쓰인다(아래 "판정 방식").
+- **리뷰 모델은 작성 모델과 같거나 높은 등급이다**(두 방식 모두, [ADR-0010](../decisions/ADR-0010-local-first-review.md) 결정 7). 커밋의 트레일러 `Harness-Author`에서 작성 모델과 추론 강도를 읽고, 등급표(`review.levels`)로 두 검증자의 모델과 강도를 정한다. 모르는 모델은 `top` 등급이고, 위험도 높음이면 `top`보다 낮추지 않는다. 정한 모델을 쓸 수 없으면 판정 없이 멈춘다.
+
+**판정 방식** (`ci.reviewMode`, [ADR-0010](../decisions/ADR-0010-local-first-review.md))
+
+판정이 어디서 돌고 무엇이 병합을 정하는지는 main의 설정 하나가 정한다. 값은 `ci`(기본값)와 `local`이다. PR이 이 값을 바꿔도 그 PR의 판정에는 쓰이지 않고, 바꾸는 PR은 위험도 높음이다.
+
+| | `ci` | `local` |
+|---|---|---|
+| 판정하는 곳 | GitHub Actions의 판정 job(일회용 VM) | 작업 PC의 `pre-review`(13.3절). 같은 프롬프트·출력 형식·지적 등급·재판정 규칙 |
+| 도는 때 | `check`를 통과한 head마다 | 준비 완료 전에 필요한 만큼. GitHub 검증(`check`, `gates`)은 준비된 head에서 한 번 |
+| `review/*`·`review-ledger`를 정하는 것 | 판정 워크플로의 기록 job이 받은 판정 | `gates`가 PR 댓글의 증거를 main의 스크립트로 검사한 결과. 설명이 `로컬 승인`으로 시작한다 |
+| 승인을 위조할 수 있나 | 아니다. 작성자는 이 상태를 쓸 수 없다 | 그렇다. 증거를 지어낸 것인지는 GitHub에서 알 수 없다. 누락, 다른 변경의 증거, 낮은 등급, 열린 P0·P1은 `gates`가 막는다 |
+| 재현 job | 있다 | 없다. 작성 세션이 로컬에서 돌린다 |
+| 무인 실행(runner) | 된다 | 되지 않는다(`run`이 시작을 거부한다) |
+
+- 고르는 기준: 외부 개발자가 PR을 올리는 리포는 `ci`를 쓴다. 제작자와 봇만 쓰는 비공개 리포에서 Actions 요금을 줄여야 하면 `local`을 쓸 수 있다. 잃는 보장의 전체 목록은 ADR-0010의 "잃는 보장"이다. `adopt`와 `init`은 템플릿 리포의 값과 관계없이 `ci`(키 없음)로 시작한다.
+- 아래의 "실행 방식 (CI)"와 10.4절의 판정 job 설명은 `ci`의 것이다. 위험도별 검증자 수, 위험도 판정, 오타 기준, 검증자 장애 규칙은 두 방식에 같다.
 
 **위험도별 검증 수준**
 
@@ -805,10 +822,11 @@ pnpm test src/auth/login-guard.spec.ts
   - 위험도를 정상 계산하지 못한 높음(fail-closed)과 낮음·보통은 기준을 채워도 지금처럼 판정한다. 판정 워크플로는 main의 스크립트·설정으로 검증자를 정하므로(`review-plan --config-root`) PR이 기준을 바꿔 판정을 피할 수 없다.
 - 자동 revert PR은 LLM 검증 대신 `revert-check`로 처리한다(10.3절).
 
-**실행 방식 (CI)**
+**실행 방식 (CI, `ci.reviewMode: ci`)**
 - PR head에서 `check`가 통과하면(R16) 판정 job이 위험도에 맞는 검증자를 새 세션으로 실행한다(예: `claude -p`, `codex exec`). 검증자는 셸·MCP·웹 도구 없이, 체크아웃한 PR 범위 안의 읽기 도구만 쓴다(10.4절 판정 job 규칙).
 - **검증자에게 넘기는 입력**: 계획, 수용 기준, diff, `check`·`verify` 결과, 관련 문서, 지적 원장, 정해진 형식의 반박. 작성자의 대화와 추론 과정은 넘기지 않는다.
 - **결과 기록**: 판정 job은 `verdict.json`만 산출물로 낸다. 기록 job이 이를 검사한 뒤 head SHA에 커밋 상태(`review/claude`, `review/codex`)를 기록하고, 지적 원장 댓글을 갱신해 `review-ledger`를 기록한다(10.2절 (4)). 작성 에이전트는 이 상태를 만들 수 없다(10.4절). 위험도나 오타 기준 때문에 실행하지 않은 검증자의 상태는 기록 job이 "해당 없음(통과)"으로 기록한다. 기록 job은 검사를 통과한 판정의 요약과 지적 본문(근거·제안)을 로그에 한 줄씩 낸다(제어 문자는 공백으로 바꾼다). 원장에는 지적의 위치와 제목만 남는다. 로그 줄의 형식은 `scripts/ci/record.ts`의 `reviewLogLines`가 정한다(판정 한 줄, 그 뒤 지적마다 위치·제목, 근거, 제안 세 줄). 사람과 runner가 이 줄을 읽으므로 형식을 바꾸지 않는다. runner는 지적이 등록된 head의 `review/<검증자>` 상태(작성자가 검증 App 봇인 것만)가 가리키는 실행의 로그에서 근거·제안을 읽는다(10.2절 (6)).
+- **`local`의 실행**: `pre-review`가 필요한 검증자의 판정과 원장을 로컬 원장(10.2절 (4))에 남기고, `pr-ready`가 그것을 증거로 PR 댓글 하나에 게시한다. `gates`는 증거에 적힌 값을 믿지 않고 patch, 바뀐 파일, 위험도, 작성 모델의 등급, 계획 해시, 프롬프트를 git으로 다시 잰다. 통과하지 못한 상태의 설명은 고정된 사유 코드로 시작한다(`scripts/ci/local-review.ts`의 `EVIDENCE_REASONS`). 증거가 없거나 읽지 못하면 `error`다(fail-closed).
 - **검증 항목**
   - 수용 기준을 충족하는가
   - 정확성: 버그, 엣지 케이스
@@ -914,6 +932,12 @@ pnpm test src/auth/login-guard.spec.ts
 - 병합 조건: P0·P1 지적이 모두 `fixed`·`rejected`·`accepted` 가운데 하나다(`review-ledger`, R16). (5)의 동결 규칙으로 `deferred`로 등록된 P1은 후속으로 넘긴 것이라 막지 않고, 그 수를 상태 설명에 적는다. 범위 밖으로 `deferred`가 된 P1도 막지 않고 그 수를 따로 적는다(`그중 범위 밖 P1 N`. 실패할 때도 적는다).
 - **구현**(`scripts/ci/ledger.ts`, `ledger-store.ts`, 제작자 승인은 `owner-accept.ts`·`accept-load.ts`, 형식은 `scripts/cross-review/ledger.md`)
   - 원장 댓글은 사람이 읽는 표와 기계가 읽는 숨은 자료(base64 JSON)로 이뤄진다. 기계는 숨은 자료만 읽는다.
+  - **로컬 원장**(`ci.reviewMode: local`, `scripts/ci/local-review.ts`·`local-evidence.ts`): `pre-review`가 worktree의 git 폴더 아래 `harness/review-ledger.json`에 둔다. 등록·동결·종료 규칙은 이 절의 것을 같은 함수로 쓴다. 다른 것은 아래다.
+    - 라운드마다 `id`가 있다. 직전 원장과 판정을 해시한 값이라, 두 PC에서 따로 판정한 원장을 이어진 것으로 보지 않는다. 갈라졌으면 멈춘다.
+    - 지적에 `evidenceHash`(등록할 때 근거의 해시)가 있다. 제작자 승인의 지문(등급, 파일, 제목, 이 값을 해시한 앞 12자)을 만드는 데 쓴다.
+    - 제작자 승인은 `/harness accept F<번호> <지문>`이다. 로컬 원장에는 GitHub이 정한 게시 시각이 없어, 시각 대신 지적의 내용으로 승인을 묶는다. 작성자와 "고쳐진 적 없음"의 확인은 위와 같다.
+    - 재현 job이 없어 재현 결과는 빈 값이다. 미룬 P1이 바뀐 파일에 그대로 있다고 판정하면 다시 연다.
+    - 증거 댓글(`<!-- harness-local-review:v1 -->`)은 이 원장과 검증자마다의 마지막 판정이다. 봇과 제작자 계정의 댓글만 증거로 보고, 둘 이상이면 `error`다.
   - 원장으로 인정하는 댓글은 작성자가 검증 App 봇(`ci.recorderBot`)인 것뿐이다. 봇 PAT과 PR 작성자도 같은 표식의 댓글을 쓸 수 있기 때문이다(ADR-0003). 봇 원장이 여럿이면 가장 오래된 것을 쓴다.
   - 두 판정 워크플로의 기록 job이 판정을 검사한 뒤 원장을 읽고-고치고-쓰고, 지금 원장으로 `review-ledger`를 head에 기록한다. 판정이 없는 기록(해당 없음, 이어받음, error)도 `review-ledger`를 다시 기록한다. 한 댓글을 고치므로 기록 job은 PR마다 차례로 돈다(job 단위 concurrency `ledger-<PR 번호>`, 취소 없음).
   - 원장이 없고 지적도 없으면 댓글을 만들지 않고 통과다. 원장을 읽거나 쓰지 못하면 `review-ledger`는 `error`다(fail-closed). 그때도 `review/*`는 기록한다. 원장 댓글용 토큰(Pull requests 쓰기)은 상태용 토큰과 따로 받는다.
@@ -991,17 +1015,20 @@ pnpm test src/auth/login-guard.spec.ts
 
 | 체크 | 확인 내용 | 규칙 |
 |---|---|---|
-| `check` | fmt·lint·test·build·doc-lint, 검사 우회 탐지, 테스트 실효성(R5), 시크릿 스캔(모든 커밋), 구조 테스트, 보안 린트·SAST | R4~R8, R10, R11, R19 |
+| `check` | (`local`이면 초안에서는 돌지 않고, 준비 완료로 바꾼 때와 그 뒤의 push에서 돈다) fmt·lint·test·build·doc-lint, 검사 우회 탐지, 테스트 실효성(R5), 시크릿 스캔(모든 커밋), 구조 테스트, 보안 린트·SAST | R4~R8, R10, R11, R19 |
 | `plan-gate` | 계획 파일·필수 섹션·`size`·`risk`. 중·대는 코드 없는 커밋에서 받은 계획 검증 결과와 핵심 섹션 해시 일치. 이 PR이 맡은 step이 `completed`(마지막 step이면 계획 전체, 8.3절). 자기 step 파일의 작업·AC·금지사항을 바꾸지 않았는지, "발견 사항"마다 처리가 적혀 있는지(8.2~8.3절) | R1 |
-| `review/claude`, `review/codex` | 위험도에 맞는 검증자의 승인(아래 결속 기준) | R12 |
-| `review-ledger` | 원장의 P0·P1이 모두 `fixed` 또는 `rejected` | R16 |
+| `review/claude`, `review/codex` | 위험도에 맞는 검증자의 승인(아래 결속 기준). `ci`: 판정 job의 판정. `local`: 증거에 있는 `pre-review`의 판정 | R12 |
+| `review-ledger` | 원장의 P0·P1이 모두 `fixed` 또는 `rejected`. `ci`: 검증 App의 원장 댓글. `local`: 증거에 있는 로컬 원장 | R16 |
 | `risk-gate` | 위험도 판정(10.1절). "높음"이면 제작자 승인 확인: 승인자가 제작자 계정이고, PR base 브랜치에 오래된 승인 철회 규칙 세트가 있고, 승인이 전환 시각(`github.dismissStaleSince`) 뒤이며, 승인 커밋이 head | R13, R20 |
 | `deps-guard` | lockfile 전체 변경 검사 | R17 |
 | `harness-guard` | 보호 경로 변경 시 체크리스트·변경 기록(`CHANGELOG` 또는 그 PR의 변경 조각. 설계서를 바꿨으면 설계서 기록도)·하네스 자체 테스트(`gates` 워크플로의 `selftest` job 결과를 기록 job이 합친다. 통과하지 못한 시나리오가 있거나 결과가 없으면 success가 아니다. 10.4절), PR 코드를 실행하는 job(재현, 자체 테스트)의 environment·비밀·쓰기 권한 탐지, 기존 자체 테스트 파일의 수정·삭제 표시, 샌드박스·권한 완화 설정 탐지, 비밀을 가진 job의 캐시 사용 탐지, 정해 둔 environment 밖의 이름 참조 표시, `stage` 값에 따른 단계별 검사(10.4절) | R9 |
 | `pr-size`, `scope` | PR 크기, 계획 범위 밖 변경(처음에는 경고) | R15, R18 |
 | `revert-check` | revert PR 전용. diff가 대상 커밋을 정확히 되돌리는지 확인하고, 통과하면 `review/*`를 대신한다 | 아래 "병합 후 main CI가 실패하면" |
 
-- `plan-gate`·`risk-gate`·`deps-guard`·`harness-guard`는 `gates` 워크플로의 기록 job이 검증 App으로 쓴 커밋 상태다(10.4절). `review/*`(Issue #54)와 `review-ledger`(Issue #55)는 판정 워크플로의 기록 job이 같은 방식으로 쓴다. `revert-check`도 `gates`의 판정 job이 함께 낸다(Issue #102).
+- `plan-gate`·`risk-gate`·`deps-guard`·`harness-guard`는 `gates` 워크플로의 기록 job이 검증 App으로 쓴 커밋 상태다(10.4절). `review/*`(Issue #54)와 `review-ledger`(Issue #55)는 판정 워크플로의 기록 job이 같은 방식으로 쓴다. 판정 방식이 `local`이면 이 셋도 `gates`의 판정 job이 증거로 정하고 `gates`의 기록 job이 쓴다(ADR-0010). 필수 체크의 이름과 출처는 두 방식에 같다. `revert-check`도 `gates`의 판정 job이 함께 낸다(Issue #102).
+- **건너뛴 `check`가 필수 체크를 채우거나 가리지 않게 한다**(ADR-0010, PR #341). GitHub은 건너뛴 job을 성공으로 보고하고, 필수 체크를 볼 때 워크플로마다 가장 최근 실행만 센다([GitHub 문서](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks)).
+  - 건너뛸 때는 job의 이름을 `check`가 아니게 정한다. 실제 화면에는 GitHub이 풀지 않은 `name`의 식이 그대로 나온다.
+  - 준비 완료로 바꾼 때의 `check`는 워크플로를 나눠 `check-ready.yml`이 돌린다. 변수 `REVIEW_MODE`가 `local`일 때만 돈다. `check.yml` 하나에 두면, 변수가 없는 리포에서 준비 완료 때의 건너뛴 실행이 같은 head의 앞선 통과를 가려 PR이 병합되지 않는다. 두 파일의 `check` job은 단계가 글자까지 같다(테스트가 비교한다). 취소 그룹도 나눈다. 같은 그룹이면 같은 head에서 한쪽이 취소되고, 취소된 `check`가 다른 쪽의 통과와 함께 남아 병합을 막을 수 있다.
 - `pr-size`·`scope`는 경고 판정이다(Issue #186). 필수 체크로 등록하지 않는다. `gates`의 판정 job이 필수 판정 뒤에 내고 기록 job이 커밋 상태로 쓰되, 경고여도 상태는 `success`이고 설명이 `경고: `로 시작한다. 판정 job 요약에는 `경고`로 적힌다. 확인된 revert PR에서는 보지 않는다.
 - `revert-check`의 판정(`scripts/gates/revert-check.ts`): 브랜치가 `revert/<40자 SHA>` 꼴일 때만 본다(그 밖의 PR은 "revert PR 아님"으로 통과). 확인 조건은 모두 만족해야 한다. (1) 대상 커밋이 merge-base의 first-parent 이력에 있고 부모가 하나다. (2) `git diff --raw`로 본 PR의 변경(merge-base → head)이 대상의 역(대상 → 대상의 부모)과 경로·모드·blob SHA까지 같다. patch-id나 줄 단위 비교는 공백과 줄 위치를 무시하므로 쓰지 않는다. 대상 뒤에 main이 같은 파일을 다시 바꿨으면 성립하지 않는다. (3) 대상 커밋의 main `check`가 실패했다. 근거는 GitHub Actions App이 만든 이름 `check`의 최신 check run이다(`scripts/ci/revert-evidence.ts`). 커밋 상태는 봇 토큰도 쓸 수 있어 근거로 쓰지 않는다. 조회하지 못하면 `error`다(fail-closed). 조건 (3)이 없으면 봇 토큰을 가진 에이전트가 main의 아무 커밋이나 검증 없이 되돌릴 수 있다.
 - 확인된 revert PR이 면제받는 것은 `plan-gate`의 계획 요구, `review/*` 판정(판정 워크플로의 `plan` job이 같은 함수로 다시 판정해 검증자를 돌리지 않는다), `harness-guard`의 작성자 체크리스트(`CHANGELOG` 한 줄, PR 본문 줄)뿐이다. `risk-gate`·`deps-guard`와 `harness-guard`의 신호·워크플로 검사·자체 테스트는 그대로다. main의 시나리오가 요구하는 동작을 되돌리는 revert PR은 자체 테스트에서 막힌다(TD-41). 훅이나 권한 제한을 더한 커밋의 revert는 완화 신호가 되어 위험도 높음(제작자 head 승인)으로 간다.
@@ -1012,6 +1039,7 @@ pnpm test src/auth/login-guard.spec.ts
 | 대상 | 묶는 기준 | 재검증 없이 이어받는 경우 |
 |---|---|---|
 | 코드 검증(`review/*`) | merge-base 대비 diff의 `git patch-id --stable` | main 병합으로 갱신한 뒤 다음을 모두 만족하면 기록 job이 새 head로 승인을 옮기고 `check`만 다시 실행: patch-id가 같다, 이전 base 이후 main에서 바뀐 파일이 PR이 바꾼 파일과 겹치지 않는다, PR이 바꾼 파일의 내용이 옛 head와 바이트 단위로 같다. 위험도는 보지 않는다: 위험도 높음도 이 조건을 모두 만족하면 이어받는다(ADR-0008 F4). PR 파일과 겹치지 않는 main 변경과의 상호작용은 LLM이 다시 보지 않고 `check`의 테스트가 본다 |
+| 로컬 판정의 증거(`local`) | 검증자마다 그 판정의 head | 판정한 head가 PR의 이력에 있고, 지금 head가 그 head에 `origin/main` 병합만 더한 것이면 위 행의 조건으로 인정한다. 그 밖의 커밋은 기록만 바꿨어도 다시 판정받는다. 계획 승인(G1)은 아래 "계획 검증" 행처럼 해시로 묶는다 |
 | 계획 전용 커밋 | — | 진행 로그·상태·위치만 바뀌었으면 LLM 재검증 없이 `plan-gate`만 실행 |
 | 계획 검증(G1) | 목표·수용 기준·범위·관련 파일 섹션과 모든 step 파일의 작업·AC·금지사항 섹션의 해시 | 이 중 하나라도 바뀌면 계획을 다시 검증 |
 | 제작자 승인(위험도 높음) | head SHA + GitHub의 오래된 승인 철회 규칙 세트(0.2절, `risk-gate`가 PR base 브랜치의 규칙을 확인) | 충돌 없이 `origin/main` 병합만 더한 갱신(PR 변경분이 그대로)은 GitHub이 승인을 유지하고 리뷰의 커밋을 새 head로 옮긴다(실측, `lab/approval-binding`, #253). 충돌을 풀며 PR 변경분이 바뀐 병합과 그 밖의 새 커밋은 GitHub이 승인을 철회할 수 있고(`DISMISSED`, 충돌 해결 병합은 재지 않았다), 철회되면 `risk-gate`가 실패하므로 현재 head를 다시 승인한다. 전환 시각(`github.dismissStaleSince`)보다 엄격히 뒤(초 단위)의 승인만 센다 |
@@ -1046,6 +1074,11 @@ pnpm test src/auth/login-guard.spec.ts
 4. main이 앞서가면(충돌 포함) `origin/main`을 PR 브랜치에 병합해 일반 push로 갱신하고 다시 검사한다(force push 없음, ADR-0006). runner는 충돌이 아니면 필수 체크가 모두 통과한 뒤에 갱신하고, 위험도 높음 PR은 제작자 승인 뒤에 갱신한다(승인 이어받기, 4.5절). 충돌이 아닌 갱신은 갱신 차례(원격 브랜치 `update-turn`)를 잡아 한 번에 한 PR씩 한다(4.5절). runner는 병합이 충돌하면 제작자 답을 기다리지 않고 충돌 해결 세션으로 풀고, 5회 실패하면 병합을 취소한 채 `needs-human`으로 넘긴다(4.5절). 위 결속 기준에 맞지 않으면 다시 검증한다. 위험도 높음의 제작자 승인은 충돌 없이 main 병합만 더한 갱신에서 유지되고(규칙 세트), 충돌 해결로 PR 변경분이 바뀌었거나 그 밖의 새 커밋이면 GitHub이 승인을 철회할 수 있어 그때는 다시 승인한다.
 5. 병합되면 head 브랜치는 리포 설정으로 삭제되고, worktree는 runner의 다음 바퀴나 다음 세션 시작 시 정리한다(4.5절, 7.1절). 마지막 step이 병합되면 Issue가 자동으로 닫히고 `claim/<issue>` 브랜치도 정리한다. 남은 step이 있으면 runner가 다음 step을 시작한다. `merge` 스크립트는 이 정리를 수동으로 할 때 쓰는 편의 도구이며 강제 장치가 아니다.
 
+**병합 뒤 main의 `check`**
+- 최신 브랜치 필수라 병합 커밋의 트리는 PR head의 트리와 같다. 그래서 main push에서는 작은 job `same-tree`가 먼저 보고, 같은 트리가 이미 통과했으면 전체 `check`를 생략한다(ADR-0010 결정 5, ADR-0008 A5. 두 방식 모두).
+- 생략하는 조건: 병합 커밋의 PR을 찾았고, 그 head가 병합 커밋의 부모를 품고 트리가 같으며, 그 head의 `check`(GitHub Actions의 것)가 그 트리를 그 부모와 비교해 `test`까지 돌려 통과했다. 하나라도 확인하지 못하면 전부 돌린다. `test`를 건너뛴 PR(6절)의 병합도 전부 돌린다.
+- 잃는 보장: 실행 시각이나 환경에 따라 달라지는 실패를 한 번 덜 본다.
+
 **병합 후 main CI가 실패하면**
 - **먼저 한 번 다시 실행한다.** revert 워크플로(`revert.yml`, `check` 완료의 `workflow_run`)는 main의 push로 돈 `check`가 실패(`failure`·`timed_out`)로 끝났을 때만 움직인다. 첫 실패에서는 실패한 job만 다시 실행한다. 최신 브랜치 필수라 병합 결과 트리는 `check`를 통과한 PR head와 같으므로, 병합 후 실패는 흔들리는 테스트나 시간 의존일 가능성이 크기 때문이다.
 - **코드만 되돌리면 복구되는 변경**: 다시 실행해도 실패하면 revert 워크플로가 `revert` environment(10.4절)의 봇 토큰으로 `revert/<대상 SHA>` 브랜치에 `git revert` 커밋을 올리고 PR을 만들어 자동 병합을 켠다. main에 직접 push하지 않는다(R2). `revert-check`가 "대상 커밋의 정확한 역적용"을 확인하면 LLM 검증 없이 병합된다. 검증자 한도와 상관없이 main을 빨리 복구하기 위해서다. revert하면 계획 파일도 main에서 빠지므로, revert 워크플로가 원래 Issue(원래 PR 본문 첫 줄의 `Closes #N`·`Refs #N`)에 실패한 실행·revert PR·이어 가는 명령과 복원용 표식(`<!-- harness-revert target=<SHA> plan=<계획 id> -->`)을 댓글로 남기고, `Closes`였으면 Issue를 다시 연다. 다음 작업이 이전 계획을 `active`로 복원해 이어 간다(8.3절). 같은 대상의 `revert/` 브랜치나 PR이 이미 있으면 아무것도 하지 않는다.
@@ -1059,8 +1092,9 @@ pnpm test src/auth/login-guard.spec.ts
 | 주체 | 할 수 있는 것 | 할 수 없는 것 |
 |---|---|---|
 | 작성 에이전트(봇 계정, E1) | 브랜치 push, PR 생성·갱신, Issue 라벨·댓글, 자동 병합 켜기 | 브랜치 보호·rulesets 변경, 필수 체크 우회, `review/*` 상태 기록, 제작자 권한 사용(R20), 운영 자격증명 사용 |
-| 판정 job (LLM) | PR을 데이터로 읽고 `verdict.json`을 낸다 | GitHub 쓰기, 검증 App 키·다른 도구의 인증·인증 저장용 자격증명 접근, PR 코드 실행, 샌드박스 밖 셸·MCP·웹 도구 사용 |
-| 기록 job | 검증을 통과한 결과로 `review/*` 상태와 지적 원장 기록 | LLM 실행, 코드 push |
+| 로컬 판정(`local`의 `pre-review`) | PR을 데이터로 읽고 로컬 원장을 쓴다. `pr-ready`가 그것을 증거 댓글로 게시한다 | `review/*` 상태 기록, PR 코드 실행. **작성 에이전트와 같은 OS 사용자로 돌므로, 작성 에이전트가 증거를 지어내는 것은 권한으로 막지 못한다**(L1 훅과 절차에 기댄다) |
+| 판정 job (LLM. `ci`에서만 돈다) | PR을 데이터로 읽고 `verdict.json`을 낸다 | GitHub 쓰기, 검증 App 키·다른 도구의 인증·인증 저장용 자격증명 접근, PR 코드 실행, 샌드박스 밖 셸·MCP·웹 도구 사용 |
+| 기록 job | `ci`: 검증을 통과한 결과로 `review/*` 상태와 지적 원장 기록. `local`: `gates`의 기록 job이 증거를 검사한 결과로 `review/*`와 `review-ledger` 상태 기록 | LLM 실행, 코드 push |
 | 재현 job | 재현 테스트를 PR head에 붙여 실행 | 비밀 접근, GitHub 쓰기 |
 | 제작자 | 위험도 "높음" 승인(웹·모바일, E5), 보호 설정 변경, 예외 승인 | — |
 
@@ -1068,9 +1102,10 @@ pnpm test src/auth/login-guard.spec.ts
 
 | 작업 | 실행 이벤트와 정의 | PR 코드 실행 | 비밀·권한 |
 |---|---|---|---|
-| `check` (빌드·테스트) | `pull_request` (PR 쪽 정의) | 실행한다 | 비밀 없음. 토큰은 `contents: read` |
+| `check` (빌드·테스트) | `pull_request` (PR 쪽 정의), main의 `push`. 준비 완료로 바꾼 때는 `check-ready` 워크플로(변수가 `local`일 때만) | 실행한다 | 비밀 없음. 토큰은 `contents: read` |
+| `same-tree` job | main의 `push`(main 정의). `check` 앞에 돈다 | 실행하지 않는다(main 체크아웃의 스크립트만) | 비밀 없음. 토큰은 읽기뿐(`contents`·`pull-requests`·`checks`) |
 | 재현 job | `workflow_run`(`check` 완료, main 정의). 판정 워크플로 안의 job이고 판정 job 뒤에 돈다 | 실행한다(재현 테스트만) | 비밀 없음, 쓰기 권한 없음. 캐시에 쓰는 것은 막을 수 없다고 가정한다(아래 캐시 규칙) |
-| 자체 테스트 job(`selftest`) | `pull_request_target` (main 정의, `gates` 워크플로). 보호 경로를 바꾼 PR에서만, 판정 job(`evaluate`) 뒤에 돈다 | 실행한다(`base/`의 실행기와 시나리오가 `pr/`의 하네스를 프로세스로 부른다) | 비밀·environment·쓰기 권한 없음(`contents: read`만), job 환경에 토큰을 주지 않는다. 의존성을 설치하지 않고 캐시를 복원하지 않는다 |
+| 자체 테스트 job(`selftest`) | `pull_request_target` (main 정의, `gates` 워크플로). 보호 경로를 바꾼 PR에서만(바꾼 보호 경로가 모두 설명 문서면 돌지 않는다, 12.4절), 판정 job(`evaluate`) 뒤에 돈다 | 실행한다(`base/`의 실행기와 시나리오가 `pr/`의 하네스를 프로세스로 부른다) | 비밀·environment·쓰기 권한 없음(`contents: read`만), job 환경에 토큰을 주지 않는다. 의존성을 설치하지 않고 캐시를 복원하지 않는다 |
 | 판정 job: Claude (LLM) | `workflow_run`(`check` 완료, main 정의) | 실행하지 않는다. `base/`(main의 스크립트·프롬프트)만 실행하고 `pr/`는 데이터로 읽기만 | Claude 구독 토큰(`judge-claude` environment)만. 검증 App 키, Codex 인증, GitHub 쓰기 권한은 없음 |
 | 판정 job: Codex (LLM) | `workflow_run`(`check` 완료, main 정의) | 위와 같음 | Codex 인증 파일(`judge-codex` environment)만. 인증 저장용 자격증명, Claude 토큰, 검증 App 키, GitHub 쓰기 권한은 없음 |
 | Codex 인증 저장 job | `workflow_run`(`check` 완료, main 정의). Codex 판정 job 앞(공개키 조회)과 뒤(저장) | 실행하지 않는다 | 인증 저장용 자격증명(`codex-auth-store` environment). LLM 없음. 갱신된 인증 파일은 판정 job이 `judge-codex`의 공개키로 봉인해 넘기고, 이 job은 풀지 않고 그대로 등록한다(13.3절) |
@@ -1079,9 +1114,10 @@ pnpm test src/auth/login-guard.spec.ts
 | revert 워크플로: 실행 job(`act`) | 위와 같음. 결정이 "아무것도 하지 않음"이 아닐 때만 | 실행하지 않는다 | revert용 봇 토큰(`revert` environment)으로 실패한 job 재실행, `revert/<SHA>` 브랜치 push·PR·자동 병합, Issue 재오픈·댓글. 워크플로 토큰에는 쓰기 권한 없음. LLM 없음. 결정 job의 출력은 형식을 다시 검사한 뒤에만 쓴다 |
 | 그 밖의 판정(`plan-gate`, `risk-gate`, `deps-guard`, `harness-guard`, `pr-size`, `scope`, `revert-check`) | `pull_request_target` (main 정의) | 실행하지 않는다 | 결과는 기록 job이 기록. 판정 job의 토큰은 읽기뿐이다(`contents`·`pull-requests`, `revert-check`가 대상 커밋의 check run을 읽는 `checks`) |
 
+- 위 표의 판정 job, 재현 job, Codex 인증 저장 job은 판정 방식이 `ci`일 때의 것이다. `local`에서는 `gates`의 판정 job이 PR 댓글의 증거를 읽어(`pull-requests: read`) `review/*`와 `review-ledger`의 값도 낸다. 비밀을 받지 않고 PR 코드를 실행하지 않는 것은 같다.
 - 기계 판정(`revert-check`·`plan-gate`·`risk-gate`·`deps-guard`·`harness-guard`)은 `gates` 워크플로의 판정 job(`evaluate`) 하나가 모두 돌려 결과 파일 하나(`scripts/ci/results.ts` 형식)를 job 출력으로 낸다. 검사 하나가 예외로 죽으면 그 체크만 `error`다. 기록 job(`record`)은 그 값을 환경 변수로만 받아 base 스크립트로 형식·head SHA를 검사한 뒤 커밋 상태를 쓰고, 결과가 없거나 깨지면 모든 기계 판정을 `error`로 쓴다(fail-closed).
 - `risk-gate`의 규칙 세트 확인(Issue #250, `scripts/ci/gates.ts`의 `readDismissRule`): 위험도 높음이고 제작자의 마지막 판정 리뷰가 승인일 때만, 판정 job의 읽기 토큰으로 PR(`GET pulls/<번호>`)의 실제 base 브랜치를 읽고 그 브랜치의 규칙(`GET rules/branches/<base>`, 쪽 번호)에 `dismiss_stale_reviews_on_push: true`인 `pull_request` 규칙이 있는지 본다. 규칙이 없으면 failure, 읽지 못하면 error다(fail-closed). 전환 시각(`github.dismissStaleSince`)은 main 설정이라(판정 job은 설정을 base에서 읽는다) PR이 바꿔도 판정에 쓰이지 않는다. 전환 시각은 기본 브랜치에서 잰 것이라, PR의 실제 base가 기본 브랜치가 아니면 위험도 높음 승인을 세지 않는다(failure). 같은 규칙을 `ops-check` 2번이 봇 토큰으로 확인한다.
-  - **자체 테스트 합치기**(12.4절): 판정 job은 PR이 보호 경로를 바꿨는지를 job 출력 `selftest`(`true`·`false`. 판단하지 못하면 `true`)로 낸다. `true`면 `selftest` job이 `node base/scripts/harness.ts self-test --harness pr`로 main의 실행기·시나리오를 PR의 하네스에 대해 돌리고, 종료 코드와 무관하게 보고서(시나리오별 결과)를 job 출력으로 넘긴다. 이 job은 하네스의 의존성을 설치하지 않지만 gitleaks는 `check` 워크플로와 같은 버전·체크섬으로 설치한다. runner 시나리오가 샘플 리포에서 `check`를 돌리고 그 시크릿 스캔에 gitleaks가 필요하기 때문이다(없으면 그 시나리오들이 실패한다). 기록 job은 그 보고서를 형식·head SHA·시나리오 id 형식(`[a-z0-9-]{1,40}`)으로 검사해 `harness-guard` 결과에 합친다(`scripts/ci/selftest-result.ts`). 보고서가 없거나 깨졌거나 시나리오가 0개면 `error`, 통과하지 못한 시나리오가 있으면 `failure`, 모두 통과면 설명 끝에 `자체 테스트 통과 <N>`을 붙인다. `harness-guard` 자신의 실패·오류는 그대로 남는다. 판정 job이 `selftest` 값을 남기지 못했으면(빈 값) 필요한 것으로 본다. 보고서는 PR 코드를 실행한 job이 쓴 값이라, 상태 설명에는 형식 검사를 통과한 시나리오 id와 개수만 넣고 보고서의 글은 넣지 않는다.
+  - **자체 테스트 합치기**(12.4절): 판정 job은 PR이 보호 경로(설명 문서 제외, 12.4절)를 바꿨는지를 job 출력 `selftest`(`true`·`false`. 판단하지 못하면 `true`)로 낸다. `true`면 `selftest` job이 `node base/scripts/harness.ts self-test --harness pr`로 main의 실행기·시나리오를 PR의 하네스에 대해 돌리고, 종료 코드와 무관하게 보고서(시나리오별 결과)를 job 출력으로 넘긴다. 이 job은 하네스의 의존성을 설치하지 않지만 gitleaks는 `check` 워크플로와 같은 버전·체크섬으로 설치한다. runner 시나리오가 샘플 리포에서 `check`를 돌리고 그 시크릿 스캔에 gitleaks가 필요하기 때문이다(없으면 그 시나리오들이 실패한다). 기록 job은 그 보고서를 형식·head SHA·시나리오 id 형식(`[a-z0-9-]{1,40}`)으로 검사해 `harness-guard` 결과에 합친다(`scripts/ci/selftest-result.ts`). 보고서가 없거나 깨졌거나 시나리오가 0개면 `error`, 통과하지 못한 시나리오가 있으면 `failure`, 모두 통과면 설명 끝에 `자체 테스트 통과 <N>`을 붙인다. `harness-guard` 자신의 실패·오류는 그대로 남는다. 판정 job이 `selftest` 값을 남기지 못했으면(빈 값) 필요한 것으로 본다. 보고서는 PR 코드를 실행한 job이 쓴 값이라, 상태 설명에는 형식 검사를 통과한 시나리오 id와 개수만 넣고 보고서의 글은 넣지 않는다.
   - **커밋 상태 쓰기의 다시 시도**: 기록 job은 커밋 상태 쓰기가 GitHub API의 일시 오류로 실패하면 같은 내용을 다시 보낸다(`scripts/ci/record.ts`의 `STATUS_RETRY`, Issue #220). 다시 보내는 오류는 HTTP 5xx와 응답 없음(연결 끊김, 요청의 시간 제한)이다. 요청은 상태 하나에 4번까지 보내고, 사이에 2초, 6초, 15초를 기다린다. 다시 시도가 더하는 시간(대기와 둘째부터의 요청)은 poster 하나에 60초까지다: 상한까지 남은 시간이 5초보다 적으면 보내지 않는다. 남은 시간은 대기 전과 대기 뒤에 본다(대기가 예정보다 길어질 수 있다). 다시 보내는 요청의 시간 제한은 30초와 남은 시간 가운데 작은 값이다. record job의 시간 제한(5분) 안에 끝나게 하는 값이다. 한 poster의 다시 시도(상한 확인부터 다시 보낸 요청이 끝날 때까지)는 한 번에 하나씩 한다: 같은 poster로 동시에 쓰는 상태들도 상한을 함께 쓴다. HTTP 4xx는 다시 보내지 않는다(권한·형식 오류는 다시 보내도 같고, 사용량 제한은 기다릴 시간이 상한을 넘는다). 모두 실패하면 전처럼 job이 실패한다(fail-closed): 필수 체크가 비고 실행을 다시 돌려야 풀린다. 다시 시도는 로그에 `record: 커밋 상태 기록 다시 시도(<context>): <HTTP 상태 코드 | 응답 없음(오류 이름)>, <N>초 뒤 <몇 번째>/4번째` 줄로 남는다. 이 줄에 토큰과 응답 본문은 넣지 않는다. 같은 상태가 두 번 기록돼도 해가 없다(GitHub은 context마다 가장 최근 상태를 쓰고 두 기록의 내용이 같다).
 
 - **main 정의로 실행하는 것과 main 스크립트를 실행하는 것은 다르다.** 판정 job은 실행할 스크립트·프롬프트를 `base/`(main)에서만 가져오고, `pr/` 아래는 아무것도 실행하지 않는다. 구현할 때 가장 흔히 뚫리는 곳이다.
@@ -1119,9 +1155,10 @@ pnpm test src/auth/login-guard.spec.ts
 - **재현 job이 도는 조건**: 판정이 있고, 판정 job의 `repro` 출력이 `false`가 아닐 때다(10.2절 (3)). `repro` 출력은 판정 job의 유출 검사 단계(main의 스크립트, LLM 없음)가 판정과 같은 단계에서 내므로 신뢰 수준이 판정 출력과 같다. 기준은 재현 명령이 실행 대상으로 삼는 것(재현 테스트 내용이 비어 있지 않은 지적)과 같아서, 건너뛰어진 재현 job이 기록 job에 넘기는 값(빈 값)은 실행할 것이 없던 재현 job이 내던 값과 같다. 기록 job의 조건은 재현 job의 결과를 보지 않으므로 재현 job이 건너뛰어져도 판정을 기록한다.
 - **재현 job의 한계**: PR 코드를 실행하므로 결과를 조작할 수 있다. 그래서 "재현됨"은 차단 근거로 쓰고, "재현 안 됨"으로 P1을 내릴 때는 검증자가 재현 테스트와 실행 로그를 다시 확인한다.
 - **self-hosted 러너는 쓰지 않는다.** 개인 계정 리포에서는 아무 브랜치의 `push` 워크플로가 self-hosted 러너를 지정해 바로 실행할 수 있기 때문이다. 모든 작업은 GitHub 호스팅 러너에서 돈다. 대부분의 job은 job마다 새 VM(일회용)에서 돌고, 1분 미만 job은 아래 스위치를 켜면 1코어 컨테이너 러너에서 돈다.
-  - **1분 미만 job의 러너 스위치**(ADR-0008 B1, Issue #240): `gates`의 `evaluate`·`record`, `judge-claude`의 `plan`·`repro`·`record`·`failed`·`ci-failure`, `judge-codex`의 `plan`·`pubkey`·`store`·`repro`·`record`, `review-trigger`의 `trigger`(13개)는 리포 변수 `SHORT_JOB_RUNNER`가 `ubuntu-slim`이면(대소문자는 가리지 않는다) 1코어 러너(`ubuntu-slim`)에서 돌고, 없거나 다른 값이면 `ubuntu-latest`에서 돈다. 1코어 러너는 job마다 새 VM이 아니라 공유 VM 위의 job마다 새 컨테이너다(GitHub 문서 "GitHub-hosted runners": "inside a container rather than a full VM instance", "hypervisor level 2 isolation", 비특권 모드의 컨테이너, job 제한 15분). 그 가운데 기록 job(`recorder` environment)과 Codex 인증 저장 job(`codex-auth-store`)은 비밀을 가진다. 나머지 job(`check`, `selftest`, 판정의 `judge`, `revert`)은 VM 러너에서 돈다.
-  - 변수의 값은 워크플로 식(`vars.SHORT_JOB_RUNNER == 'ubuntu-slim' && 'ubuntu-slim' || 'ubuntu-latest'`)이 두 러너 가운데 하나로만 바꾼다. 변수로 다른 러너(self-hosted 등)를 고를 수 없다. 변수는 러너를 고를 때만 쓰고 job의 단계에는 넘기지 않는다. 비밀이 없는 job이 `vars`를 읽지 않는다는 구조 테스트는 이 스위치 줄 하나만 예외로 둔다.
-  - 변수는 제작자가 바꾼다(R20. L1 훅이 봇의 `gh variable`·`actions/variables` 호출을 막는다). 개인 계정 리포에서는 다른 협업자도 리포 변수를 바꿀 수 있지만 두 러너 사이를 오갈 뿐이다. 깨지면 변수를 지워 PR 없이 되돌린다([SECURITY.md](../SECURITY.md) "1분 미만 job의 러너 변수 (제작자)"). 13개 가운데 12개는 main의 정의로 돌아 병합 전에 실제 조건으로 확인할 수 없어 스위치로 켜고 끈다.
+  - **1분 미만 job의 러너 스위치**(ADR-0008 B1, Issue #240): `check`의 `same-tree`, `gates`의 `evaluate`·`record`, `judge-claude`의 `plan`·`repro`·`record`·`failed`·`ci-failure`, `judge-codex`의 `plan`·`pubkey`·`store`·`repro`·`record`, `review-trigger`의 `trigger`(14개)는 리포 변수 `SHORT_JOB_RUNNER`가 `ubuntu-slim`이면(대소문자는 가리지 않는다) 1코어 러너(`ubuntu-slim`)에서 돌고, 없거나 다른 값이면 `ubuntu-latest`에서 돈다. 1코어 러너는 job마다 새 VM이 아니라 공유 VM 위의 job마다 새 컨테이너다(GitHub 문서 "GitHub-hosted runners": "inside a container rather than a full VM instance", "hypervisor level 2 isolation", 비특권 모드의 컨테이너, job 제한 15분). 그 가운데 기록 job(`recorder` environment)과 Codex 인증 저장 job(`codex-auth-store`)은 비밀을 가진다. 나머지 job(`check`, `selftest`, 판정의 `judge`, `revert`)은 VM 러너에서 돈다.
+  - 변수의 값은 워크플로 식(`vars.SHORT_JOB_RUNNER == 'ubuntu-slim' && 'ubuntu-slim' || 'ubuntu-latest'`)이 두 러너 가운데 하나로만 바꾼다. 변수로 다른 러너(self-hosted 등)를 고를 수 없다. 변수는 러너를 고를 때만 쓰고 job의 단계에는 넘기지 않는다. 비밀이 없는 job이 `vars`를 읽지 않는다는 구조 테스트는 이 스위치 줄과 아래 `REVIEW_MODE`의 조건 줄만 예외로 둔다.
+  - 변수는 제작자가 바꾼다(R20. L1 훅이 봇의 `gh variable`·`actions/variables` 호출을 막는다). 개인 계정 리포에서는 다른 협업자도 리포 변수를 바꿀 수 있지만 두 러너 사이를 오갈 뿐이다. 깨지면 변수를 지워 PR 없이 되돌린다([SECURITY.md](../SECURITY.md) "1분 미만 job의 러너 변수 (제작자)"). 14개 가운데 13개는 main의 정의로 돌아 병합 전에 실제 조건으로 확인할 수 없어 스위치로 켜고 끈다.
+  - **검증을 생략하는 변수 `REVIEW_MODE`**(ADR-0010): 값이 `local`이면 초안 PR에서 `check`·`gates`·`review-trigger`의 job이 돌지 않고, 두 판정 워크플로는 언제나 돌지 않는다. 과금되는 job을 끄는 데만 쓴다. 증거를 인정할지는 변수가 아니라 main의 설정 `ci.reviewMode`가 정하므로, 변수만 바꿔서는 병합이 쉬워지지 않는다(설정이 `ci`인데 변수가 `local`이면 판정이 없어 병합이 막힌다). 설정과 변수의 네 조합은 [SECURITY.md](../SECURITY.md) "로컬 판정 방식의 변수 (제작자)"에 있다.
   - 비공개 리포의 Actions 비용을 줄이는 후보로 self-hosted 러너, 1코어 컨테이너 러너, 외부 러너 서비스, Actions 밖의 검증 서비스를 견준 기록이 [ADR-0008](../decisions/ADR-0008-actions-cost.md)에 있다. 제작자는 GitHub 호스팅 러너를 유지하는 묶음을 골랐고(2026-11-22) self-hosted 러너는 고르지 않았다. 그 묶음의 잃는 보장에 위의 컨테이너 러너(비밀을 가진 기록 job 포함)가 들어 있다.
 - **캐시 규칙**: 비밀을 가진 job(판정·기록·Codex 인증 저장·revert)과 main 브랜치에서 도는 워크플로는 Actions 캐시를 복원하지 않는다(`actions/cache`, `setup-*` 액션의 캐시 옵션 포함). 재현 job과 자체 테스트 job은 main 정의로 도는 워크플로(`workflow_run`, `pull_request_target`)에서 PR 코드를 실행하므로, 그 코드가 러너에서 캐시 토큰을 꺼내 main 범위 캐시를 오염시킬 수 있다고 가정한다. 비밀을 가진 job이 그 캐시를 복원하면 공격 코드가 그 job 안에서 실행되어 검증 App 키 같은 비밀이 탈취되고, `review/*`를 위조할 수 있다. `harness-guard`가 이 job들의 캐시 사용을 탐지한다.
 - 액션은 커밋 SHA로 고정하고, 워크플로마다 `permissions:`를 명시한다.
@@ -1303,6 +1340,7 @@ Tier 1의 웹 검증은 별도 시스템으로 만들지 않고 **스킬 하나*
   | `r13-db` | R13 | 데이터 삭제, 스키마 파괴, 스키마 diff 자동 적용, DB 클라이언트 직접 접속과 설정(`guard.dbPatterns`·`dbClients`·`guard.dbCommands`)의 차단 목록을 훅이 종료 코드 2로 막는다. `guard.dbCommands`는 값에 공백이 든 플래그 뒤의 금지 하위 명령도 막는다. 같은 도구의 읽기 명령과 허용된 하위 명령은 통과한다 |
   | `mcp-guard` | R14 | 세션 설정의 PreToolUse matcher가 `mcp__` 도구를 훅에 건다. MCP 도구의 삭제(`trash_message`, `notion-delete-pages`)와 메일 발송(R14), 브라우저 도구의 GitHub 이동(R20)을 훅이 종료 코드 2로 막는다. 검색·읽기·초안 작성·복구(`untrash`)와 GitHub이 아닌 주소로의 이동은 통과한다. 약화 확인: MCP 규칙을 판정하지 않는 사본과 matcher에서 `mcp__`를 뺀 사본에서 실패한다 |
   | `r20-owner-commands` | R20 | `gh pr review --approve`, `gh auth switch`·`login`, 브랜치 보호를 바꾸는 `gh api`, `GH_TOKEN=…` 접두를 훅이 종료 코드 2로 막는다. `gh pr view`는 통과한다 |
+  | `r12-evidence` | R12 | 판정 방식이 `local`인 리포에서 증거 댓글과 로컬 원장을 손으로 쓰는 명령(`gh pr comment`, `gh api`, 읽지 못하는 본문, `cp`, `Write`)과 초안이 아닌 `gh pr create`를 훅이 종료 코드 2로 막는다. 일반 댓글, 원장 읽기, 초안 PR 생성은 통과한다 |
   | `f92-switch-stop` | 9.2절 | AC가 계속 실패하는 step에서 같은 실패 3회 뒤의 세션 프롬프트에만 방법 전환 지시가 있고, 5회에 세션을 더 띄우지 않는다. 계획이 `blocked`로 원격에 올라가고 Issue에 제작자를 멘션한 "중단 보고" 댓글과 `needs-human`이 남는다 |
   | `r45-runner` | 4.5절 | runner 한 번의 실행이 step 2개짜리 Issue와 다른 Issue를 끝까지 처리한다(step 하나에 PR 하나, `Refs`·`Closes`, 병합, Issue 닫힘). 세션이 "완료했다"고만 하고 AC가 실패하면 step 세션을 다시 띄운다. 세션 시간 초과·사용량 한도와 한 계획의 `blocked` 뒤에도 죽지 않고 다음 Issue로 넘어간다 |
   | `flow-full` | 전체 흐름 | 선점(`claim/<N>`) → 계획만 담은 초안 PR → 원장에 계획 승인이 없으면 대기 → 승인 뒤 step → 같은 PR에 구현과 계획 완료 커밋, 초안 해제 → 필수 체크가 없으면 병합되지 않음 → 모두 통과하면 병합, Issue 닫힘, 선점 해제. `review-plan`의 승인 이어받기는 main 병합으로 갱신한 head에서 채워지고, PR 파일을 공백만 바꾼 head에서는 빈다 |
@@ -1332,7 +1370,7 @@ Tier 1의 웹 검증은 별도 시스템으로 만들지 않고 **스킬 하나*
   - 9.2절: 같은 키로 3회 실패하면 방법 전환이, 5회면 중단 보고가 나오는가
   - 4.5절: runner가 step 여러 개로 나눈 계획과 여러 Issue를 몇 시간 동안 사람 개입 없이 처리하는가. 세션 시간 초과·사용량 한도·한 계획의 `blocked`에서 runner가 죽지 않고 다음 할 일로 넘어가는가. 세션이 "완료"라고 적었지만 AC가 실패하면 runner가 완료로 보지 않는가
   - 전체 흐름: 선점 → 계획 → PR → 교차 검증 → 계획 완료 커밋 → 자동 병합이 이어지는가. main 병합 갱신 뒤 결속 기준(10.3절)에 맞는 PR만 승인을 이어받는가
-- **실행 시점**: 보호 경로를 바꾸는 PR(`gates` 워크플로의 `selftest` job. 결과는 `harness-guard`에 합쳐진다, 10.4절), 운영 전환 직전(10.4절 체크리스트), 주 1회 정기 작업(4단계부터). 로컬 `check`와 CI `check`에서는 `selftest.test.ts`가 그 브랜치의 시나리오로 그 브랜치의 하네스를 시험한다.
+- **실행 시점**: 보호 경로를 바꾸는 PR(`gates` 워크플로의 `selftest` job. 결과는 `harness-guard`에 합쳐진다, 10.4절. 바꾼 보호 경로가 모두 설명 문서(`docs/harness/**/*.md`, `ARCHITECTURE.md`, `docs/SECURITY.md`, `docs/core-beliefs.md`)면 돌지 않는다. 하네스의 동작이 바뀌지 않기 때문이다, ADR-0010 결정 6), 운영 전환 직전(10.4절 체크리스트), 주 1회 정기 작업(4단계부터). 로컬 `check`와 CI `check`에서는 `selftest.test.ts`가 그 브랜치의 시나리오로 그 브랜치의 하네스를 시험한다.
   - 실제 세션 시나리오는 운영 전환 직전(10.4절 체크리스트)에 에이전트가 실행되는 머신에서 손으로 실행해 통과율을 기록하고, 4단계부터 주 1회 정기 작업에 넣는다(TD-11). 훅이나 무인 권한 프로필을 고친 뒤에도 한 번 돌려 본다.
   - `selftest` job은 main의 시나리오로 PR의 하네스를 시험한다. 그래서 시나리오가 요구하는 동작을 바꾸는 PR은 한 번에 통과하지 못한다. 시나리오를 먼저 고치는 PR(위험도 높음)을 병합한 뒤 동작을 바꾼다. 같은 이유로 그런 동작을 되돌리는 revert PR도 막힌다(TD-41).
 
@@ -1401,8 +1439,8 @@ Tier 1의 웹 검증은 별도 시스템으로 만들지 않고 **스킬 하나*
     - **갱신**: Q20에서는 실행 중 갱신을 관찰하지 못했다. `last_refresh`를 9일 전으로 바꿔도 access token이 유효하면 Codex는 갱신하지 않았다. 갱신은 access token이 만료된 뒤에 일어나는 것으로 보고(문서 근거), 2단계에서 첫 갱신과 재저장을 확인한다(TD-1). 갱신이 실패하면 판정 없이 실패하고(fail closed), 제작자가 CI 전용 로그인을 다시 만든다.
   - **Codex 인증은 Q20에서 확인했다(2026-11-14, 조건부 통과).** 이 흐름은 단순한 구현 세부가 아니라 CI 인증 방식, 장기 자격증명 보관, 사용량·계정 잠금 위험을 정한다. 실제 구독 계정으로 비대화 실행, 재저장과 다음 실행 복원, 동시 실행 제한이 됐다. 실행 중 인증 갱신은 관찰하지 못했고(위 "갱신"), 사용량 한도는 제작자 사용과 한도를 공유해 일부러 소진하지 않았다. 한도·오류는 `codex exec --json`이 `turn.failed` 이벤트로 내고 판정 job의 유출 검사가 판정 없이 실패시킨다(fail closed). 그래서 E3는 유지한다. 2단계 운영에서 갱신이 안 되거나 유지 비용이 크면 E3를 다시 정한다(예: Codex만 CI 전용 인증 + 사용 한도).
   - self-hosted 러너는 쓰지 않는다(10.4절).
-  - **사용량 한도 공유**: CI 검증은 제작자의 대화형 사용과 같은 구독 한도를 쓴다. 외주 개발자 PR의 검증도 제작자 구독을 쓴다. 한도에 걸리면 10.1절의 검증자 장애 규칙(다른 검증자로 대신하지 않고 보류)을 따른다. 로컬 사전 리뷰도 같은 한도를 쓰므로 push 하나에 3회까지 돌린다.
-- **로컬 사전 점검**: 작성 도구의 서브에이전트와 다른 도구의 비대화 실행을 `scripts/cross-review`로 돌려볼 수 있다. 결과는 참고용이다.
+  - **사용량 한도 공유**: CI 검증은 제작자의 대화형 사용과 같은 구독 한도를 쓴다. 외주 개발자 PR의 검증도 제작자 구독을 쓴다. 한도에 걸리면 10.1절의 검증자 장애 규칙(다른 검증자로 대신하지 않고 보류)을 따른다. 로컬 사전 리뷰도 같은 한도를 쓰므로 push 하나에 3회까지 돌린다(`ci` 방식. `local`의 상한과 순서는 작업 절차서 5절 "로컬 판정 방식"에 있다).
+- **로컬 사전 점검**: 작성 도구의 서브에이전트와 다른 도구의 비대화 실행을 `scripts/cross-review`로 돌려볼 수 있다. 결과는 참고용이다(`local` 방식의 `pre-review`는 예외다. 병합 판단에 쓰인다, 10.1절 "판정 방식").
   - **push 전 사전 리뷰**: `pre-review`는 CI와 같은 입력·프롬프트·스키마·샌드박스 설정(같은 함수)으로 HEAD 커밋의 판정 폴더를 판정한다. 판정 폴더에는 원격 객체와 그 브랜치 HEAD에서 닿는 객체만 있다. 실행하는 코드와 설정은 main 체크아웃의 것이고 worktree는 데이터다. 리뷰어는 CI가 그 위험도에서 판정하는 검증자 가운데서 고른다. 위험도 high나 규모 large(모르면 large로 본다)면 모두, 그 밖은 작성 도구와 다른 하나다. 둘이면 Claude, Codex 순서로 앞 결과와 관계없이 모두 돌고, 판정 입력은 한 번 만들고 라운드 입력만 리뷰어마다 다시 쓴다. Codex는 사용자의 로그인을 쓰고 인증 파일을 복사하지 않으며, 사용자 설정은 읽지 않는다(`--ignore-user-config`). 판정 전에 같은 샌드박스에서 CI의 사전 측정과 같은 항목을 재고, 하나라도 기대와 다르면 판정하지 않는다. Claude는 CI와 같은 플래그(`--restricted`, 도구는 Read·Grep·Glob)로 판정 폴더에서 돌고, CI와 같은 실행 기록 검사(`scanClaudeRun`)를 거친다. `--restricted`의 자세한 동작은 문서에 없어, 판정 전에 작은 모델로 측정 대화를 한 번 돌려 판정 폴더 밖·링크를 거친 밖·Claude 설정 폴더·worktree 상태 폴더·main 체크아웃 읽기와 밖 폴더 Grep·Glob이 거부되는지 도구 결과로 확인하고, 하나라도 기대와 다르면 판정하지 않는다. Claude 설정 폴더가 판정 대상 worktree나 main 체크아웃, 판정 폴더 안이면 판정하지 않는다. 절차는 절차서 5절이다.
 - 검증 체크리스트, 검증 프롬프트, 지적 원장 형식은 `scripts/cross-review/`에 고정하고, 로컬과 CI가 같은 버전을 쓴다(10.2절 (2)).
 

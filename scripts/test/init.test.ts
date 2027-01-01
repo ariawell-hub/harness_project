@@ -22,11 +22,15 @@ import { gitInit, HARNESS_ROOT, tmp } from './helpers.ts';
 const cli = (args: string[], cwd: string) =>
   runSync(process.execPath, [path.join(HARNESS_ROOT, 'scripts/harness.ts'), ...args], { cwd });
 
-/** 이 리포의 profiles/와 harness.config.json(core 프로파일이 적용된 것)을 임시 폴더에 복사한다 */
+/**
+ * 이 리포의 profiles/와 harness.config.json(core 프로파일이 적용된 것)을 임시 폴더에 복사한다. 판정 방식은 init이 바꾸는
+ * 값이라 뺀다(이 리포가 무엇을 쓰든 "이미 적용된 리포"가 되게)
+ */
 function templateCopy(): string {
   const root = tmp('harness-init-');
   cpSync(path.join(HARNESS_ROOT, 'profiles'), path.join(root, 'profiles'), { recursive: true });
-  cpSync(path.join(HARNESS_ROOT, CONFIG_FILE), path.join(root, CONFIG_FILE));
+  const text = readFileSync(path.join(HARNESS_ROOT, CONFIG_FILE), 'utf8');
+  writeFileSync(path.join(root, CONFIG_FILE), text.replace(/^ *"reviewMode": "\w+",\n/m, ''));
   return root;
 }
 
@@ -112,6 +116,18 @@ test('init: 바뀌는 항목이 있으면 전처럼 적용하고, 다시 실행�
   assert.equal(init(root, 'web', { owner: 'maker-y' }), 0);
   assert.equal(loadConfig(root).github.owner, 'maker-y');
   assert.equal(loadConfig(root).github.bot, 'bot-x');
+});
+
+test('init: 템플릿 리포가 로컬 판정 방식(local)을 써도 새 리포는 기본값(ci)으로 시작한다(ADR-0010)', () => {
+  const root = templateCopy();
+  const applied = cfgText(root);
+  const json = JSON.parse(applied);
+  json.ci.reviewMode = 'local';
+  writeFileSync(path.join(root, CONFIG_FILE), JSON.stringify(json, null, 2) + '\n');
+  assert.equal(loadConfig(root).ci.reviewMode, 'local', '전제');
+  assert.equal(init(root, 'core', {}), 0);
+  assert.equal(loadConfig(root).ci.reviewMode, 'ci');
+  assert.deepEqual(JSON.parse(cfgText(root)), JSON.parse(applied), '다른 항목은 그대로다');
 });
 
 test('init: dryRun이면 어떤 파일도 바뀌거나 생기지 않는다', () => {

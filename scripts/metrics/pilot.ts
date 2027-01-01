@@ -4,6 +4,8 @@ import type { Ledger } from '../ci/ledger.ts';
 import { inPeriod, type BugIssue, type MergedPr, type Period, type WorkflowRun } from './source.ts';
 
 export const CHECK_WORKFLOW = '.github/workflows/check.yml';
+/** `local`에서 준비 완료로 바꾼 PR의 `check`(ADR-0010). `ci`에서는 늘 건너뛴다 */
+export const CHECK_READY_WORKFLOW = '.github/workflows/check-ready.yml';
 export const JUDGE_WORKFLOWS = [
   '.github/workflows/judge-claude.yml',
   '.github/workflows/judge-codex.yml',

@@ -163,8 +163,14 @@ export function init(root: string, profile: string, opts: InitOptions): number {
   );
   if (tpl.length) return refuse(tpl);
   const before = JSON.parse(readFileSync(cfgPath, 'utf8')) as Json;
+  // 템플릿 리포가 고른 판정 방식(ci.reviewMode)은 옮기지 않는다. 새 리포는 기본값(ci)으로 시작한다(ADR-0010)
+  const start: Json = { ...before };
+  if (isObject(before.ci)) {
+    const { reviewMode: _mode, ...ci } = before.ci;
+    start.ci = ci;
+  }
   // 프로파일의 항목을 먼저 덮어쓰고, 그 결과의 github에 명령줄의 값을 적는다(프로파일이 github을 정할 수 있다)
-  const merged: Json = { ...before, ...p.config };
+  const merged: Json = { ...start, ...p.config };
   const gh = { ...((merged.github ?? {}) as Json) };
   if (opts.owner) gh.owner = opts.owner;
   if (opts.bot) gh.bot = opts.bot;
