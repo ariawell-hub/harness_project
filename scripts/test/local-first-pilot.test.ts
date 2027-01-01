@@ -82,6 +82,7 @@ function base(pr: number, role: PilotPr['role']): PilotPr {
     reviewed: [],
     codeFiles: 0,
     planReviewed: false,
+    heads: [{ head: sha('a'), at: at('01:00') }],
     lastHead: sha('a'),
     jobs: [...draftPush(), check, ...gatesJobs()],
     checks: [
@@ -151,6 +152,7 @@ const twoHeads = (p: PilotPr): PilotPr => ({
     },
     { at: at('03:00'), head: sha('b'), seconds: 400 },
   ),
+  heads: [...p.heads, { head: sha('b'), at: at('03:00') }],
   lastHead: sha('b'),
   reviewed: [at('03:29')],
 });
@@ -259,17 +261,22 @@ test('verify reject: 초안에서 check가 돌지 않았고 준비 완료 뒤의
   assert.match(problems(reject(withChecks([]), openPr()), 'reject'), /check/);
   assert.match(problems(reject(withChecks([{ ...good, app: 1 }]), openPr()), 'reject'), /check/);
   // 성공한 뒤 다시 실행해 실패했다: 증거가 있어도 막힌 PR이다
+  const first = pr.jobs.find((j) => j.job === 'check')!;
+  const twice = (checks: PilotPr['checks']) =>
+    problems(
+      reject({ ...pr, jobs: [...pr.jobs, { ...first, attempt: 2 }], checks }, openPr()),
+      'reject',
+    );
   const again = { ...good, startedAt: at('02:30'), completedAt: at('02:39') };
   const failed = { ...again, conclusion: 'failure' };
-  assert.match(problems(reject(withChecks([good, failed]), openPr()), 'reject'), /check/);
-  assert.match(problems(reject(withChecks([failed, good]), openPr()), 'reject'), /check/);
+  assert.match(twice([good, failed]), /통과하지 않았다\(failure\)/);
+  assert.match(twice([failed, good]), /통과하지 않았다\(failure\)/);
   const running = { ...again, conclusion: null, completedAt: null };
-  assert.match(problems(reject(withChecks([good, running]), openPr()), 'reject'), /check/);
+  assert.match(twice([good, running]), /통과하지 않았다\(도는 중\)/);
+  // 실패한 2차의 체크가 빠지고 1차의 성공만 남았다
+  assert.match(twice([good]), /체크와 실행 기록/);
   // 실패한 뒤 다시 실행해 성공했다
-  assert.equal(
-    problems(reject(withChecks([{ ...good, conclusion: 'failure' }, again]), openPr()), 'reject'),
-    '',
-  );
+  assert.equal(twice([{ ...good, conclusion: 'failure' }, again]), '');
   // 다른 워크플로의 check가 취소된 채 남았다. GitHub은 워크플로마다 가장 최근 것을 본다
   const both = missingPr();
   const other = checkJob({ workflow: 'check', at: at('02:10') });
@@ -372,10 +379,18 @@ test('verify merged: 초안에서 돈 job, 빠진 검증, 까닭 없는 재검�
   assert.match(gates('pull_request_target', { edited: [at('01:30')] }), /까닭/);
   assert.match(gates('pull_request_target', { reviewed: [at('02:59')] }), /까닭/);
   assert.equal(gates('pull_request_target', { edited: [at('02:59')] }), '');
-  // 까닭이 있는데 기록이 모자라도 거부한다: 취소됐거나 자료가 빠졌다
+  // 까닭이 있는데 기록이 모자라도 거부한다: 자료가 빠졌다
   assert.match(gates('pull_request_target', { reopened: [at('02:59')] }), /check.*1번.*모자란다/);
   assert.match(
     gates('pull_request_target', { edited: [at('02:50'), at('02:59')] }),
+    /gates.*1번.*모자란다/,
+  );
+  // 잇달아 일어난 일은 앞 gates를 취소한다. 제목과 본문을 함께 고치면 기록은 둘, 실행은 하나다
+  assert.equal(gates('pull_request_target', { edited: [at('02:59'), at('02:59')] }), '');
+  assert.equal(gates('workflow_run', { reviewed: [at('02:57'), at('02:59')] }), '');
+  // 그래도 마지막 것은 남는다
+  assert.match(
+    problems(merged(a, b, { ...c, reviewed: [at('02:57'), at('02:59')] }), 'merged'),
     /gates.*1번.*모자란다/,
   );
   assert.match(gates('workflow_run'), /까닭/);
@@ -388,7 +403,18 @@ test('verify merged: 초안에서 돈 job, 빠진 검증, 까닭 없는 재검�
   );
   const first = c.jobs.find((j) => j.job === 'check')!;
   const rerun = { ...c, jobs: [...c.jobs, { ...first, attempt: 2, seconds: 20 }] };
-  assert.equal(problems(merged(a, b, rerun), 'merged'), '');
+  const second = { ...c.checks[0], startedAt: at('02:20'), completedAt: at('02:29') };
+  const both2 = { ...rerun, checks: [...c.checks, second] };
+  assert.equal(problems(merged(a, b, both2), 'merged'), '');
+  // 2차가 실패했어도 체크 목록에 1차만 남으면 통과처럼 보인다. 시도의 수가 다르면 거부한다
+  assert.match(problems(merged(a, b, rerun), 'merged'), /체크와 실행 기록/);
+  assert.match(
+    problems(
+      merged(a, b, { ...both2, checks: [second, { ...second, conclusion: 'failure' }] }),
+      'merged',
+    ),
+    /통과하지 않았다/,
+  );
 });
 
 test('verify: 성공한 check에는 시작한 뒤의 완료 시각이 있어야 한다', () => {
@@ -419,6 +445,28 @@ test('verify: 칸의 꼴이 틀리면 거부한다. job의 초는 0 이상의 �
   const two = twoHeads(c);
   two.checks[0] = { ...two.checks[0], completedAt: '어제' };
   assert.match(problems(merged(a, b, two), 'merged'), /형식.*completedAt/);
+});
+
+test('verify merged: 초안의 실행에 job이 없거나 준비 완료와 첫 실행이 같은 초여도 첫 검증이다', () => {
+  const [a, b, c] = threeMerged();
+  // 초안의 실행이 job을 만들기 전에 취소됐다
+  const jobs = c.jobs.filter((j) => j.seconds !== null);
+  assert.equal(problems(merged(a, b, { ...c, jobs }), 'merged'), '');
+  // push와 준비 완료가 같은 초다
+  const same = { ...c, jobs, heads: [{ head: sha('a'), at: at('02:00') }] };
+  assert.equal(problems(merged(a, b, same), 'merged'), '');
+});
+
+test('verify: 초안 전환의 기록은 번갈아, 때의 순서대로 있어야 한다', () => {
+  const [a, b, c] = threeMerged();
+  const turn = (when: string, draft: boolean) => ({ at: at(when), draft });
+  for (const changes of [
+    // 사이의 초안 전환이 빠졌다
+    [turn('02:00', false), turn('02:59', false)],
+    [turn('01:30', true), turn('02:00', false)],
+    [turn('02:59', false), turn('02:30', true), turn('02:00', false)],
+  ])
+    assert.match(problems(merged(a, b, { ...c, changes }), 'merged'), /전환의 기록/);
 });
 
 test('verify merged: 리뷰나 수정, 다시 실행으로 돈 것은 첫 검증이 아니다', () => {
@@ -455,12 +503,22 @@ test('verify merged: 준비된 head의 실행 기록이 통째로 없으면 거�
   const [a, b, c] = threeMerged();
   const two = twoHeads(c);
   const without = (head: string) => ({ ...two, jobs: two.jobs.filter((j) => j.head !== head) });
-  assert.match(problems(merged(a, b, without(sha('b'))), 'merged'), /마지막 head/);
-  // 앞 head는 남은 체크로 안다
-  assert.match(problems(merged(a, b, without(sha('a'))), 'merged'), /체크와 실행 기록/);
-  // 체크까지 없으면 마지막 head의 번호로 안다
-  const bare = { ...c, lastHead: sha('b') };
-  assert.match(problems(merged(a, b, bare), 'merged'), /마지막 head/);
+  // job과 체크가 모두 없어도 head의 기록으로 안다
+  for (const head of [sha('a'), sha('b')]) {
+    const bare = without(head);
+    const checks = two.checks.filter((x) => x.head !== head);
+    for (const p of [bare, { ...bare, checks }]) {
+      const out = problems(merged(a, b, p), 'merged');
+      assert.match(out, new RegExp(`${head.slice(0, 7)}: check가 돌지 않았다`));
+      assert.match(out, new RegExp(`${head.slice(0, 7)}: gates가 돌지 않았다`));
+    }
+  }
+  assert.match(
+    problems(merged(a, b, { ...c, lastHead: sha('b') }), 'merged'),
+    /마지막 head의 실행 기록이 없다/,
+  );
+  const unlisted = { ...two, heads: two.heads.slice(1) };
+  assert.match(problems(merged(a, b, unlisted), 'merged'), /head의 기록에 없는/);
 });
 
 test('verify merged: 필수 체크가 하나라도 빠지거나 통과하지 않았으면 거부한다', () => {
@@ -476,6 +534,10 @@ test('verify merged: 필수 체크가 하나라도 빠지거나 통과하지 않
     assert.ok(change({ context: 'x' }).includes(`${context} 상태가 없다`), context);
     assert.ok(change({ state: 'failure' }).includes(context), context);
     assert.ok(change({ by: CFG.github.bot }).includes(context), context);
+    // 한 문맥에 상태가 둘이면 어느 것이 마지막인지 모른다
+    const [a, b, c] = threeMerged();
+    c.required.push({ ...c.required.find((r) => r.context === context)!, state: 'failure' });
+    assert.ok(problems(merged(a, b, c), 'merged').includes(context), context);
   }
 });
 
@@ -608,6 +670,22 @@ const mainJob = jobRecord({
   head: null,
   offPr: true,
 });
+const runsOf = (c: string) => `actions/runs?head_sha=${sha(c)}`;
+const prRun = (id: number, when: string, o: object = {}) => ({
+  id,
+  status: 'completed',
+  event: 'pull_request',
+  head_branch: 'feat/x',
+  created_at: at(when),
+  ...o,
+});
+const checkRun = (run: number, start: string, end: string) => ({
+  html_url: `https://github.com/o/r/actions/runs/${run}/job/99`,
+  started_at: at(start),
+  completed_at: at(end),
+  conclusion: 'success',
+  app: { id: ACTIONS },
+});
 /** PR #7 하나가 있는 GitHub. 병합 커밋은 b */
 function github(
   o: { jobs?: JobRecord[]; pull?: object; mainRuns?: object[] } = {},
@@ -640,21 +718,34 @@ function github(
         merged_at: at('04:00'),
         merge_commit_sha: sha('b'),
         draft: false,
-        commits: 2,
-        head: { sha: sha('a') },
+        commits: 4,
+        head: { sha: sha('a'), ref: 'feat/x' },
         ...o.pull,
       },
     ],
-    'pulls/7/commits': [{ sha: sha('c') }, { sha: sha('a') }],
-    // 번호를 이을 수 없어 job에는 없는 앞 head
+    'pulls/7/commits': ['e', 'd', 'c', 'a'].map((x) => ({ sha: sha(x) })),
+    // e: 다른 브랜치의 PR에서만 head였다. d: 함께 push한 중간 커밋이라 실행이 없다
+    [runsOf('e')]: [prRun(8, '00:30', { head_branch: 'feat/old' })],
+    [runsOf('d')]: [],
+    // c: 이 PR의 앞 head다. 같은 브랜치의 앞 PR에서도 head였다
+    [runsOf('c')]: [
+      prRun(9, '01:00'),
+      prRun(7, '00:30'),
+      prRun(6, '01:20', { head_branch: 'feat/old' }),
+    ],
     [`commits/${sha('c')}/check-runs?check_name=check&filter=all`]: [
-      {
-        html_url: `https://github.com/o/r/actions/runs/9/job/98`,
-        started_at: at('01:01'),
-        completed_at: at('01:09'),
-        conclusion: 'success',
-        app: { id: ACTIONS },
-      },
+      checkRun(9, '01:01', '01:09'),
+      checkRun(7, '00:31', '00:39'),
+      checkRun(6, '01:21', '01:29'),
+      // 실행 목록에 없어 누구의 것인지 모른다
+      checkRun(5, '00:41', '00:49'),
+    ],
+    [runsOf('a')]: [
+      prRun(12, '02:00'),
+      prRun(11, '02:00', { event: 'pull_request_target' }),
+      prRun(10, '01:30'),
+      prRun(4, '00:20', { head_branch: 'feat/old' }),
+      { ...prRun(3, '01:10'), event: 'workflow_dispatch' },
     ],
     'issues/7/timeline': [
       { event: 'ready_for_review', created_at: at('02:00') },
@@ -678,14 +769,9 @@ function github(
       { id: 2, user: { login: CFG.github.bot }, body: evidence },
     ],
     [`commits/${sha('a')}/check-runs?check_name=check&filter=all`]: [
-      {
-        name: 'check',
-        html_url: `https://github.com/o/r/actions/runs/12/job/99`,
-        started_at: at('02:01'),
-        completed_at: at('02:09'),
-        conclusion: 'success',
-        app: { id: ACTIONS },
-      },
+      checkRun(12, '02:01', '02:09'),
+      // 다른 PR의 것이지만 마지막 head에 있으면 GitHub이 이 PR의 필수 체크로 센다
+      checkRun(4, '00:21', '00:29'),
     ],
     // 최신이 먼저다
     [`commits/${sha('a')}/statuses`]: [
@@ -768,12 +854,19 @@ test('measure: GitHub에서 읽은 것만으로 PR의 기록을 만든다', () =
       [50, 'same-tree', 60, true],
     ],
   );
-  // 체크는 PR의 모든 커밋에서 찾는다. job이 이어지지 않은 head도 드러나게 한다
+  // head는 이 PR의 실행이 있는 커밋이고, 첫 실행이 만들어진 때가 head가 된 때다
+  assert.deepEqual(p.heads, [
+    { head: sha('c'), at: at('01:00') },
+    { head: sha('a'), at: at('01:30') },
+  ]);
+  // 앞 head에 남은 다른 PR의 체크는 뺀다. 누구의 것인지 모르면 남기고, 마지막 head의 것은 모두 남긴다
   assert.deepEqual(
     p.checks.map((c) => [c.head[0], c.app, c.run]),
     [
-      ['a', ACTIONS, 12],
       ['c', ACTIONS, 9],
+      ['c', ACTIONS, 5],
+      ['a', ACTIONS, 12],
+      ['a', ACTIONS, 4],
     ],
   );
   // 문맥마다 마지막 상태만, 필수 체크만
@@ -804,6 +897,8 @@ test('measure: 남의 증거로 계획 검증을 인정하지 않고, 이을 수
   // 병합 단계에서 아직 열려 있는 PR
   const open = { pull: { closed_at: null, merged_at: null } };
   assert.throws(() => measure({ ...o, gh: github(open) }), /닫히지/);
+  // 전환의 기록이 지금의 초안 상태와 맞지 않는다: 기록이 빠졌다
+  assert.throws(() => measure({ ...o, gh: github({ pull: { draft: true } }) }), /초안 상태/);
   // 커밋 목록이 다 오지 않았다(GitHub은 250개까지만 준다)
   assert.throws(() => measure({ ...o, gh: github({ pull: { commits: 251 } }) }), /커밋.*다 읽지/);
   // 병합 직후: main의 실행이 아직 보이지 않거나, 끝나지 않았거나, job 목록에 없다. 재면 금액이 적게 나온다

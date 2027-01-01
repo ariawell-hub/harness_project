@@ -29,6 +29,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const ACTIONS_APP_ID = 15368;
 /** 수용 기준 6: PR당 금액의 평균이 이보다 크면 안 된다(천분의 1달러) */
 const MAX_MILLI = 70;
+/** `gates` 한 번이 도는 시간보다 넉넉한 값. 이보다 잇달아 일어난 일은 앞 실행을 취소할 수 있다 */
+const GATES_MS = 5 * 60_000;
 const CHECK_WORKFLOWS = ['check', 'check-ready'];
 const REVIEW_CONTEXTS = ['review/claude', 'review/codex', 'review-ledger'];
 
@@ -69,9 +71,11 @@ export interface PilotPr {
   codeFiles: number;
   /** 증거에 승인된 계획 판정(G1)이 있는가 */
   planReviewed: boolean;
+  /** PR의 head였던 커밋과 head가 된 때. `jobs`와 따로 실행 목록에서 읽어, job이 빠진 head를 드러낸다 */
+  heads: { head: string; at: string }[];
   lastHead: string;
   jobs: PilotJob[];
-  /** PR의 모든 커밋에 있는 `check`라는 이름의 체크. `jobs`와 따로 읽어, 이어지지 않은 head를 드러낸다 */
+  /** 그 head들에 있는 `check`라는 이름의 체크. 다시 실행한 것도 시도마다 하나씩이다 */
   checks: {
     head: string;
     /** Actions 실행 번호. 다른 App의 것이면 null */
@@ -161,19 +165,18 @@ interface HeadSpan {
   /** 준비된 head에 리뷰를 내거나 철회한 때. `gates`가 `workflow_run`으로 다시 돈다 */
   reviewed: number[];
 }
-/** PR의 head들과 그 기간. push마다 실행이 생기므로(건너뛰어도) 그 커밋의 첫 실행이 head가 된 때다 */
 function headSpans(p: PilotPr): HeadSpan[] {
-  const first = new Map<string, number>();
-  for (const j of p.jobs)
-    if (j.head !== null) first.set(j.head, Math.min(first.get(j.head) ?? Infinity, ms(j.at)));
-  const sorted = [...first].sort((a, b) => a[1] - b[1]);
-  return sorted.map(([head, from], i) => {
-    const to = sorted[i + 1]?.[1] ?? closedAt(p);
+  const sorted = p.heads
+    .map((h) => ({ head: h.head, from: ms(h.at) }))
+    .sort((a, b) => a.from - b.from);
+  return sorted.map(({ head, from }, i) => {
+    const to = sorted[i + 1]?.from ?? closedAt(p);
     const within = (times: string[]) => times.map(ms).filter((x) => x >= from && x < to);
     /** 초안일 때의 것은 아무것도 돌리지 않는다 */
     const inReady = (times: string[]) => within(times).filter((x) => !draftAt(p, x));
     const ready = within(p.changes.filter((c) => !c.draft).map((c) => c.at));
-    const drafted = draftAt(p, from);
+    // head가 된 때와 같은 초의 준비 완료는 이 head를 다시 돌린 것이 아니다
+    const drafted = draftAt(p, from) || ready[0] === from;
     return {
       head,
       from,
@@ -314,6 +317,7 @@ const isPr = shape<PilotPr>({
   reviewed: listOf(isTime),
   codeFiles: whole(0),
   planReviewed: isFlag,
+  heads: listOf(shape<PilotPr['heads'][number]>({ head: isSha, at: isTime })),
   lastHead: isSha,
   jobs: listOf(isJob),
   checks: listOf(
@@ -389,6 +393,7 @@ function verifyReject(f: PilotFile, ctx: Context): string[] {
   for (const p of f.prs) {
     const bad = (why: string) => out.push(`#${p.pr}(${p.role}): ${why}`);
     if (p.mergedAt !== null) bad('병합됐다');
+    recordsAgree(p, bad);
     draftSkipped(p, bad);
     checkPassed(p, bad);
     statusesAsExpected(p, ctx, bad);
@@ -399,8 +404,9 @@ function verifyReject(f: PilotFile, ctx: Context): string[] {
 /** 검증 App이 쓴 필수 체크가 모두 있고, 역할마다 기대한 상태인가. 병합된 PR은 모두 성공이다 */
 function statusesAsExpected(p: PilotPr, ctx: Context, bad: (why: string) => void): void {
   for (const context of ctx.contexts) {
-    const got = p.required.find((r) => r.context === context);
+    const [got, more] = p.required.filter((r) => r.context === context);
     if (!got) bad(`${context} 상태가 없다`);
+    else if (more) bad(`${context} 상태가 둘 이상이다`);
     else if (got.by !== ctx.bot) bad(`${context}를 검증 App이 아닌 ${got.by}가 썼다`);
     else {
       const [state, code] =
@@ -435,18 +441,35 @@ function draftSkipped(p: PilotPr, bad: (why: string) => void): void {
     bad('초안일 때 시작한 check가 있다');
 }
 
-/** 체크와 실행 기록이 서로 맞고, 마지막 head의 `check`가 통과했는가 */
-function checkPassed(p: PilotPr, bad: (why: string) => void): void {
-  const ours = p.checks.filter((c) => c.app === ACTIONS_APP_ID);
-  // 둘은 따로 읽은 것이다. 한쪽에만 있으면 head나 실행이 기록에서 빠졌다
-  const rows = new Set(ours.map((c) => `${c.head} ${c.run}`));
-  const ran = new Set(
-    p.jobs
-      .filter((j) => j.head !== null && CHECK_WORKFLOWS.includes(j.workflow) && j.job === 'check')
-      .map((j) => `${j.head} ${j.run}`),
-  );
+/** 따로 읽은 기록들이 서로 맞는가. 한쪽에만 있는 것은 다른 쪽에서 빠진 것이다 */
+function recordsAgree(p: PilotPr, bad: (why: string) => void): void {
+  // 초안과 준비 완료는 번갈아 온다. 어긋나면 사이의 전환이 빠졌다
+  if (
+    p.changes.some(
+      (c, i) =>
+        c.draft === (i ? p.changes[i - 1].draft : p.draftAtOpen) ||
+        (i > 0 && ms(c.at) < ms(p.changes[i - 1].at)),
+    )
+  )
+    bad('초안 전환의 기록이 번갈아, 때의 순서대로 있지 않다');
+  const heads = new Set(p.heads.map((h) => h.head));
+  if (p.jobs.some((j) => j.head !== null && !heads.has(j.head)))
+    bad('head의 기록에 없는 커밋에서 돈 job이 있다');
+  // 같은 실행의 시도마다 체크와 job이 하나씩 있다. 수까지 견줘야 마지막 시도의 체크가 빠진 것을 안다
+  const rows = p.checks
+    .filter((c) => c.app === ACTIONS_APP_ID)
+    .map((c) => `${c.head} ${c.run}`)
+    .sort();
+  const ran = p.jobs
+    .filter((j) => j.head !== null && CHECK_WORKFLOWS.includes(j.workflow) && j.job === 'check')
+    .map((j) => `${j.head} ${j.run}`)
+    .sort();
   if (!isDeepStrictEqual(rows, ran)) bad('check의 체크와 실행 기록이 서로 맞지 않는다');
-  const mine = ours.filter((c) => c.head === p.lastHead);
+}
+
+/** 마지막 head의 `check`가 통과했는가 */
+function checkPassed(p: PilotPr, bad: (why: string) => void): void {
+  const mine = p.checks.filter((c) => c.head === p.lastHead && c.app === ACTIONS_APP_ID);
   if (mine.some((c) => c.conclusion === 'skipped' || c.conclusion === 'neutral'))
     bad('검사하지 않고 성공으로 치는 check가 있다');
   // GitHub은 워크플로마다 가장 최근 것을 본다. 앞서 성공했어도 다시 실행해 실패했으면 막힌 PR이다
@@ -472,6 +495,7 @@ function verifyMerged(f: PilotFile, ctx: Context): string[] {
   for (const p of f.prs) {
     const bad = (why: string) => out.push(`#${p.pr}: ${why}`);
     if (p.role !== 'merged' || p.mergedAt === null || p.closedAt === null) bad('병합되지 않았다');
+    recordsAgree(p, bad);
     checkPassed(p, bad);
     statusesAsExpected(p, ctx, bad);
     if (!p.jobs.some((j) => j.head === null && minutes(j) > 0))
@@ -493,22 +517,28 @@ function verifyMerged(f: PilotFile, ctx: Context): string[] {
       const at = h.head.slice(0, 7);
       if (h.check.first !== 1) bad(`${at}: check가 돌지 않았다`);
       if (h.gates.first !== 1) bad(`${at}: gates가 돌지 않았다`);
-      // 재검증의 수는 다시 돌린 때의 수와 같아야 한다. 다시 실행한 것(rerun)은 그대로 까닭이다
+      // 재검증의 수는 다시 돌린 때의 수와 같아야 한다. 다시 실행한 것(rerun)은 그대로 까닭이다.
+      // 잇달아 일어난 일은 앞 실행을 취소해 기록이 적을 수 있다(워크플로의 취소 그룹). 마지막 것은 남는다
       const span = headSpans(p).find((x) => x.head === h.head)!;
-      const why: Record<'check' | 'gates', Record<string, number>> = {
-        check: { pull_request: span.restarted.length },
+      const why: Record<'check' | 'gates', Record<string, number[]>> = {
+        check: { pull_request: span.restarted },
         gates: {
-          pull_request_target: span.restarted.length + span.edited.length,
-          workflow_run: span.reviewed.length,
+          pull_request_target: [...span.restarted, ...span.edited],
+          workflow_run: span.reviewed,
         },
       };
       for (const name of ['check', 'gates'] as const)
         for (const event of new Set([...Object.keys(why[name]), ...Object.keys(h[name].again)])) {
           if (event === 'rerun') continue;
-          const extra = (h[name].again[event] ?? 0) - (why[name][event] ?? 0);
-          if (extra > 0) bad(`${at}: ${name}가 까닭 없이 ${extra}번 더 돌았다(${event})`);
-          if (extra < 0)
-            bad(`${at}: ${name}가 다시 돌 때가 더 있었는데 기록이 ${-extra}번 모자란다(${event})`);
+          const causes = [...(why[name][event] ?? [])].sort((x, y) => x - y);
+          const least = causes.filter((c, i) => !(causes[i + 1] - c < GATES_MS)).length;
+          const n = h[name].again[event] ?? 0;
+          if (n > causes.length)
+            bad(`${at}: ${name}가 까닭 없이 ${n - causes.length}번 더 돌았다(${event})`);
+          if (n < least)
+            bad(
+              `${at}: ${name}가 다시 돌 때가 더 있었는데 기록이 ${least - n}번 모자란다(${event})`,
+            );
         }
     }
     const milli = milliOf(p.jobs);
@@ -640,31 +670,51 @@ export function measure(o: {
       .filter((e) => e.event === 'ready_for_review' || e.event === 'convert_to_draft')
       .map((e) => ({ at: when(e), draft: e.event === 'convert_to_draft' }))
       .sort((a, b) => ms(a.at) - ms(b.at));
+    // 전환 하나가 빠지면 초안일 때 돈 것을 준비된 때의 것으로 본다
+    if (changes.length && changes.at(-1)!.draft !== v.draft)
+      throw new Error(`PR #${pr}의 전환 기록이 지금의 초안 상태와 맞지 않는다. 다시 재라`);
     const mine = all.filter(
       (j) => j.pr === pr || (j.offPr && mainRuns.some((r) => r.id === j.runId)),
     );
     const jobs = toJobs(mine);
-    // job이 이어지지 않은 head도 드러나게 PR의 커밋에서도 찾는다. GitHub은 커밋을 250개까지만 준다
+    // GitHub은 커밋을 250개까지만 준다
     const commits = gh.list(`pulls/${pr}/commits`).map((c) => text(obj(c).sha, 'sha'));
     if (commits.length !== v.commits)
       throw new Error(
         `PR #${pr}의 커밋을 다 읽지 못했다(${String(v.commits)}개 가운데 ${commits.length}개)`,
       );
-    const heads = new Set([lastHead, ...jobs.flatMap((j) => (j.head ? [j.head] : [])), ...commits]);
-    const checks = [...heads].flatMap((head) =>
-      gh.list(`commits/${head}/check-runs?check_name=check&filter=all`).map((c) => {
+    const ref = text(obj(v.head).ref, 'head.ref');
+    const heads: PilotPr['heads'] = [];
+    const checks: PilotPr['checks'] = [];
+    for (const head of new Set([...commits, lastHead, ...jobs.flatMap((j) => j.head ?? [])])) {
+      const runs = gh.list(`actions/runs?head_sha=${head}`).map(obj);
+      // 같은 커밋이 다른 PR의 head였을 수 있다. 이 PR의 실행은 그 브랜치에서, PR을 만든 뒤에 생긴다
+      const own = runs.filter(
+        (r) => r.head_branch === ref && ms(text(r.created_at, 'created_at')) >= ms(createdAt),
+      );
+      // push마다 실행이 생기므로(건너뛰거나 취소돼도) 그 커밋의 첫 실행이 head가 된 때다
+      const [first] = own
+        .filter((r) => String(r.event).startsWith('pull_request'))
+        .map((r) => text(r.created_at, 'created_at'))
+        .sort((a, b) => ms(a) - ms(b));
+      if (first) heads.push({ head, at: first });
+      else if (head !== lastHead) continue;
+      for (const c of gh.list(`commits/${head}/check-runs?check_name=check&filter=all`)) {
         const r = obj(c);
-        const run = /\/actions\/runs\/(\d+)\//.exec(String(r.html_url))?.[1];
-        return {
+        const id = /\/actions\/runs\/(\d+)\//.exec(String(r.html_url))?.[1];
+        const run = id === undefined ? null : Number(id);
+        // 마지막 head에 있는 것은 다른 PR의 것이어도 GitHub이 이 PR의 필수 체크로 센다. 남겨서 어긋나게 한다
+        if (head !== lastHead && runs.some((x) => x.id === run && !own.includes(x))) continue;
+        checks.push({
           head,
-          run: run === undefined ? null : Number(run),
+          run,
           startedAt: text(r.started_at, 'started_at'),
           completedAt: r.completed_at === null ? null : text(r.completed_at, 'completed_at'),
           conclusion: r.conclusion === null ? null : text(r.conclusion, 'conclusion'),
           app: Number(obj(r.app).id),
-        };
-      }),
-    );
+        });
+      }
+    }
     // 문맥마다 가장 최근 상태(응답은 최신이 먼저다)
     const statuses = gh.list(`commits/${lastHead}/statuses`).map(obj);
     const required = contexts.flatMap((context) => {
@@ -701,6 +751,7 @@ export function measure(o: {
       planReviewed:
         'reviews' in evidence &&
         evidence.reviews.some((r) => r.mode === 'plan' && r.verdict === 'approve'),
+      heads,
       lastHead,
       jobs,
       checks,
@@ -714,7 +765,7 @@ export function measure(o: {
 /** 응답에서 쓸 항목만 한 줄에 JSON 하나로 */
 const jqFor = (p: string): string =>
   p.startsWith('actions/runs?')
-    ? '.workflow_runs[] | {id, status} | tojson'
+    ? '.workflow_runs[] | {id, status, event, head_branch, created_at} | tojson'
     : p.includes('/check-runs?')
       ? '.check_runs[] | {html_url, started_at, completed_at, conclusion, app: {id: .app.id}} | tojson'
       : p.endsWith('/timeline')
@@ -727,7 +778,7 @@ const jqFor = (p: string): string =>
               ? '.[] | {sha} | tojson'
               : p.endsWith('/comments')
                 ? '.[] | {id, user: {login: .user.login}, body} | tojson'
-                : '{created_at, closed_at, merged_at, merge_commit_sha, draft, commits, head: {sha: .head.sha}} | tojson';
+                : '{created_at, closed_at, merged_at, merge_commit_sha, draft, commits, head: {sha: .head.sha, ref: .head.ref}} | tojson';
 
 const EDITS_QUERY = `query($owner: String!, $repo: String!, $pr: Int!) {
   repository(owner: $owner, name: $repo) {
