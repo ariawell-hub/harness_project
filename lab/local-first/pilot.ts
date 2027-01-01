@@ -29,7 +29,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const ACTIONS_APP_ID = 15368;
 /** 수용 기준 6: PR당 금액의 평균이 이보다 크면 안 된다(천분의 1달러) */
 const MAX_MILLI = 70;
-/** `gates` 한 번이 도는 시간보다 넉넉한 값. 이보다 잇달아 일어난 일은 앞 실행을 취소할 수 있다 */
+/**
+ * `gates` 한 번이 도는 시간보다 넉넉한 값. 이보다 잇달아 일어난 일은 앞 실행을 취소할 수 있다.
+ * 리뷰가 `gates`의 실행을 만들기까지의 시간(실측 11~19초)보다도 넉넉하다
+ */
 const GATES_MS = 5 * 60_000;
 const CHECK_WORKFLOWS = ['check', 'check-ready'];
 const REVIEW_CONTEXTS = ['review/claude', 'review/codex', 'review-ledger'];
@@ -85,7 +88,7 @@ export interface PilotPr {
     conclusion: string | null;
     app: number;
   }[];
-  /** 마지막 head의 필수 체크 가운데 커밋 상태인 것. `by`는 쓴 계정이다 */
+  /** 마지막 head의 필수 체크 가운데 커밋 상태인 것. 병합된 PR은 병합할 때의 것이다. `by`는 쓴 계정이다 */
   required: { context: string; state: string; by: string; description: string }[];
 }
 /**
@@ -162,8 +165,6 @@ interface HeadSpan {
   restarted: number[];
   /** 준비된 head의 제목·본문·base를 바꾼 때. `gates`만 다시 돈다 */
   edited: number[];
-  /** 준비된 head에 리뷰를 내거나 철회한 때. `gates`가 `workflow_run`으로 다시 돈다 */
-  reviewed: number[];
 }
 function headSpans(p: PilotPr): HeadSpan[] {
   const sorted = p.heads
@@ -184,7 +185,6 @@ function headSpans(p: PilotPr): HeadSpan[] {
       readyAt: drafted ? (ready[0] ?? null) : from,
       restarted: [...ready.slice(drafted ? 1 : 0), ...inReady(p.reopened)],
       edited: inReady(p.edited),
-      reviewed: inReady(p.reviewed),
     };
   });
 }
@@ -365,6 +365,8 @@ export function verify(file: unknown, stage: string): string[] {
         f.unlinked.some(
           (j) =>
             minutes(j) > 0 &&
+            // 초안의 리뷰는 `gates`를 돌리지 않는다. 리뷰로 돈 것이면 다른 PR의 것이다
+            !(j.workflow === 'gates' && j.event === 'workflow_run') &&
             ms(j.at) >= ms(p.createdAt) &&
             (p.closedAt === null || ms(j.at) < ms(p.closedAt)) &&
             draftAt(p, ms(j.at)),
@@ -429,8 +431,9 @@ function statusesAsExpected(p: PilotPr, ctx: Context, bad: (why: string) => void
 function draftSkipped(p: PilotPr, bad: (why: string) => void): void {
   const { draftJobs } = summarize(p);
   if (draftJobs) bad(`초안에서 과금되는 job이 ${draftJobs}개 돌았다`);
-  const last = headSpans(p).find((h) => h.head === p.lastHead);
-  if (!last || !draftAt(p, last.from) || last.readyAt === null)
+  if (draftAt(p, Infinity)) bad('잰 때 초안이다. 초안이라는 것만으로도 병합할 수 없다');
+  const last = headSpans(p).at(-1);
+  if (last?.head !== p.lastHead || !draftAt(p, last.from) || last.readyAt === null)
     return bad('마지막 head가 초안을 거쳐 준비 완료가 되지 않아 초안 생략을 잴 수 없다');
   const ready = last.readyAt;
   if (
@@ -485,6 +488,47 @@ function checkPassed(p: PilotPr, bad: (why: string) => void): void {
       bad('통과한 check의 완료 시각이 없거나 시작보다 앞선다');
 }
 
+/**
+ * 리뷰로 `gates`가 다시 돈 것이 리뷰의 기록과 맞는가. 실행은 리뷰보다 늦게 생겨서, 그 사이에 push하면
+ * 다른 head의 것이 되거나 상태를 남기지 못해 이을 수 없는 job이 된다. 그래서 head가 아니라 때로 잇는다
+ */
+function reviewsAgree(p: PilotPr, unlinked: PilotJob[], bad: (why: string) => void): void {
+  const ready = (t: number) => t < closedAt(p) && !draftAt(p, t);
+  const timesIn = (jobs: PilotJob[]) =>
+    jobs
+      .filter(
+        (j) =>
+          j.workflow === 'gates' &&
+          j.job === 'evaluate' &&
+          j.event === 'workflow_run' &&
+          j.attempt === 1 &&
+          minutes(j) > 0,
+      )
+      .map((j) => ms(j.at))
+      .sort((a, b) => a - b);
+  const follows = (run: number, review: number) => run >= review && run - review < GATES_MS;
+  const reviews = p.reviewed
+    .map(ms)
+    .filter(ready)
+    .sort((a, b) => a - b);
+  const left = [...reviews];
+  let extra = 0;
+  for (const run of timesIn(p.jobs).filter(ready)) {
+    const i = left.findIndex((review) => follows(run, review));
+    if (i < 0) extra += 1;
+    else left.splice(i, 1);
+  }
+  if (extra) bad(`gates가 까닭 없이 ${extra}번 더 돌았다(workflow_run)`);
+  // 잇달아 낸 리뷰는 앞 실행을 취소해 기록이 적을 수 있다. 마지막 것은 남는다
+  const ran = [...timesIn(p.jobs), ...timesIn(unlinked)];
+  const lost = reviews.filter(
+    (review, i) =>
+      !(reviews[i + 1] - review < GATES_MS) && !ran.some((run) => follows(run, review)),
+  );
+  if (lost.length)
+    bad(`gates가 다시 돌 때가 더 있었는데 기록이 ${lost.length}번 모자란다(workflow_run)`);
+}
+
 function verifyMerged(f: PilotFile, ctx: Context): string[] {
   const out: string[] = [];
   if (f.prs.length < 3) out.push(`병합한 PR이 ${f.prs.length}개다. 3개 이상이어야 한다`);
@@ -497,7 +541,21 @@ function verifyMerged(f: PilotFile, ctx: Context): string[] {
     if (p.role !== 'merged' || p.mergedAt === null || p.closedAt === null) bad('병합되지 않았다');
     recordsAgree(p, bad);
     checkPassed(p, bad);
+    const { mergedAt } = p;
+    if (
+      !p.checks.some(
+        (c) =>
+          c.head === p.lastHead &&
+          c.app === ACTIONS_APP_ID &&
+          c.conclusion === 'success' &&
+          c.completedAt !== null &&
+          mergedAt !== null &&
+          ms(c.completedAt) <= ms(mergedAt),
+      )
+    )
+      bad('병합할 때 이미 통과한 check가 없다');
     statusesAsExpected(p, ctx, bad);
+    reviewsAgree(p, f.unlinked, bad);
     if (!p.jobs.some((j) => j.head === null && minutes(j) > 0))
       bad('병합 뒤 main에서 돈 job의 기록이 없다');
     if (
@@ -522,14 +580,12 @@ function verifyMerged(f: PilotFile, ctx: Context): string[] {
       const span = headSpans(p).find((x) => x.head === h.head)!;
       const why: Record<'check' | 'gates', Record<string, number[]>> = {
         check: { pull_request: span.restarted },
-        gates: {
-          pull_request_target: [...span.restarted, ...span.edited],
-          workflow_run: span.reviewed,
-        },
+        gates: { pull_request_target: [...span.restarted, ...span.edited] },
       };
       for (const name of ['check', 'gates'] as const)
         for (const event of new Set([...Object.keys(why[name]), ...Object.keys(h[name].again)])) {
-          if (event === 'rerun') continue;
+          // 리뷰로 돈 `gates`는 `reviewsAgree`가 본다
+          if (event === 'rerun' || (name === 'gates' && event === 'workflow_run')) continue;
           const causes = [...(why[name][event] ?? [])].sort((x, y) => x - y);
           const least = causes.filter((c, i) => !(causes[i + 1] - c < GATES_MS)).length;
           const n = h[name].again[event] ?? 0;
@@ -715,8 +771,11 @@ export function measure(o: {
         });
       }
     }
-    // 문맥마다 가장 최근 상태(응답은 최신이 먼저다)
-    const statuses = gh.list(`commits/${lastHead}/statuses`).map(obj);
+    // 문맥마다 가장 최근 상태(응답은 최신이 먼저다). 병합한 뒤에 쓴 것은 병합을 허락한 것이 아니다
+    const statuses = gh
+      .list(`commits/${lastHead}/statuses`)
+      .map(obj)
+      .filter((s) => mergedAt === null || ms(text(s.created_at, 'created_at')) <= ms(mergedAt));
     const required = contexts.flatMap((context) => {
       const s = statuses.find((x) => x.context === context);
       return s
@@ -771,7 +830,7 @@ const jqFor = (p: string): string =>
       : p.endsWith('/timeline')
         ? '.[] | {event, created_at: (.created_at // .submitted_at)} | tojson'
         : p.endsWith('/statuses')
-          ? '.[] | {context, state, description, creator: {login: .creator.login}} | tojson'
+          ? '.[] | {context, state, description, created_at, creator: {login: .creator.login}} | tojson'
           : p.endsWith('/files')
             ? '.[] | {filename} | tojson'
             : p.endsWith('/commits')
