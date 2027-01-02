@@ -542,7 +542,7 @@ interface Ran {
 /**
  * 제 실행이 있다고 할 수 없는 `needed`마다 `lost`를 부른다. `unlinked`는 어느 PR의 것인지 모르는 실행이다.
  * 일마다 실행 하나씩, 되도록 많이 잇는다(이분 매칭). 이을 수 있는 수는 차례를 타지 않으므로 PR이나 실행이 적힌
- * 순서도 타지 않는다. 일마다 나머지 `needed`와 그 PR에서 더 뒤에 일어난 `others`를 먼저 잇고, 그러고도 이 일을
+ * 순서도 타지 않는다. 일마다 나머지 `needed`와 더 뒤에 일어난 `others`를(다른 PR의 것도) 먼저 잇고, 그러고도 이 일을
  * 더 이을 수 있어야 한다. 아니면 그 실행들은 이 일이 없어도 설명되는 것이라, 이 일의 실행이 빠졌을 수 있다
  */
 function matchRuns(all: Ran[], unlinked: number[]): void {
@@ -571,7 +571,7 @@ function matchRuns(all: Ran[], unlinked: number[]): void {
         return true;
       });
     for (const c of needed) if (c !== mine) link(c.can);
-    for (const at of mine.r.others) if (at > mine.at) link(choices(mine.r.pr, at));
+    for (const r of all) for (const at of r.others) if (at > mine.at) link(choices(r.pr, at));
     if (!link(mine.can)) mine.r.lost(mine.at);
   }
 }

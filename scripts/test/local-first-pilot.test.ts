@@ -809,19 +809,32 @@ test('verify merged: 이어진 실행과 이을 수 없는 실행을 한 번에 
   const mine = { ...a, reviewed: [s('03:49:50')] };
   const other = {
     ...b,
-    reviewed: [s('03:50:00'), s('03:52:00')],
+    reviewed: [s('03:48:00'), s('03:49:00')],
     jobs: [
       ...b.jobs,
-      ...['03:50:12', '03:52:12'].flatMap((when) => gatesJobs({ at: s(when), event })),
+      ...['03:50:12', '03:50:20'].flatMap((when) => gatesJobs({ at: s(when), event })),
     ],
   };
   assert.match(out([mine, other, c]).join('\n'), /^#3: gates가 돌 때\(.*03:49:50Z\).*$/);
+
+  // 먼저 병합된 다른 시험 PR의 리뷰로 돈 것일 수 있는 실행도 누락을 채우지 못한다
+  const early = { ...b, closedAt: at('03:30'), mergedAt: at('03:30'), reviewed: [s('03:58:00')] };
+  const needs = { ...a, reviewed: [s('03:57:00')] };
+  for (const prs of [
+    [needs, early, c],
+    [early, c, needs],
+  ]) {
+    assert.match(out(prs, '03:58:12').join('\n'), /^#3: gates가 돌 때\(.*03:57:00Z\).*$/);
+    assert.deepEqual(out(prs, '03:57:12', '03:58:12'), []);
+    assert.deepEqual(out(prs, '03:57:12'), []);
+  }
 
   // 같은 때의 리뷰라도, 병합 뒤의 리뷰가 있는 PR이 먼저인지에 따라 결과가 달라지지 않는다
   const after = { ...a, reviewed: [s('03:58:00'), s('04:01:00')] };
   const plain = { ...b, reviewed: [s('03:58:00')] };
   for (const [runs, n] of [
-    [['03:58:12', '04:01:12'], 1],
+    // 04:01:12의 것은 병합 뒤의 리뷰로 돈 것일 수 있다. 두 PR 가운데 어느 쪽이 빠졌는지는 모른다
+    [['03:58:12', '04:01:12'], 2],
     [['03:58:12', '03:58:13'], 0],
     [['03:58:12', '03:58:13', '04:01:12'], 0],
   ] as const) {
