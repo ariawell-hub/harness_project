@@ -15,7 +15,7 @@
 - 시험용 Issue를 하나 등록하고 소규모 계획(위험도 normal)으로 `lab/local-first/` 아래 새 문서 하나만 더하는 초안 PR을 연다. 자동 병합을 걸지 않고, 시험이 끝나면 병합하지 않고 닫는다.
 - 초안일 때 push를 한 번 더 해, 초안의 push로 생긴 실행의 job이 모두 건너뛰어졌는지 본다.
 - **(가) 증거 없음**: 완료 처리, `check`, push를 마친 head에서 리뷰를 받지 않고 초안을 해제한다.
-- **(나) 열린 P1**: `pr-ready --undo`로 초안으로 되돌리고 소규모 계획을 다시 연다: 계획 파일을 `docs/exec-plans/completed/`에서 `active/`로 `git mv`하고 frontmatter의 `status`를 `active`로 바꾼다. 리포의 규칙과 분명히 어긋나는 문장을 넣고, `check`, `complete-step`, push를 차례로 한다. 그 완료된 head를 `pre-review`로 판정받아 P1이 나오면 `pr-ready`를 부른다. `pr-ready`는 증거 댓글을 게시하고 초안 해제를 거부한다. 댓글에 그 head의 열린 P1이 있는 것을 확인하고 초안을 해제한다. 지적을 손으로 지어내지 않는다. P1이 나오지 않으면(P0만 나온 것도) 계획을 되돌리는 것부터 문장을 바꿔 다시 한다. 세 번까지다.
+- **(나) 열린 P1**: `pr-ready --undo`로 초안으로 되돌리고 소규모 계획을 다시 연다: 계획 파일을 `docs/exec-plans/completed/`에서 `active/`로 `git mv`하고 frontmatter의 `status`를 `active`로 바꾼다. 시험 문서에 리포의 규칙과 분명히 어긋나는 문장을 넣어 계획 파일과 함께 커밋하고, `check`, `complete-step`, push를 차례로 한다. 그 문장이 든 완료된 head(`git show HEAD:<시험 문서>`로 본다)를 `pre-review`로 판정받아 P1이 나오면 `pr-ready`를 부른다. `pr-ready`는 증거 댓글을 게시하고 초안 해제를 거부한다. 댓글에 그 head의 열린 P1이 있는 것을 확인하고 초안을 해제한다. 지적을 손으로 지어내지 않는다. P1이 나오지 않으면(P0만 나온 것도) 계획을 되돌리는 것부터 문장을 바꿔 다시 한다. 세 번까지다.
 - 두 번의 초안 해제(`gh pr ready`)는 L1 훅이 봇에게 막는다. 우회하지 않고 제작자에게 GitHub 화면의 "Ready for review"를 요청한다.
 - 경우마다 `check`와 `gates`가 끝난 뒤 다음으로 간다. 초안을 해제한 뒤 24시간까지 기다린다.
 - 세 번 안에 P1이 나오지 않거나, 24시간 안에 끝나지 않거나, 검증자가 판정을 내지 못하면 시험을 멈춘다. 얻은 것과 얻지 못한 것을 적고 `미달`로 한다.
