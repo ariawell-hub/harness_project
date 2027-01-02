@@ -70,7 +70,7 @@ const WEB_TEMPLATES = [
 test('init: 같은 프로파일이 이미 적용된 리포에서는 설정 파일을 다시 쓰지 않는다(바이트가 그대로다)', () => {
   const root = templateCopy();
   const before = cfgText(root);
-  // 이 리포의 설정은 포맷터의 서식이라 JSON.stringify로 다시 쓰면 바이트가 달라진다
+  // 전제: init이 쓰는 서식과 다르다(포맷터의 서식이나 ciModeConfigText의 들여쓰기 4칸). 다시 쓰면 바이트가 달라진다
   assert.notEqual(before, JSON.stringify(JSON.parse(before), null, 2) + '\n');
   assert.equal(init(root, 'core', {}), 0);
   assert.equal(cfgText(root), before);
@@ -117,23 +117,28 @@ test('init: 바뀌는 항목이 있으면 전처럼 적용하고, 다시 실행�
   assert.equal(loadConfig(root).github.bot, 'bot-x');
 });
 
-test('ciModeConfigText: reviewMode가 ci의 어느 자리에 있어도 방식만 ci로 고정한다', () => {
+test('ciModeConfigText: ci.reviewMode만 ci로 고정한다. 키의 자리·표기·서식과 같은 이름의 다른 키에 기대지 않는다', () => {
+  const other = { profile: 'core', note: { reviewMode: 'local' } };
   for (const ci of [
     { reviewMode: 'local', requiredChecks: [] },
     { requiredChecks: [], reviewMode: 'local' },
     { reviewMode: 'local' },
-    { reviewMode: 'ci', requiredChecks: [] },
-    { requiredChecks: [] },
   ])
     for (const indent of [2, 0]) {
-      const got = JSON.parse(
-        ciModeConfigText(JSON.stringify({ profile: 'core', ci }, null, indent)),
-      );
-      assert.deepEqual(got, {
-        profile: 'core',
-        ci: 'reviewMode' in ci ? { ...ci, reviewMode: 'ci' } : ci,
-      });
+      const text = JSON.stringify({ ...other, ci }, null, indent);
+      for (const input of [text, text.replaceAll('"reviewMode"', '"\\u0072eviewMode"')]) {
+        assert.deepEqual(JSON.parse(input), { ...other, ci }, '전제: 같은 설정이다');
+        assert.deepEqual(JSON.parse(ciModeConfigText(input)), {
+          ...other,
+          ci: { ...ci, reviewMode: 'ci' },
+        });
+      }
     }
+  // 이미 ci이거나 키가 없으면 바이트까지 그대로다
+  for (const ci of [{ reviewMode: 'ci', requiredChecks: [] }, { requiredChecks: [] }, undefined]) {
+    const text = JSON.stringify({ ...other, ci });
+    assert.equal(ciModeConfigText(text), text);
+  }
 });
 
 /** 대상 설정과 프로파일의 판정 방식을 정한 리포. undefined면 키가 없다 */
