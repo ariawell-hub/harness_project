@@ -35,11 +35,6 @@
       "step": 5,
       "name": "rollout",
       "status": "in_progress"
-    },
-    {
-      "step": 6,
-      "name": "pilot",
-      "status": "pending"
     }
   ]
 }
