@@ -21,7 +21,7 @@
 - **병합 시각의 체크**: PR의 `mergedAt`까지 남은 것 가운데 이름마다 마지막 것이다. 병합 뒤에 다시 돈 결과는 보지 않는다. 출처가 둘이라 나눠 조회한다.
   - `check`: `gh api 'repos/{owner}/{repo}/commits/<병합 head SHA>/check-runs?filter=all&per_page=100' --paginate`에서 이름이 `check`이고 `app.id`가 15368인 것의 `completed_at`
   - 나머지 필수 체크: `gh api 'repos/{owner}/{repo}/commits/<병합 head SHA>/statuses?per_page=100' --paginate`에서 `creator.login`이 `harness-recorder[bot]`인 것의 `created_at`. 다른 계정이 남긴 같은 이름의 상태는 보지 않는다
-  - 시각이 `mergedAt`과 같은 초이거나 기록이 없어 가릴 수 없으면 `확인 불가`로 적는다. `review/*`나 `review-ledger`가 `확인 불가`인 PR은 표본이 아니다
+  - 시각이 `mergedAt`과 같은 초인 것은 넣을 때와 뺄 때의 결론(상태와 설명의 종류)이 같으면 그 결론을 쓴다. 다르거나 기록이 없으면 `확인 불가`로 적는다. `review/*`나 `review-ledger`가 `확인 불가`인 PR은 표본이 아니다
 - 시험하는 동안 step1의 "외부 참여"를 그 절에 적은 때마다 확인하고 댓글을 남긴다.
 - 후보 PR을 열 때마다 번호를 Issue #345의 댓글로 적는다.
 - 아래 가운데 하나가 생기면 `시험 끝` 댓글을 남기고 2로 간다.
