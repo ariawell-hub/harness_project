@@ -6,7 +6,7 @@
 - `docs/exec-plans/active/20261228-local-first-review/plan.md`
 - `.github/workflows/check.yml`, `.github/workflows/check-ready.yml`, `.github/workflows/gates.yml`, `.github/workflows/review-trigger.yml`(이벤트와 취소 그룹)
 - `scripts/metrics/actions-cost.ts`, `scripts/metrics/actions-source.ts`, `scripts/ci/local-review.ts`
-- 앞선 구현: 커밋 `82d87ae`의 `lab/local-first/pilot.ts`와 `scripts/test/local-first-pilot.test.ts`(PR #342의 이력에 있다). 아래 3절과 다른 곳은 옮기지 않는다.
+- 앞선 구현: 커밋 `82d87ae`의 `lab/local-first/pilot.ts`와 `scripts/test/local-first-pilot.test.ts`(2027-01-02에는 로컬에만 있다. step5를 이어 갈 때 이 커밋 위에 스크립트를 빼는 커밋을 올려 PR #342의 이력에 남긴다). 아래 3절과 다른 곳은 옮기지 않는다.
 
 ## 작업
 
