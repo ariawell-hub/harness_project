@@ -11,6 +11,8 @@
 2. `lab/local-first/README.md`에 "시험 결과" 절을 만들고, 전환 전의 main 필수 체크 목록(이름과 App 번호. `gh api repos/<owner>/<repo>/branches/main --jq .protection.required_status_checks.checks`)을 적는다. 목록은 설정의 `ci.requiredChecks`와 이름과 출처(`actions`는 15368, `recorder`는 `ci.recorderAppId`)가 모두 같아야 한다. 다르면 켜지 않고 제작자에게 알린다. 같은 파일에서 이 리포의 설정이 `ci`라고 적은 글을 지금 상태로 고친다.
 3. 변경 조각 `docs/harness/changes/20270102-local-trial-s1.md`를 더한다.
 
+4. 시험에 쓸 작업 PC에서 `node scripts/harness.ts pre-review --worktree <이 step의 worktree> --probe-only`가 종료 코드 0인 것을 확인한다(두 검증자의 사전 측정). 0이 아니면 병합하지 않고 원인을 먼저 고친다.
+
 이 PR은 `ci` 방식으로 판정받는다. 병합하기 전에 "방식을 바꿀 때 열린 PR"의 1과 2대로 다른 PR이 없는 것을 확인한다. 병합된 뒤 main 체크아웃을 맞추고, 제작자에게 변수 `REVIEW_MODE`를 넣어 달라고 요청한다.
 
 ## Acceptance Criteria
@@ -24,6 +26,11 @@ node -p "const c=require('./harness.config.json').ci; c.requiredChecks.map((x)=>
 test -f docs/harness/changes/20270102-local-trial-s1.md
 node scripts/harness.ts check
 ```
+
+명령으로 가릴 수 없는 것은 아래를 사람이 확인한다. 세션이 항목마다 근거를 PR 본문에 적고, 제작자가 승인할 때 본다. 하나라도 어긋나면 이 step은 완료가 아니다.
+
+- README에 적은 필수 체크의 이름과 App 번호가 병합 직전의 조회 출력과 같다. 조회 출력과 README의 줄을 PR 본문에 함께 적는다.
+- `--probe-only`의 결과가 두 검증자 모두 통과다. 출력과 작업 PC의 종류를 PR 본문에 적는다.
 
 ## 금지사항
 

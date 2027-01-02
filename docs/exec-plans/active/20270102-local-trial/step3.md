@@ -10,7 +10,7 @@
 
 ## 작업
 
-거부 시험이 `미달`이면 1과 2를 하지 않는다. README에 `병합 시험: 하지 않음`과 `시험 뒤의 방식: ci`를 적고, 3의 변수 확인과 문서 정리만 한다.
+거부 시험이 `미달`이면 1과 2를 하지 않는다. README에 `병합 시험: 하지 않음`을 적고, 3의 변수 확인과 문서 정리만 한다(설정은 step2에서 이미 `ci`다).
 
 ### 1. 표본
 
@@ -23,7 +23,7 @@
 
 - PR마다 실행의 목록을 적는다: 실행 번호, 워크플로, 생긴 때, 그때 초안이었는지(PR의 준비 완료와 초안 되돌리기 이벤트의 시각과 견준다), 돈 job의 수. 병합 커밋의 main `check` 결과와 되돌리기 PR의 유무도 적는다.
 - 병합할 때 `review/*`와 `review-ledger`의 설명이 `로컬 승인`으로 시작하거나 로컬 증거로 쓰였다는 것을 `pr-state`의 출력으로 남긴다.
-- 금액: 표본이 모두 병합되고 그 병합 커밋의 실행까지 모두 끝난 뒤 `node scripts/harness.ts actions-cost --since <첫 표본 PR을 연 날> --until <관련된 마지막 실행이 생긴 날> --save lab/local-first/trial-cost.jsonl`을 돌린다. 날짜는 UTC다. 위 목록의 실행 번호 가운데 job이 돈 것이 저장된 파일에 모두 있는지 본다.
+- 금액: 표본이 모두 병합되고 그 병합 커밋의 실행까지 모두 끝난 뒤 `node scripts/harness.ts actions-cost --since <첫 표본 PR을 연 날> --until <관련된 마지막 실행이 생긴 날> --save lab/local-first/trial-cost.jsonl`을 돌린다. 날짜는 UTC다. 모으기 전과 후에 금액에 넣을 실행의 시도 번호와 상태를 조회해, 모두 끝났고 그사이 시도가 늘지 않은 것을 본다. 저장된 파일에 그 실행 번호와 시도 번호가 모두 있어야 한다. 하나라도 확인하지 못하면 금액을 정하지 못한 것이다.
   - 저장된 파일의 줄에서 아래를 골라 청구 분 × 단가를 밀리달러 정수로 더한다. 다시 실행한 시도도 넣는다. 센트로 반올림된 표의 값을 더하지 않는다.
     - 표본 PR의 job, 그리고 진행 로그에 적었지만 병합되지 못한 PR의 job
     - 표본의 병합 커밋으로 main에서 돈 실행의 job
@@ -33,28 +33,25 @@
 
 ### 3. 결정과 마무리
 
-- 결과를 "시험 결과"에 적고 제작자에게 통과 여부와 시험 뒤의 방식을 한 번에 묻는다. 답을 README에 `병합 시험: 통과`(또는 `미달`)와 `시험 뒤의 방식: ci`(또는 `local`)로 적는다.
-- 아래 가운데 하나라도 있으면 `미달`이고, 방식은 `ci`다: 초안일 때 돈 job이 있다, PR당 금액이 70밀리달러를 넘거나 정하지 못했다, 표본의 병합 뒤 main의 `check`가 실패했다, 로컬 증거가 아닌 것으로 병합됐다, 위 1의 기한 안에 표본을 채우지 못했다.
-- 방식이 `ci`면 SECURITY.md의 끄는 순서대로 한다: 남은 다른 PR을 닫고, 제작자가 변수를 지운 뒤, 이 step의 초안 PR을 열어 설정을 `ci`로 바꾼다. 막히면 그 순서에 적힌 대로 한다. 방식이 `local`이면 설정과 변수를 그대로 둔다.
-- 변수는 제작자가 설정 화면에서 확인해 답한다: `ci`면 `REVIEW_MODE`가 목록에 없고, `local`이면 값이 `local`이다. 답을 README에 `변수 확인: 없음`이나 `변수 확인: local`로 적고 날짜를 덧붙인다. 이 step의 초안 PR에서 `check`가 도는지(`ci`), 건너뛰는지(`local`)도 보아 그 실행의 주소를 함께 적는다. 둘이 맞을 때만 병합한다. 병합한 뒤 main의 설정이 정한 방식인지 보고 Issue에 적는다.
-- `docs/SECURITY.md`, `docs/harness/workflow.md`, `docs/harness/design.md`, ADR-0010, `lab/local-first/README.md`의 "끝나기 전에는 켜지 않는다"와 ADR-0010의 상태 줄을 시험 결과로 바꾼다. ADR-0010의 "예상 금액"에 잰 값을 더한다.
+- 결과를 "시험 결과"에 적고 제작자에게 통과 여부를 묻는다. 답을 README에 `병합 시험: 통과`(또는 `미달`)로 적는다.
+- 아래 가운데 하나라도 있으면 `미달`이다: 초안일 때 돈 job이 있다, PR당 금액이 70밀리달러를 넘거나 정하지 못했다, 표본의 병합 뒤 main의 `check`가 실패했다, 로컬 증거가 아닌 것으로 병합됐다, 위 1의 기한 안에 표본을 채우지 못했다.
+- 결과와 관계없이 이 리포를 `ci`로 되돌린다. SECURITY.md의 끄는 순서대로 한다: 남은 다른 PR을 닫고, 제작자가 변수를 지운 뒤, 이 step의 초안 PR을 열어 설정을 `ci`로 바꾼다. 막히면 그 순서에 적힌 대로 한다.
+- 변수는 제작자가 설정 화면에서 `REVIEW_MODE`가 목록에 없는 것을 확인해 답한다. 답을 README에 `변수 확인: 없음`으로 적고 날짜를 덧붙인다. 이 step의 초안 PR에서 `check`가 도는 것도 보아 그 실행의 주소를 함께 적는다. 둘이 맞을 때만 병합한다. 병합한 뒤 main의 설정이 `ci`인지 보고 Issue에 적는다.
+- `docs/SECURITY.md`, `docs/harness/workflow.md`, `docs/harness/design.md`, ADR-0010, `lab/local-first/README.md`의 "끝나기 전에는 켜지 않는다"와 ADR-0010의 상태 줄을 시험 결과로 바꾼다. 통과면 설계서 10.1절의 고르는 기준(제작자와 봇만 쓰는 비공개 리포)에 맞는 리포에서 쓸 수 있다고 적고, 아니면 쓰지 않는다고 적는다. ADR-0010의 "예상 금액"에 잰 값을 더한다.
 - 변경 조각 `docs/harness/changes/20270102-local-trial-s3.md`를 더한다.
 
 ## Acceptance Criteria
 
 ```bash
 grep -nE '^병합 시험: (통과|미달|하지 않음)' lab/local-first/README.md
-MODE=$(node -p "require('./harness.config.json').ci.reviewMode || 'ci'") && grep -n "^시험 뒤의 방식: $MODE" lab/local-first/README.md
-# 통과가 아니면 방식은 ci다
-grep -q '^병합 시험: 통과' lab/local-first/README.md || grep -q '^시험 뒤의 방식: ci' lab/local-first/README.md
-# 변수의 값이 방식과 맞는다
-grep -q '^시험 뒤의 방식: local' lab/local-first/README.md || grep -n '^변수 확인: 없음' lab/local-first/README.md
-grep -q '^시험 뒤의 방식: ci' lab/local-first/README.md || grep -n '^변수 확인: local' lab/local-first/README.md
-# 통과면 서로 다른 표본이 3개 이상이고 모두 초안 job이 0이다
-! grep -q '^병합 시험: 통과' lab/local-first/README.md || test "$(grep -oE '^표본 PR #[0-9]+: 초안 job 0,' lab/local-first/README.md | sort -u | wc -l)" -ge 3
-! grep -q '^병합 시험: 통과' lab/local-first/README.md || ! grep -E '^표본 PR #' lab/local-first/README.md | grep -v ': 초안 job 0,'
+# 이 리포의 설정과 변수를 되돌렸다
+test "$(node -p "require('./harness.config.json').ci.reviewMode || 'ci'")" = ci
+grep -n '^변수 확인: 없음' lab/local-first/README.md
+# 통과면 서로 다른 표본이 정확히 3개이고 모두 초안 job이 0이다
+! grep -q '^병합 시험: 통과' lab/local-first/README.md || test "$(grep -oE '^표본 PR #[0-9]+: 초안 job 0,' lab/local-first/README.md | sort -u | wc -l)" -eq 3
+! grep -q '^병합 시험: 통과' lab/local-first/README.md || test "$(grep -cE '^표본 PR #' lab/local-first/README.md)" -eq 3
 # 통과면 평균이 70밀리달러 이하고 보존 기록이 읽힌다
-! grep -q '^병합 시험: 통과' lab/local-first/README.md || grep -E '^PR당 금액: [0-9]+ ÷ [0-9]+' lab/local-first/README.md | awk '{ ok = ($5 >= 3 && $3 <= 70 * $5) } END { exit !ok }'
+! grep -q '^병합 시험: 통과' lab/local-first/README.md || grep -E '^PR당 금액: [0-9]+ ÷ [0-9]+' lab/local-first/README.md | awk '{ ok = ($5 == 3 && $3 <= 210) } END { exit !ok }'
 ! grep -q '^병합 시험: 통과' lab/local-first/README.md || node scripts/harness.ts actions-cost --from lab/local-first/trial-cost.jsonl
 ! grep -rn '끝나기 전에는 켜지 않는다' docs/SECURITY.md docs/harness/workflow.md docs/harness/design.md docs/decisions/ADR-0010-local-first-review.md lab/local-first/README.md
 test -f docs/harness/changes/20270102-local-trial-s3.md
@@ -65,10 +62,10 @@ node scripts/harness.ts check
 
 - README의 표본과 실행 목록이 GitHub의 기록과 같다: PR, 실행 번호와 시도, 초안이었는지, 로컬 증거로 병합됐는지.
 - 금액의 합을 보존 기록에서 다시 계산한 값이 README의 값과 같다. 계산에 쓴 한 줄 명령과 출력을 PR 본문에 적는다.
-- `PR당 금액`의 표본 수가 표본 줄의 수와 같다.
+- 표본 3개가 진행 로그에 적은 차례로 병합된 처음 3개다.
 - 제작자의 답이 README에 적은 것과 같다.
 
 ## 금지사항
 
 - 비용이 크거나 다시 실행한 PR을 표본에서 빼지 마라. 이유: 실제 비용이 한도를 넘어도 낮게 보인다.
-- 제작자의 답 없이 통과나 방식을 적지 마라. 이유: 이 시험에는 자동 판정이 없다.
+- 제작자의 답 없이 통과라고 적지 마라. 이유: 이 시험에는 자동 판정이 없다.
