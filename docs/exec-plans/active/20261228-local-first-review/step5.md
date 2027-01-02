@@ -34,8 +34,10 @@
 - 이 리포의 `harness.config.json`은 이 step에서 `local`로 바꾸지 않는다. 설정 전환은 step6의 마지막 작업이다. 설정이 `local`이면 변수가 없어도 CI 판정 대신 증거로 판정하므로, 먼저 바꾸면 step6의 PR이 거부 시험을 거치지 않은 방식으로 병합된다.
 - `adopt`와 `init`은 템플릿 리포의 `ci.reviewMode`를 새 리포로 옮기지 않는다.
   - `adopt`: 늘 새 리포이므로 옮기지 않는다.
-  - `init`: `--owner`를 주면 새 리포를 만드는 것이다(README의 절차). `reviewMode`를 지워 기본값 `ci`로 시작하고 그 사실을 출력한다. `--owner`가 없으면 운영 중인 리포에 프로파일을 다시 적용하는 것이므로 값을 그대로 둔다. 남은 값이 `local`이면 새 리포에서는 `--owner`를 주라고 알린다. 운영 중인 리포의 설정만 `ci`로 바뀌고 변수가 `local`로 남으면 판정이 돌지 않아 병합이 모두 막힌다.
-  - `adopt-config.test.ts`와 `init.test.ts`가 보는 것: 템플릿이 `local`일 때 `adopt`와 `init --owner`의 결과가 `ci`이고 `ci`의 다른 값은 그대로다. `local`인 리포에서 `--owner` 없이 `init`을 돌리면 `local`이 남고 안내가 나온다.
+  - `init`: 새 리포인지 운영 중인 리포인지 파일만으로는 알 수 없으므로 짐작하지 않는다. 대상 설정의 `reviewMode`가 `local`이면 `--review-mode ci`나 `--review-mode local`을 꼭 받는다. 없으면 아무 파일도 쓰지 않고 종료 코드 1로 끝내며, 새 리포면 `ci`, `local`로 운영 중인 리포면 `local`을 주라고 알린다. 설정이 `ci`이거나 없으면 이 옵션 없이 전처럼 돈다. README의 새 리포 절차에는 `--review-mode ci`를 적는다.
+  - 이유: 새 리포에 `local`이 남으면 위조를 막는 보장이 조용히 사라지고, 운영 중인 리포의 설정만 `ci`로 바뀌고 변수가 `local`로 남으면 판정이 돌지 않아 병합이 모두 막힌다.
+  - `adopt-config.test.ts`가 보는 것: 템플릿이 `local`이어도 결과가 `ci`이고 `ci`의 다른 값은 그대로다.
+  - `init.test.ts`가 보는 것: `local`인 설정에서 옵션이 없으면 거부하고 파일이 그대로다(`--owner`를 주어도 같다). `--review-mode ci`면 `ci`가 되고 `ci`의 다른 값은 그대로다. `--review-mode local`이면 `local`이 남는다.
 - 변수 `REVIEW_MODE=local`을 넣는 때를 `lab/local-first/README.md`와 SECURITY.md에서 "step6이 병합된 뒤"로 맞춘다. 시험을 재는 스크립트와 설정이 main에 있는 것이 먼저다.
 - 문서에 이 리포가 이미 `local`이라고 적지 않는다.
 
