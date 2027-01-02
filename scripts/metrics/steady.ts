@@ -1,7 +1,7 @@
 // 상시 지표(17.2절) 가운데 GitHub 자료로 재는 것의 계산. 순수 함수다: 읽은 자료를 받아 값만 낸다.
 // 측정 정의는 docs/QUALITY_SCORE.md의 "측정 정의"가 원천이다.
 import { REVIEWERS, roundsOf, type Ledger } from '../ci/ledger.ts';
-import { CHECK_WORKFLOW, median, runOrder } from './pilot.ts';
+import { CHECK_READY_WORKFLOW, CHECK_WORKFLOW, median, runOrder } from './pilot.ts';
 import {
   inPeriod,
   type BotComment,
@@ -88,8 +88,9 @@ function runsOfPr(
 ): { own: WorkflowRun[]; replaced: boolean } {
   const commits = new Set(p.commits);
   const candidates = runs.filter((r) => {
-    if (r.path !== CHECK_WORKFLOW || r.event !== 'pull_request') return false;
-    // 초안이라 건너뛴 실행(ADR-0010)은 검사한 것이 없다
+    if (r.path !== CHECK_WORKFLOW && r.path !== CHECK_READY_WORKFLOW) return false;
+    if (r.event !== 'pull_request') return false;
+    // 건너뛴 실행(ADR-0010. local의 초안, ci의 준비 완료)은 검사한 것이 없다
     if (r.conclusion === 'skipped') return false;
     if (!r.sameRepo || r.branch !== p.head) return false;
     const t = Date.parse(r.createdAt);

@@ -161,7 +161,15 @@ test('stage, profile, github(계정 인자와 기본값, collaborators, dismissS
   const ci = dflt.ci as Json;
   assert.equal(ci.repro, null);
   assert.ok(tci.repro, '전제: 템플릿에는 ci.repro가 있다');
-  assert.deepEqual(ci, { ...tci, repro: null }, 'ci의 나머지 값은 템플릿과 같다');
+  const { reviewMode: _mode, ...restCi } = tci;
+  assert.deepEqual(ci, { ...restCi, repro: null }, 'ci의 나머지 값은 템플릿과 같다');
+});
+
+test('ci: 템플릿 리포가 로컬 판정 방식(local)을 써도 대상은 기본값(ci)으로 시작한다(ADR-0010)', () => {
+  const tci = template.ci as Json;
+  const local = { ...template, ci: { ...tci, reviewMode: 'local' } };
+  const cfg = adoptConfig({ template: local, web, facts: factsOf() });
+  assert.equal(loadConfig(loads(cfg)).ci.reviewMode, 'ci');
 });
 
 test('그 밖의 키는 템플릿 위에 웹 프로파일을 덮은 값 그대로다(보호·검사 항목을 빼지 않는다)', () => {

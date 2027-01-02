@@ -609,6 +609,19 @@ test('steadyMetrics: 초안이라 건너뛴 check 실행은 첫 실행으로 세
   assert.deepEqual(of({ ...skipped, headSha: sha('f') }, passed), first);
   assert.deepEqual(of(skipped, { ...passed, conclusion: 'failure' }).passed, 0);
   assert.deepEqual(of(skipped).noRuns, 1);
+  // local에서는 준비 완료의 check-ready가 첫 검사다. ci에서 건너뛴 check-ready는 세지 않는다
+  const ready = { ...passed, path: '.github/workflows/check-ready.yml' };
+  assert.deepEqual(of(skipped, ready), first);
+  assert.deepEqual(of(skipped, { ...ready, conclusion: 'failure' }).passed, 0);
+  assert.deepEqual(of({ ...ready, conclusion: 'skipped' }).noRuns, 1);
+  // 둘 다 돈 PR은 먼저 돈 것으로 한 번만 센다
+  const later = { ...passed, createdAt: '2026-11-11T05:00:00Z', runNumber: 3 };
+  assert.deepEqual(of({ ...ready, conclusion: 'failure' }, later), {
+    ...first,
+    passed: 0,
+    rate: 0,
+  });
+  assert.deepEqual(of(ready, { ...later, conclusion: 'failure' }), first);
 });
 
 test('steadyMetrics: 같은 head 브랜치 이름으로 열린 PR이 하나뿐일 때만 실행을 잇는다', () => {

@@ -32,7 +32,35 @@ Codex가 막은 head를 Claude 두 모델이 같은 입력으로 보면 무엇�
 - 같은 문제인지는 봇(`claude-opus-5-6`)이 두 근거를 읽고 정했다.
 - 이 결과로 등급표를 바꾸지 않는다.
 
-## 워크플로 패치 적용 방법 (step4, 제작자)
+## 워크플로 패치 적용 방법 (step5, 제작자. PR #342에 적용함)
+
+[check-ready.patch](check-ready.patch)는 워크플로 두 개만 바꾼다: `check.yml`(수정)과 `check-ready.yml`(새 파일). 봇 토큰에는 `workflow` 권한이 없어 제작자가 올린다. 절차는 [SECURITY.md](../../docs/SECURITY.md)의 "워크플로 변경 절차"다.
+
+바뀌는 것: 준비 완료로 바꾼 때(`ready_for_review`)의 `check`를 `check.yml`에서 빼고 `check-ready.yml`이 돌린다. 변수 `REVIEW_MODE`가 `local`일 때만 돈다. 검사 단계는 같다.
+
+이유: step4의 `check.yml`은 변수가 없는 리포에서 준비 완료로 바꾸면 `check`를 건너뛴 실행을 하나 더 만들었다. GitHub은 필수 체크를 볼 때 워크플로마다 가장 최근 실행만 세므로, 그 실행이 같은 head의 앞선 통과를 가렸다. PR #341은 승인 뒤에도 `BLOCKED`였고, 닫았다 다시 열어 `check`를 새로 돌린 뒤 병합됐다.
+
+## 켜고 끄는 순서
+
+`local` 방식은 실제 PR로 시험하지 않았으므로 Issue #345의 시험이 끝나기 전에는 켜지 않는다. 지금까지 확인한 것은 테스트뿐이고, 이 리포의 설정도 `ci`다. 예외는 하나다: Issue #345가 전환과 비상 복구의 절차를 정한 뒤, 그 시험을 위해 이 리포를 아래 순서로 바꾸는 것. 다른 리포에는 예외가 없다.
+
+켜는 순서:
+
+1. 설정 `ci.reviewMode`를 `local`로 바꾼 PR이 main에 병합된 것을 확인한다.
+2. 그 뒤에 제작자가 리포 변수 `REVIEW_MODE`를 `local`로 넣는다.
+
+거꾸로 하면 판정 워크플로는 돌지 않고 `gates`는 로컬 증거를 보지 않는다. 필수 리뷰 상태가 생기지 않아, 설정을 바꾸는 PR까지 모든 병합이 막힌다.
+
+끄는 순서(켜는 순서의 반대):
+
+1. 제작자가 리포 변수 `REVIEW_MODE`를 먼저 지운다.
+2. 그 뒤에 설정 `ci.reviewMode`를 `ci`로 되돌리는 PR을 새로 열어 로컬 증거로 병합한다.
+
+설정을 먼저 되돌리면 변수를 지울 때까지 새 head에 필수 리뷰 상태가 생기지 않는다. 그때 건너뛴 판정은 변수를 지워도 다시 돌지 않는다.
+
+누가 어느 화면에서 하는지는 [SECURITY.md](../../docs/SECURITY.md) "로컬 판정 방식의 변수"에 있다. 방식을 바꿀 때 열린 PR의 처리와 비상 복구는 Issue #345가 정한다. 그 전에는 여기에 절차가 없다.
+
+## 워크플로 패치 적용 방법 (step4, 제작자. 2026-12-31에 적용함)
 
 [workflows.patch](workflows.patch)는 워크플로 다섯 개(`check.yml`, `gates.yml`, `judge-claude.yml`, `judge-codex.yml`, `review-trigger.yml`)만 바꾼다. 봇 토큰에는 `workflow` 권한이 없어 제작자가 올린다. 절차는 [SECURITY.md](../../docs/SECURITY.md)의 "워크플로 변경 절차"다.
 
@@ -42,6 +70,6 @@ Codex가 막은 head를 Claude 두 모델이 같은 입력으로 보면 무엇�
 - `gates.yml`, `review-trigger.yml`: 변수가 `local`이면 초안에서 돌지 않는다.
 - `judge-claude.yml`, `judge-codex.yml`: 변수가 `local`이면 돌지 않는다. 판정에 쓸 모델과 추론 강도를 CLI에 넘긴다. Claude는 실행 기록의 모델이 요청과 다르면 판정을 내지 않는다.
 
-이 커밋만으로는 초안 생략이 켜지지 않는다. 변수 `REVIEW_MODE`가 없으면 지금처럼 돈다. 변수는 step5가 병합된 뒤 따로 요청한다. main의 같은 트리 생략과 모델 지정은 병합하면 바로 적용된다.
+이 커밋만으로는 초안 생략이 켜지지 않는다. 변수 `REVIEW_MODE`가 없으면 지금처럼 돈다. 변수를 넣는 때와 순서는 위 "켜고 끄는 순서"를 따른다. main의 같은 트리 생략과 모델 지정은 병합하면 바로 적용된다.
 
 되돌릴 때는 `judge-claude.yml`만 옛 내용으로 바꾸지 않는다. `claude-scan`이 요청한 모델(`--model`)을 꼭 받으므로, 옛 워크플로와 새 스크립트가 만나면 `review/claude`가 모두 `error`가 된다(통과로 새지는 않는다). PR 전체를 되돌린다.

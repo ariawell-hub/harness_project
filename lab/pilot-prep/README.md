@@ -22,7 +22,7 @@
 ```bash
 T=$(mktemp -d)
 git clone -q . "$T/repo"
-(cd "$T/repo" && node scripts/harness.ts init --profile web && pnpm add -D --save-exact vitest@5.1.0)
+(cd "$T/repo" && node scripts/harness.ts init --profile web --review-mode ci && pnpm add -D --save-exact vitest@5.1.0)
 node lab/pilot-prep/trial-test-effect.ts "$T/repo"
 node scripts/harness.ts fmt
 node lab/pilot-prep/check-results.ts test-effect-vitest
@@ -69,7 +69,7 @@ node lab/pilot-prep/check-results.ts test-effect-vitest
 ```bash
 T=$(mktemp -d)
 git clone -q . "$T/repo"
-(cd "$T/repo" && node scripts/harness.ts init --profile web && pnpm add -D --save-exact @playwright/test@1.65.0 && pnpm exec playwright install chromium)
+(cd "$T/repo" && node scripts/harness.ts init --profile web --review-mode ci && pnpm add -D --save-exact @playwright/test@1.65.0 && pnpm exec playwright install chromium)
 node lab/pilot-prep/trial-verify.ts "$T/repo"
 node scripts/harness.ts fmt
 node lab/pilot-prep/check-results.ts verify-playwright

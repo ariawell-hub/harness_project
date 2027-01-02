@@ -1,7 +1,7 @@
 // 웹 프로파일(profiles/web): init으로 적용한 설정이 검증을 통과하고 testEffect가 채워져 있다(TD-42).
 // verify가 켜져 있고 시나리오 예시가 복사된다(TD-12).
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { init } from '../commands/init.ts';
@@ -9,7 +9,15 @@ import { testEffect } from '../gates/test-effect.ts';
 import { loadConfig } from '../lib/config.ts';
 import { runSync } from '../lib/exec.ts';
 import { matchesAny } from '../lib/util.ts';
-import { commitAll, fixtureConfig, gitInit, HARNESS_ROOT, tmp, write } from './helpers.ts';
+import {
+  ciModeConfigText,
+  commitAll,
+  fixtureConfig,
+  gitInit,
+  HARNESS_ROOT,
+  tmp,
+  write,
+} from './helpers.ts';
 
 const WRAPPER = 'profiles/web/test-effect/run-one.mjs';
 
@@ -19,7 +27,7 @@ function webRepo(): string {
   cpSync(path.join(HARNESS_ROOT, 'profiles', 'web'), path.join(root, 'profiles', 'web'), {
     recursive: true,
   });
-  cpSync(path.join(HARNESS_ROOT, 'harness.config.json'), path.join(root, 'harness.config.json'));
+  writeFileSync(path.join(root, 'harness.config.json'), ciModeConfigText());
   assert.equal(init(root, 'web', {}), 0);
   return root;
 }

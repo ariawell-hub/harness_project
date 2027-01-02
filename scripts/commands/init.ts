@@ -123,6 +123,8 @@ const PLACEHOLDER = 'harness:placeholder';
 export interface InitOptions {
   owner?: string;
   bot?: string;
+  /** 결과의 판정 방식(ci.reviewMode). 대상 설정이 local이면 꼭 준다 */
+  reviewMode?: 'ci' | 'local';
   /** 파일을 쓰지 않고 바뀔 것과 남은 수동 작업만 출력한다 */
   dryRun?: boolean;
 }
@@ -163,8 +165,28 @@ export function init(root: string, profile: string, opts: InitOptions): number {
   );
   if (tpl.length) return refuse(tpl);
   const before = JSON.parse(readFileSync(cfgPath, 'utf8')) as Json;
+  // 판정 방식(ci.reviewMode)이 local이면 짐작하지 않고 묻는다(ADR-0010). 템플릿을 복사한 새 리포에 local이 남으면
+  // 승인 위조를 막는 보장이 조용히 사라지고, local로 운영 중인 리포를 ci로 바꾸면 변수와 어긋나 병합이 막힌다
+  const targetMode = isObject(before.ci) ? before.ci.reviewMode : undefined;
+  if (targetMode === 'local' && !opts.reviewMode) {
+    process.stderr.write(
+      `대상 설정의 판정 방식(ci.reviewMode)이 local이다. 어느 방식으로 둘지 정해야 한다: 새 리포면 --review-mode ci, local로 운영 중인 리포면 --review-mode local을 준다\n아무것도 쓰지 않았다. 대상: ${realRoot}\n`,
+    );
+    return 1;
+  }
   // 프로파일의 항목을 먼저 덮어쓰고, 그 결과의 github에 명령줄의 값을 적는다(프로파일이 github을 정할 수 있다)
-  const merged: Json = { ...before, ...p.config };
+  const profileConfig: Json = { ...p.config };
+  // 판정 방식은 명령줄의 값, 없으면 대상 설정의 값이다. 프로파일의 값은 먼저 뺀다. 그것만 든 ci는 없는 것과 같다
+  // (빈 ci로 대상의 ci를 덮어쓰지 않는다)
+  if (isObject(profileConfig.ci) && 'reviewMode' in profileConfig.ci) {
+    const { reviewMode: _profileMode, ...rest } = profileConfig.ci;
+    if (Object.keys(rest).length) profileConfig.ci = rest;
+    else delete profileConfig.ci;
+  }
+  const merged: Json = { ...before, ...profileConfig };
+  const mode = opts.reviewMode ?? targetMode;
+  if (mode !== undefined)
+    merged.ci = { ...(isObject(merged.ci) ? merged.ci : {}), reviewMode: mode };
   const gh = { ...((merged.github ?? {}) as Json) };
   if (opts.owner) gh.owner = opts.owner;
   if (opts.bot) gh.bot = opts.bot;

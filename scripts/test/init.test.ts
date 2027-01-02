@@ -17,16 +17,19 @@ import { test } from 'node:test';
 import { changedKeys, fileKey, init, resolvesInside } from '../commands/init.ts';
 import { CONFIG_FILE, loadConfig } from '../lib/config.ts';
 import { runSync } from '../lib/exec.ts';
-import { gitInit, HARNESS_ROOT, tmp } from './helpers.ts';
+import { ciModeConfigText, gitInit, HARNESS_ROOT, tmp } from './helpers.ts';
 
 const cli = (args: string[], cwd: string) =>
   runSync(process.execPath, [path.join(HARNESS_ROOT, 'scripts/harness.ts'), ...args], { cwd });
 
-/** 이 리포의 profiles/와 harness.config.json(core 프로파일이 적용된 것)을 임시 폴더에 복사한다 */
+/**
+ * 이 리포의 profiles/와 harness.config.json(core 프로파일이 적용된 것)을 임시 폴더에 복사한다. 판정 방식은 기본값(ci)으로
+ * 고정한다(이 리포를 local로 바꿔도 init이 --review-mode를 요구하지 않게)
+ */
 function templateCopy(): string {
   const root = tmp('harness-init-');
   cpSync(path.join(HARNESS_ROOT, 'profiles'), path.join(root, 'profiles'), { recursive: true });
-  cpSync(path.join(HARNESS_ROOT, CONFIG_FILE), path.join(root, CONFIG_FILE));
+  writeFileSync(path.join(root, CONFIG_FILE), ciModeConfigText());
   return root;
 }
 
@@ -67,7 +70,7 @@ const WEB_TEMPLATES = [
 test('init: 같은 프로파일이 이미 적용된 리포에서는 설정 파일을 다시 쓰지 않는다(바이트가 그대로다)', () => {
   const root = templateCopy();
   const before = cfgText(root);
-  // 이 리포의 설정은 포맷터의 서식이라 JSON.stringify로 다시 쓰면 바이트가 달라진다
+  // 전제: init이 쓰는 서식과 다르다(포맷터의 서식이나 ciModeConfigText의 들여쓰기 4칸). 다시 쓰면 바이트가 달라진다
   assert.notEqual(before, JSON.stringify(JSON.parse(before), null, 2) + '\n');
   assert.equal(init(root, 'core', {}), 0);
   assert.equal(cfgText(root), before);
@@ -112,6 +115,126 @@ test('init: 바뀌는 항목이 있으면 전처럼 적용하고, 다시 실행�
   assert.equal(init(root, 'web', { owner: 'maker-y' }), 0);
   assert.equal(loadConfig(root).github.owner, 'maker-y');
   assert.equal(loadConfig(root).github.bot, 'bot-x');
+});
+
+test('ciModeConfigText: ci.reviewMode만 ci로 고정한다. 키의 자리·표기·서식과 같은 이름의 다른 키에 기대지 않는다', () => {
+  const other = { profile: 'core', note: { reviewMode: 'local' } };
+  for (const ci of [
+    { reviewMode: 'local', requiredChecks: [] },
+    { requiredChecks: [], reviewMode: 'local' },
+    { reviewMode: 'local' },
+  ])
+    for (const indent of [2, 0]) {
+      const text = JSON.stringify({ ...other, ci }, null, indent);
+      for (const input of [text, text.replaceAll('"reviewMode"', '"\\u0072eviewMode"')]) {
+        assert.deepEqual(JSON.parse(input), { ...other, ci }, '전제: 같은 설정이다');
+        assert.deepEqual(JSON.parse(ciModeConfigText(input)), {
+          ...other,
+          ci: { ...ci, reviewMode: 'ci' },
+        });
+      }
+    }
+  // 이미 ci이거나 키가 없으면 바이트까지 그대로다
+  for (const ci of [{ reviewMode: 'ci', requiredChecks: [] }, { requiredChecks: [] }, undefined]) {
+    const text = JSON.stringify({ ...other, ci });
+    assert.equal(ciModeConfigText(text), text);
+  }
+});
+
+/** 대상 설정과 프로파일의 판정 방식을 정한 리포. undefined면 키가 없다 */
+function modeRepo(target?: string, inProfile?: string): string {
+  const root = templateCopy();
+  const edit = (file: string, f: (json: Record<string, Record<string, unknown>>) => void) => {
+    const json = JSON.parse(readFileSync(file, 'utf8'));
+    f(json);
+    writeFileSync(file, JSON.stringify(json, null, 2) + '\n');
+  };
+  edit(path.join(root, CONFIG_FILE), (j) => {
+    delete j.ci.reviewMode;
+    if (target) j.ci.reviewMode = target;
+  });
+  if (inProfile)
+    edit(path.join(root, 'profiles/core/profile.json'), (j) => {
+      const { ci } = JSON.parse(cfgText(root));
+      j.config.ci = { ...ci, reviewMode: inProfile };
+    });
+  return root;
+}
+const ciOf = (root: string) => JSON.parse(cfgText(root)).ci as Record<string, unknown>;
+
+test('init: 대상이 local이면 --review-mode 없이는 아무것도 쓰지 않고 거부한다(ADR-0010)', () => {
+  const root = modeRepo('local');
+  const before = snapshot(root);
+  for (const extra of [[], ['--owner', 'maker-x'], ['--dry-run'], ['--profile', 'web']]) {
+    const r = cli(['init', '--profile', 'core', '--repo', root, ...extra], root);
+    assert.equal(r.code, 1, r.stderr);
+    assert.match(r.stderr, /새 리포면 --review-mode ci/);
+    assert.match(r.stderr, /운영 중인 리포면 --review-mode local/);
+    assert.deepEqual(snapshot(root), before, extra.join(' '));
+  }
+});
+
+test('init: --review-mode가 결과의 판정 방식을 정하고 ci의 다른 값은 그대로다', () => {
+  for (const [target, mode] of [
+    ['local', 'ci'],
+    ['local', 'local'],
+    ['ci', 'local'],
+    [undefined, 'local'],
+    [undefined, 'ci'],
+  ] as const) {
+    const root = modeRepo(target);
+    const at = `${target} → ${mode}`;
+    const { reviewMode: _before, ...rest } = ciOf(root);
+    const r = cli(['init', '--profile', 'core', '--repo', root, '--review-mode', mode], root);
+    assert.equal(r.code, 0, r.stderr);
+    assert.equal(loadConfig(root).ci.reviewMode, mode, at);
+    const { reviewMode: _after, ...restAfter } = ciOf(root);
+    assert.deepEqual(restAfter, rest, at);
+  }
+});
+
+test('init: 프로파일의 판정 방식은 쓰지 않는다. 대상의 값이나 기본값(ci)이 남는다', () => {
+  for (const target of [undefined, 'ci'] as const) {
+    const root = modeRepo(target, 'local');
+    const before = ciOf(root);
+    assert.equal(init(root, 'core', {}), 0);
+    assert.equal(loadConfig(root).ci.reviewMode, 'ci');
+    assert.deepEqual(ciOf(root), before, '다른 값도 그대로다');
+  }
+  // 프로파일의 ci에 판정 방식만 있으면 덮어쓸 것이 없다: 대상의 ci가 그대로 남는다
+  for (const [target, opts] of [
+    [undefined, {}],
+    ['ci', {}],
+    ['local', { reviewMode: 'local' }],
+  ] as const) {
+    const root = modeRepo(target);
+    const file = path.join(root, 'profiles/core/profile.json');
+    const json = JSON.parse(readFileSync(file, 'utf8'));
+    json.config.ci = { reviewMode: target === 'local' ? 'ci' : 'local' };
+    writeFileSync(file, JSON.stringify(json));
+    const before = ciOf(root);
+    assert.ok(Object.keys(before).length > 1, '전제: 대상의 ci에 다른 값이 있다');
+    assert.equal(init(root, 'core', opts), 0);
+    assert.deepEqual(ciOf(root), before, String(target));
+  }
+  // 프로파일이 ci여도 명령줄의 값이 이긴다
+  const root = modeRepo('local', 'ci');
+  assert.equal(init(root, 'core', { reviewMode: 'local' }), 0);
+  assert.equal(loadConfig(root).ci.reviewMode, 'local');
+});
+
+test('init: --review-mode는 ci나 local만 받고, 다른 명령은 이 옵션을 거부한다', () => {
+  const root = modeRepo('local');
+  const before = snapshot(root);
+  for (const v of [['--review-mode', 'LOCAL'], ['--review-mode='], ['--review-mode']]) {
+    const r = cli(['init', '--profile', 'core', ...v], root);
+    assert.equal(r.code, 2, v.join(' '));
+    assert.match(r.stderr, /--review-mode는 ci나 local이다/);
+  }
+  const other = cli(['adopt', '--repo', root, '--review-mode', 'local'], root);
+  assert.equal(other.code, 2);
+  assert.match(other.stderr, /--review-mode는 init에서만 쓴다/);
+  assert.deepEqual(snapshot(root), before);
 });
 
 test('init: dryRun이면 어떤 파일도 바뀌거나 생기지 않는다', () => {
@@ -202,7 +325,7 @@ test('CLI init --repo: 상대 경로는 명령을 실행한 폴더 기준이고,
   const here = templateCopy();
   gitInit(here);
   cpSync(path.join(HARNESS_ROOT, 'profiles'), path.join(here, 'sub/profiles'), { recursive: true });
-  cpSync(path.join(HARNESS_ROOT, CONFIG_FILE), path.join(here, 'sub', CONFIG_FILE));
+  writeFileSync(path.join(here, 'sub', CONFIG_FILE), ciModeConfigText());
   const before = cfgText(here);
   const rel = cli(['init', '--profile', 'web', '--repo', 'sub'], here);
   assert.equal(rel.code, 0, rel.stderr);

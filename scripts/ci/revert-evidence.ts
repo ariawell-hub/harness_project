@@ -4,7 +4,7 @@ import type { TargetCheck } from '../gates/revert-check.ts';
 import { ACTIONS_APP_ID } from './protection.ts';
 import { SHA_RE } from './results.ts';
 
-/** 필수 체크 `check`의 check run 이름(check.yml의 job) */
+/** 필수 체크 `check`의 check run 이름(check.yml과 check-ready.yml의 job. main에서는 check.yml만 돈다) */
 const CHECK_NAME = 'check';
 
 interface RawRun {
@@ -18,7 +18,7 @@ interface RawRun {
 
 /**
  * 그 커밋의 `check` run: 이름이 `check`이고 Actions App이 만든 것 가운데 가장 최근 것. 없으면 undefined, 조회 실패는 null.
- * 건너뛴 job은 이름이 다르다(check.yml의 `check (생략)`)
+ * 건너뛴 job은 이름이 `check`가 아니다
  */
 export async function latestCheckOf(
   api: (path: string) => Promise<unknown>,
