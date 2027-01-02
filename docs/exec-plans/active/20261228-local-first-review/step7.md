@@ -53,8 +53,7 @@
 ```bash
 node lab/local-first/pilot.ts verify --stage reject lab/local-first/pilot-reject.json
 node lab/local-first/pilot.ts verify --stage merged lab/local-first/pilot-merged.json --doc lab/local-first/README.md
-P=docs/exec-plans/active/20261228-local-first-review; test -f "$P/plan.md" || P=docs/exec-plans/completed/20261228-local-first-review
-MODE=$(node -p "require('./harness.config.json').ci.reviewMode || 'ci'") && grep -n "시험 뒤의 판정 방식: $MODE" "$P/plan.md"
+MODE=$(node -p "require('./harness.config.json').ci.reviewMode || 'ci'") && grep -n "시험 뒤의 판정 방식: $MODE" docs/exec-plans/*/20261228-local-first-review/plan.md
 node scripts/harness.ts check
 ```
 
