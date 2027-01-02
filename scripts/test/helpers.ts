@@ -15,6 +15,20 @@ import { runSync } from '../lib/exec.ts';
 
 export const HARNESS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
+/**
+ * 이 리포의 harness.config.json에서 판정 방식만 기본값(ci)으로 고정한 것. 나머지는 바이트까지 그대로다.
+ * init은 대상이 local이면 --review-mode를 요구하므로, 이 리포가 무엇을 쓰든 같은 설정으로 시험하게 한다
+ */
+export function ciModeConfigText(): string {
+  const text = readFileSync(path.join(HARNESS_ROOT, 'harness.config.json'), 'utf8').replace(
+    /^ *"reviewMode": "\w+",\n/m,
+    '',
+  );
+  if ((JSON.parse(text) as { ci?: { reviewMode?: string } }).ci?.reviewMode !== undefined)
+    throw new Error('복사한 설정에서 reviewMode를 빼지 못했다');
+  return text;
+}
+
 export function tmp(prefix = 'harness-test-'): string {
   return realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
 }

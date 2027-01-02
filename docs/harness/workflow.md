@@ -246,7 +246,9 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
 
 ### 로컬 판정 방식 (`ci.reviewMode: local`)
 
-반복 검증은 작업 PC에서 하고, GitHub 검증은 준비된 head에서 한 번만 하는 방식이다([ADR-0010](../decisions/ADR-0010-local-first-review.md)). 비공개 리포의 Actions 요금을 줄이려고 쓴다. 그 대가로 "작성자가 리뷰 승인을 위조할 수 없다"는 보장을 잃는다(ADR-0010 "잃는 보장"). 외부 개발자가 PR을 올리는 리포는 `ci`를 쓴다. 방식은 제작자가 고른다. 켜고 끄는 법과 비상 절차는 [SECURITY.md](../SECURITY.md) "로컬 판정 방식의 변수"에 있다.
+반복 검증은 작업 PC에서 하고, GitHub 검증은 준비된 head에서 한 번만 하는 방식이다([ADR-0010](../decisions/ADR-0010-local-first-review.md)). 비공개 리포의 Actions 요금을 줄이려고 쓴다. 그 대가로 "작성자가 리뷰 승인을 위조할 수 없다"는 보장을 잃는다(ADR-0010 "잃는 보장"). 외부 개발자가 PR을 올리는 리포는 `ci`를 쓴다. 방식은 제작자가 고른다. 켜고 끄는 순서는 [SECURITY.md](../SECURITY.md) "로컬 판정 방식의 변수"에 있다(설정 `ci.reviewMode`와 리포 변수 `REVIEW_MODE`를 함께 쓴다).
+
+`local` 방식은 실제 PR로 시험하지 않았으므로 Issue #345의 시험이 끝나기 전에는 켜지 않는다. 예외는 하나다: Issue #345가 전환과 비상 복구의 절차를 정한 뒤, 그 시험을 위해 이 리포를 SECURITY.md의 순서로 바꾸는 것. 다른 리포에는 예외가 없다.
 
 | 단계      | `ci`                                                                    | `local`                                                                     |
 | --------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------- |
@@ -258,7 +260,7 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
 
 `local`의 순서:
 
-1. **초안 PR을 연다.** 위험도와 관계없이 초안이다(`gh pr create --draft`. 아닌 것은 L1 훅이 막는다). 빠진 필수 체크를 `pr-state`가 "준비 전이라 돌지 않는다"로 보인다.
+1. **초안 PR을 연다.** 위험도와 관계없이 초안이다(`gh pr create --draft`. 아닌 것은 L1 훅이 막는다). 빠진 필수 체크를 `pr-state`가 "준비 전이라 돌지 않는다"로 보인다. 초안에서 건너뛴 `check`는 체크 목록에 `check`가 아니라 풀리지 않은 식(`((vars.REVIEW_MODE …`로 시작하는 이름)으로 남는다. 통과한 것이 아니다.
 2. **로컬에서 통과할 때까지 고친다.** 값싼 것부터 한다: 자동 검사 → Claude → Codex.
    - 빠른 검사(`node scripts/harness.ts check --only fmt,lint,build,doc-lint,bypass-scan,secret-scan`)와 바꾼 곳의 테스트를 먼저 통과시킨다. 자동 검사로 잡히는 문제에 리뷰를 쓰지 않는다.
    - 고치는 동안에는 `pre-review --reviewer claude`로만 본다. Codex는 아래 3의 head에서 부른다(먼저 부르면 완료 커밋 뒤에 같은 판정을 한 번 더 받아야 한다).
@@ -270,7 +272,7 @@ node scripts/harness.ts plan-gate         # PR 모드 확인
    - 판정받은 커밋을 고쳐 쓰지 않는다(`--amend`, `reset --soft`). PR의 이력에 없는 커밋의 판정은 인정되지 않는다.
 4. **PR 본문을 끝내고 push한다.** 준비 완료 뒤에 본문을 고치면 `gates`가 한 번 더 돈다. 초안에서는 돌지 않는다.
 5. **`pr-ready`를 부른다.** 위 "승인 요청 전 조건"에 더해 이 트리의 `check`(통과한 기록이 없으면 돌린다)와 증거를 확인한다. 증거 댓글을 게시하고, 모두 통과할 때만 초안을 해제한다. 증거 댓글과 로컬 원장은 손으로 쓰지 않는다(L1 훅이 막는다).
-6. **CI가 한 번 돈다.** `check`(`check-ready` 워크플로)와 `gates`다. 실패하면 `pr-ready --undo`로 초안으로 되돌리고 2부터 다시 한다. 커밋을 더하지 않고 다시 돌릴 때(일시적인 오류)는 실패한 그 실행을 다시 실행한다(`gh run rerun <실행 번호> --failed`). `--undo`와 `pr-ready`를 거치면 `check-ready`만 새로 돌아, `check` 워크플로에서 실패한 `check`가 같은 head에 남는다.
+6. **CI가 한 번 돈다.** `check`(`check-ready` 워크플로)와 `gates`다. 실패하면 `pr-ready --undo`로 초안으로 되돌리고 2부터 다시 한다. 커밋을 더하지 않고 다시 돌릴 때(일시적인 오류)는 실패한 그 실행을 다시 실행한다(`gh run rerun <실행 번호> --failed`). `--undo`와 `pr-ready`를 거치면 `check-ready`만 새로 돌아, `check` 워크플로에서 실패한 `check`가 같은 head에 남는다. 거꾸로 PR을 닫았다 다시 열면 `check`만 새로 돌아, 실패한 `check-ready`가 남는다. 그래서 다시 열기로 풀지 않는다: 실패한 그 실행을 다시 실행하거나, 고친 새 커밋을 올린다.
 7. **제작자 승인과 병합.** 위험도 높음이면 제작자가 head를 승인한다. 승인 뒤에는 `gates`만 다시 돌아 `risk-gate`를 고쳐 쓴다. `check`와 리뷰는 다시 돌지 않는다.
 
 그 밖에 다른 것:

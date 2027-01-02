@@ -223,7 +223,7 @@ CI(gates 워크플로, 10.4절):
                                            남긴다(있는 파일은 덮어쓰지 않는다). --from: GitHub 대신 보존 기록으로 계산한다
 
 설정:
-  init --profile core|web [--repo <폴더>] [--dry-run] [--owner <제작자 계정>] [--bot <봇 계정>]
+  init --profile core|web [--repo <폴더>] [--dry-run] [--owner <제작자 계정>] [--bot <봇 계정>] [--review-mode ci|local]
                                            프로파일을 설정에 적용하고 템플릿을 복사한 뒤 남은 수동 작업을 안내한다.
                                            --repo: 적용할 리포(기본: 명령을 실행한 리포). 프로파일은 그 리포의 profiles/에서 읽는다.
                                            --dry-run: 파일을 쓰지 않고 바뀔 설정 항목·복사될 템플릿·안내만 출력한다.
@@ -393,6 +393,7 @@ const OPTIONS: Record<string, { type: OptionKind }> = {
   save: { type: 'string' },
   from: { type: 'string' },
   profile: { type: 'string' },
+  'review-mode': { type: 'string' },
   bot: { type: 'string' },
 };
 
@@ -436,6 +437,17 @@ async function main(argv: string[]): Promise<number> {
   if (dryTokens.some((t) => t.kind === 'option' && t.value !== undefined)) {
     process.stderr.write('--dry-run은 값을 받지 않는다\n');
     return 2;
+  }
+  const reviewMode = values['review-mode'];
+  if (reviewMode !== undefined) {
+    if (cmd !== 'init') {
+      process.stderr.write(`--review-mode는 init에서만 쓴다(${cmd}은 받지 않는다)\n`);
+      return 2;
+    }
+    if (reviewMode !== 'ci' && reviewMode !== 'local') {
+      process.stderr.write('--review-mode는 ci나 local이다\n');
+      return 2;
+    }
   }
 
   if ((STANDARD_COMMANDS as string[]).includes(cmd)) {
@@ -1553,6 +1565,7 @@ async function main(argv: string[]): Promise<number> {
       return init(path.resolve(str('repo') ?? repoInfo(cwd).root), str('profile') ?? '', {
         owner: str('owner'),
         bot: str('bot'),
+        reviewMode,
         dryRun: flag('dry-run'),
       });
     case 'adopt': {

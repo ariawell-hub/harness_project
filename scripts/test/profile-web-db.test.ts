@@ -11,14 +11,14 @@ import { evaluate, type GuardContext } from '../hooks/rules.ts';
 import { parseShell } from '../hooks/shell.ts';
 import { loadConfig, type DbCommandRule } from '../lib/config.ts';
 import { runSync } from '../lib/exec.ts';
-import { HARNESS_ROOT, commitAll, gitInit, sh, tmp } from './helpers.ts';
+import { HARNESS_ROOT, ciModeConfigText, commitAll, gitInit, sh, tmp } from './helpers.ts';
 
 /** 이 리포의 profiles/web과 harness.config.json을 폴더에 복사하고 웹 프로파일을 적용한다 */
 function applyWeb(root: string): void {
   cpSync(path.join(HARNESS_ROOT, 'profiles', 'web'), path.join(root, 'profiles', 'web'), {
     recursive: true,
   });
-  cpSync(path.join(HARNESS_ROOT, 'harness.config.json'), path.join(root, 'harness.config.json'));
+  writeFileSync(path.join(root, 'harness.config.json'), ciModeConfigText());
   assert.equal(init(root, 'web', {}), 0);
 }
 
