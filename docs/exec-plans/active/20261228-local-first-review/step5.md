@@ -39,7 +39,8 @@
 ## Acceptance Criteria
 
 ```bash
-grep -n 'reviewMode' docs/harness/workflow.md
+grep -n 'check-ready' docs/harness/workflow.md
+grep -n 'REVIEW_MODE' docs/harness/workflow.md
 grep -n 'reviewMode' docs/harness/design.md
 grep -n 'REVIEW_MODE' docs/SECURITY.md
 grep -n 'ADR-0010' docs/harness/design.md
