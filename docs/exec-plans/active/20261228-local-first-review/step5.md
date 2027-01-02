@@ -22,7 +22,8 @@
 - 이유: GitHub은 필수 체크를 볼 때 워크플로마다 가장 최근 실행만 센다. step4의 구성에서는 `ci` 방식의 PR을 준비 완료로 바꾸면 `check`를 건너뛴 실행이 같은 head의 앞선 통과를 가려, 승인 뒤에도 병합되지 않았다(PR #341).
 - 워크플로 변경은 `lab/local-first/check-ready.patch`에 두고 제작자가 SECURITY.md의 절차로 올린다.
 - 두 워크플로의 이벤트, 건너뛰는 조건과 이름, 취소 그룹, 검사 단계가 같은지를 `scripts/test/ci.test.ts`가 본다.
-- 상시 지표의 "CI 첫 통과율"은 두 워크플로의 `check`를 함께 본다.
+- 같은 head에서 `check-ready`가 실패한 뒤 PR을 다시 열어 `check.yml`이 성공해도 앞선 실패가 남아 병합이 막힐 수 있다. 통과로 새지 않으므로 그대로 두고, 푸는 방법을 절차서에 적는다: 실패한 그 실행을 다시 실행하거나, 고친 새 커밋을 올린다. 다시 열기로 풀지 않는다.
+- 상시 지표의 "CI 첫 통과율"은 두 워크플로의 `check`를 함께 본다. `metrics-steady.test.ts`가 보는 것: `check-ready`만 돈 PR이 분모에 들어간다. 둘 다 돈 PR은 먼저 돈 것으로 한 번만 센다. 건너뛴 `check-ready`는 세지 않는다.
 
 ### 3. 새 리포의 기본값과 전환 안내
 
@@ -33,7 +34,7 @@
 
 ### 4. PR #342를 이어 가는 법
 
-- 로컬 커밋 `82d87ae`(브랜치 `feat/20261228-local-first-review-s5`)에서 이어, `lab/local-first/pilot.ts`와 `scripts/test/local-first-pilot.test.ts`, 그 둘을 가리키는 설정·문서를 지우는 커밋을 새로 올린다. 이력을 고쳐 쓰지 않는다. step6이 앞선 구현을 PR의 이력에서 읽는다.
+- 로컬 커밋 `82d87ae`(브랜치 `feat/20261228-local-first-review-s5`)에서 이어, `lab/local-first/pilot.ts`와 `scripts/test/local-first-pilot.test.ts`, 그 둘을 가리키는 설정·문서를 지우는 커밋을 새로 올린다. 그 브랜치에 남아 있는 설정 전환(`"reviewMode": "local"`)도 되돌린다. 이력을 고쳐 쓰지 않는다. step6이 앞선 구현을 PR의 이력에서 읽는다.
 
 ## Acceptance Criteria
 
@@ -42,6 +43,11 @@ grep -n 'reviewMode' docs/harness/workflow.md
 grep -n 'reviewMode' docs/harness/design.md
 grep -n 'REVIEW_MODE' docs/SECURITY.md
 grep -n 'ADR-0010' docs/harness/design.md
+test -e .github/workflows/check-ready.yml
+test ! -e lab/local-first/pilot.ts
+! grep -n '"reviewMode": "local"' harness.config.json
+grep -n 'check-ready' scripts/test/metrics-steady.test.ts
+node --test scripts/test/metrics-steady.test.ts
 node --test scripts/test/ci.test.ts
 node --test scripts/test/adopt-config.test.ts
 node --test scripts/test/init.test.ts
