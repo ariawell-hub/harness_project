@@ -28,7 +28,7 @@
 ### 2. 되돌리기
 
 - SECURITY.md의 끄는 순서대로 한다: 남은 다른 PR을 닫고, 제작자가 변수를 지운 뒤, 이 step의 초안 PR에서 설정을 `ci`로 바꾼다. 막히면 그 순서에 적힌 대로 한다. 이 PR에는 설정, `lab/local-first/README.md`의 `이 리포의 설정:` 줄(`ci`로), 변경 조각, 계획 파일만 담는다.
-- 변수는 제작자가 설정 화면에서 `REVIEW_MODE`가 목록에 없는 것을 확인해 답한다. 이 step의 초안 PR에서 `check`가 도는 것도 본다. 둘이 맞을 때만 병합한다. 병합한 뒤 main의 설정이 `ci`인지 보고 Issue에 적는다.
+- 변수는 제작자가 설정 화면에서 `REVIEW_MODE`가 목록에 없는 것을 확인해 답한다. 같은 때에 step1의 PR이 병합된 뒤로 다른 계정에 쓰기 권한을 준 적이 있는지도 묻는다. 두 답을 Issue에 적는다. 이 step의 초안 PR에서 `check`가 도는 것도 본다. 둘이 맞을 때만 병합한다. 병합한 뒤 main의 설정이 `ci`인지 보고, **설정을 실제로 `ci`로 바꾼 PR의 번호와 병합 시각**을 Issue에 적는다(step2의 PR, 이 PR, 또는 비상 복구의 PR).
 - 변경 조각 `docs/harness/changes/20270102-local-trial-s3.md`를 더한다.
 
 ## Acceptance Criteria

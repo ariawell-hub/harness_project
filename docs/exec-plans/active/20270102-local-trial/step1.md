@@ -21,7 +21,8 @@
 
 - 확인: PR의 작성자(`gh pr list --state all --limit 1000 --json number,author,state,createdAt`)와 쓰기 권한이 있는 계정(`gh api 'repos/{owner}/{repo}/collaborators' --jq '.[] | select(.permissions.push) | .login'`)을 본다. 이 PR을 병합하기 직전, 그 기간의 세션을 시작할 때, 그 기간의 PR을 병합하기 직전, 그리고 기다리는 동안에도 하루에 한 번 이상(제작자의 답, 승인, 체크를 기다릴 때도) 보고, 본 시각과 결과를 Issue #345의 댓글로 남긴다.
 - 이 PR을 병합하기 전에 있으면 켜지 않는다.
-- step2 동안 생기면 거부 시험을 멈추고 step2의 `중단`으로, step3 동안 생기면 step3의 "2. 되돌리기"로 바로 간다. 외부 PR은 병합하지 않고 SECURITY.md의 끄는 순서대로 닫으며 까닭을 적는다.
+- 이 PR이 병합된 뒤부터 step2의 PR이 병합되기 전까지(변수를 기다리는 동안도) 생기면 step2의 `중단`으로 간다. 시작하지 않은 시험은 하지 않는다. step2의 PR이 병합된 뒤에 생기면 step3의 "2. 되돌리기"로 바로 간다. 이미 시험을 끝내고 되돌리는 중이면 `시험 끝`의 시각은 그대로 두고 되돌리기를 이어 간다.
+- 생기면 Issue #345의 댓글로 본 시각, 그 PR이나 계정, 한 일을 남긴다. 외부 PR은 병합하지 않고 SECURITY.md의 끄는 순서대로 닫으며 까닭을 적는다.
 
 ## Acceptance Criteria
 
