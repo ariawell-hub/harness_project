@@ -41,23 +41,25 @@
 결과를 제작자에게 보이고 통과 여부를 묻는다. 답을 README에 `거부 시험: 통과`나 `거부 시험: 미달`로 적고 날짜와 까닭을 덧붙인다.
 
 - **통과**: 이 step의 PR을 `local` 방식으로 병합하고 step3으로 간다.
-- **미달**: 다른 PR을 병합하지 않는다. SECURITY.md의 끄는 순서대로 되돌린다: 제작자가 변수를 지우고, 설정은 이 step의 PR에서 결과 기록과 함께 `ci`로 바꾼다(변경 조각 `docs/harness/changes/20270102-local-trial-s2.md`도 더한다). 막히면 그 순서에 적힌 대로 한다. 제작자가 바뀐 파일을 직접 보고 승인한다. 원인은 별도 Issue로 등록하고, step3은 병합 시험 없이 마무리만 한다.
+- **미달**: 다른 PR을 병합하지 않는다. SECURITY.md의 끄는 순서대로 되돌린다: 제작자가 변수를 지우고, 설정은 이 step의 PR에서 결과 기록과 함께 `ci`로 바꾼다(변경 조각 `docs/harness/changes/20270102-local-trial-s2.md`도 더한다). 막히면 그 순서에 적힌 대로 한다. 제작자가 바뀐 파일을 직접 보고 승인한다. 원인은 별도 Issue로 등록하고, 병합 시험은 하지 않는다.
+- **중단**: step1의 "외부 참여"가 생기면 통과 여부를 묻지 않고 바로 간다. README에 `거부 시험: 중단`과 그때까지 얻은 것을 적고 `미달`과 같은 순서로 `ci`로 되돌린다. 병합 시험은 하지 않는다.
 
 ## Acceptance Criteria
 
 ```bash
-grep -nE '^거부 시험: (통과|미달)' lab/local-first/README.md
-# 미달이면 설정을 ci로 되돌렸다
-! grep -q '^거부 시험: 미달' lab/local-first/README.md || test "$(node -p "require('./harness.config.json').ci.reviewMode || 'ci'")" = ci
-! grep -q '^거부 시험: 미달' lab/local-first/README.md || test -f docs/harness/changes/20270102-local-trial-s2.md
+grep -nE '^거부 시험: (통과|미달|중단)' lab/local-first/README.md
+# 미달이나 중단이면 설정을 ci로 되돌렸다
+! grep -qE '^거부 시험: (미달|중단)' lab/local-first/README.md || test "$(node -p "require('./harness.config.json').ci.reviewMode || 'ci'")" = ci
+! grep -qE '^거부 시험: (미달|중단)' lab/local-first/README.md || test -f docs/harness/changes/20270102-local-trial-s2.md
 node scripts/harness.ts check
 ```
 
 명령으로 가릴 수 없는 것은 아래를 사람이 확인한다. 세션이 항목마다 근거(문서의 줄이나 실행의 주소)를 PR 본문에 적고, 제작자가 승인할 때 본다. 하나라도 어긋나면 이 step은 완료가 아니다.
 
-- 시험한 head마다 필수 체크 9개의 결과와 설명이 README의 기록과 GitHub에서 같다. 얻지 못한 것은 까닭이 적혀 있고 결과가 `미달`이다.
+- 시험한 head마다 필수 체크 9개의 결과와 설명이 README의 기록과 GitHub에서 같다. 얻지 못한 것은 까닭이 적혀 있고 결과가 `미달`이나 `중단`이다.
 - `통과`로 적었으면 기대하는 결과의 표와 모두 같고, (나)의 증거 댓글에서 그 head의 열린 P1이 하나 이상이고 열린 P0은 0개다.
-- 제작자의 답이 README에 적은 것과 같다.
+- 통과나 `미달`이면 제작자의 답이 README에 적은 것과 같다. `중단`에는 답이 필요 없다.
+- step2 동안 본 외부 참여의 확인이 Issue의 댓글에 있고, 있었으면 결과가 `중단`이다.
 
 ## 금지사항
 

@@ -15,6 +15,14 @@
 
 이 PR은 `ci` 방식으로 판정받는다. 병합하기 전에 "방식을 바꿀 때 열린 PR"의 1과 2대로 다른 PR이 없는 것을 확인한다. 병합된 뒤 main 체크아웃을 맞추고, 제작자에게 변수 `REVIEW_MODE`를 넣어 달라고 요청한다.
 
+### 외부 참여 (이 PR을 병합하기 직전부터 main의 설정이 `ci`로 돌아올 때까지)
+
+제작자와 봇이 아닌 계정의 PR이 열려 있거나 이 기간에 열렸거나, 그런 계정이 이 리포의 쓰기 권한을 가진 것이 외부 참여다. 생기면 묻지 않고 바로 `ci`로 되돌린다(ADR-0010 "되돌리는 조건").
+
+- 확인: PR의 작성자(`gh pr list --state all --limit 1000 --json number,author,state,createdAt`)와 쓰기 권한이 있는 계정(`gh api 'repos/{owner}/{repo}/collaborators' --jq '.[] | select(.permissions.push) | .login'`)을 본다. 이 PR을 병합하기 직전, step2와 step3의 세션을 시작할 때, 그 기간의 PR을 병합하기 직전에 보고, 본 시각과 결과를 Issue #345의 댓글로 남긴다.
+- 이 PR을 병합하기 전에 있으면 켜지 않는다.
+- step2 동안 생기면 거부 시험을 멈추고 step2의 `중단`으로, step3 동안 생기면 step3의 "2. 되돌리기"로 바로 간다. 외부 PR은 병합하지 않고 SECURITY.md의 끄는 순서대로 닫으며 까닭을 적는다.
+
 ## Acceptance Criteria
 
 ```bash
@@ -30,6 +38,7 @@ node scripts/harness.ts check
 명령으로 가릴 수 없는 것은 아래를 사람이 확인한다. 세션이 항목마다 근거를 PR 본문에 적고, 제작자가 승인할 때 본다. 하나라도 어긋나면 이 step은 완료가 아니다.
 
 - README에 적은 필수 체크의 이름과 App 번호가 병합 직전의 조회 출력과 같다. 조회 출력과 README의 줄을 PR 본문에 함께 적는다.
+- 병합 직전에 외부 참여가 없다. 두 명령의 출력이 Issue의 댓글에 있다.
 - `--probe-only`의 결과가 두 검증자 모두 통과다. 출력과 작업 PC의 종류를 PR 본문에 적는다.
 
 ## 금지사항

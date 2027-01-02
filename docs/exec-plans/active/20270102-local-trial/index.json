@@ -20,6 +20,11 @@
       "step": 3,
       "name": "merge-trial",
       "status": "pending"
+    },
+    {
+      "step": 4,
+      "name": "record",
+      "status": "pending"
     }
   ]
 }
