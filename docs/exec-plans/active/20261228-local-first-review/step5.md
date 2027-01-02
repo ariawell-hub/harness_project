@@ -39,8 +39,13 @@
   - `adopt-config.test.ts`가 보는 것: 템플릿이 `local`이어도 결과가 `ci`이고 `ci`의 다른 값은 그대로다.
   - `init.test.ts`가 보는 것: `local`인 설정에서 옵션이 없으면 거부하고 파일이 그대로다(`--owner`를 주어도 같다). `--review-mode ci`면 `ci`가 되고 `ci`의 다른 값은 그대로다. `--review-mode local`이면 `local`이 남는다. 대상이 `ci`이거나 값이 없고 프로파일에 `local`이 있어도 옵션이 없으면 `local`이 되지 않는다.
   - 이 리포의 설정을 복사해 `init`을 부르는 테스트(`init.test.ts`, `profile-web.test.ts`, `profile-web-db.test.ts`)는 복사한 설정의 방식을 `ci`로 고정한다. 나중에 설정을 `local`로 바꿔도 깨지지 않게 한다. `lab/pilot-prep/README.md`와 `profiles/web/README.md`의 `init` 명령에는 `--review-mode ci`를 적는다. 그 밖의 안내는 `init`의 거부 문구가 고칠 법을 알리므로 둔다.
-- 변수 `REVIEW_MODE=local`을 넣는 때를 `lab/local-first/README.md`와 SECURITY.md에서 "Issue #345의 시험을 시작할 때"로 맞춘다.
-- 절차서 5절, SECURITY.md, `lab/local-first/README.md`에 적는다: `local`은 테스트로만 확인했고 실제 PR로 시험하지 않았다. Issue #345의 시험이 끝나기 전에는 이 리포와 다른 리포 모두 `local`로 바꾸지 않는다. 시험 결과와 금액의 실측이 있는 것처럼 적지 않는다.
+- 켜는 순서를 `lab/local-first/README.md`와 SECURITY.md에 적는다: 설정 `ci.reviewMode`를 `local`로 바꾼 PR이 main에 병합된 것을 확인한 뒤에 변수 `REVIEW_MODE=local`을 넣는다. 거꾸로 하면 판정 워크플로는 돌지 않고 `gates`는 로컬 증거를 보지 않아, 필수 리뷰 상태가 생기지 않고 설정을 바꾸는 PR까지 모든 병합이 막힌다(step2 4절의 표). 그때는 변수를 지운다. 끌 때의 순서도 그 표대로 적는다.
+- 절차서 5절, SECURITY.md, `lab/local-first/README.md`, ADR-0010에 아래 문장을 그대로 한 줄 안에 넣는다. 주어는 `local` 방식이다.
+  - `실제 PR로 시험하지 않았으므로 Issue #345의 시험이 끝나기 전에는 켜지 않는다`
+  - 예외는 하나다: Issue #345의 시험을 위해 이 리포를 위 순서로 바꾸는 것. 이것도 네 문서에 함께 적는다. 다른 리포에는 예외가 없다.
+  - 시험 결과나 금액의 실측이 있는 것처럼 적지 않는다.
+- ADR-0010의 상태 줄에서 "구현 전이다"를 고친다: 구현됐고, 테스트로만 확인했다.
+- 네 문서에 위 문장과 어긋나는 안내(지금 켜도 된다, 시험했다)가 없는지 읽어 보고, 문서마다 본 줄 번호를 진행 로그에 적는다. 글의 뜻은 명령으로 볼 수 없기 때문이다.
 - 문서에 이 리포가 이미 `local`이라고 적지 않는다.
 
 ### 4. PR #342를 이어 가는 법
@@ -55,12 +60,13 @@ grep -n 'REVIEW_MODE' docs/harness/workflow.md
 grep -n 'reviewMode' docs/harness/design.md
 grep -n 'REVIEW_MODE' docs/SECURITY.md
 grep -n 'ADR-0010' docs/harness/design.md
-grep -n '#345' docs/harness/workflow.md
-grep -n '#345' docs/SECURITY.md
-grep -n '#345' lab/local-first/README.md
+grep -n '실제 PR로 시험하지 않았으므로 Issue #345의 시험이 끝나기 전에는 켜지 않는다' docs/harness/workflow.md
+grep -n '실제 PR로 시험하지 않았으므로 Issue #345의 시험이 끝나기 전에는 켜지 않는다' docs/SECURITY.md
+grep -n '실제 PR로 시험하지 않았으므로 Issue #345의 시험이 끝나기 전에는 켜지 않는다' lab/local-first/README.md
+grep -n '실제 PR로 시험하지 않았으므로 Issue #345의 시험이 끝나기 전에는 켜지 않는다' docs/decisions/ADR-0010-local-first-review.md
 test -e .github/workflows/check-ready.yml
 test ! -e lab/local-first/pilot.ts
-! grep -n '"reviewMode": "local"' harness.config.json
+node -e "import('./scripts/lib/config.ts').then((m) => { if (m.loadConfig('.').ci.reviewMode !== 'ci') throw new Error('reviewMode가 ci가 아니다'); })"
 grep -n 'check-ready' scripts/test/metrics-steady.test.ts
 node --test scripts/test/metrics-steady.test.ts
 node --test scripts/test/ci.test.ts
