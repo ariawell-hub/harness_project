@@ -1,0 +1,30 @@
+{
+  "plan": "20270102-local-trial",
+  "steps": [
+    {
+      "step": 0,
+      "name": "switch-procedure",
+      "status": "pending"
+    },
+    {
+      "step": 1,
+      "name": "turn-on",
+      "status": "pending"
+    },
+    {
+      "step": 2,
+      "name": "reject-trial",
+      "status": "pending"
+    },
+    {
+      "step": 3,
+      "name": "merge-trial",
+      "status": "pending"
+    },
+    {
+      "step": 4,
+      "name": "record",
+      "status": "pending"
+    }
+  ]
+}
