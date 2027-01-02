@@ -13,9 +13,10 @@
 
 ### 1. "방식을 바꿀 때 열린 PR" (켤 때와 끌 때 모두)
 
-1. 설정을 바꾸는 PR 말고는 초안까지 모두 병합하거나 닫는다. 설정과 변수가 모두 바뀐 것을 확인할 때까지 새 PR을 열지 않는다. 이유: 이미 있는 head에는 앞 방식의 상태가 남고, 원장의 지적과 계획 승인은 두 방식 사이에 이어지지 않는다.
-2. 닫은 PR은 다시 열지 않는다. 이어 갈 작업은 worktree를 지우고 새로 만들어(로컬 원장이 worktree에 묶여 있다) 새 커밋을 더한 head로 새 PR을 연다. 새 PR은 새 방식의 순서를 처음부터 따르고, main에 없는 계획은 계획 검증도 다시 받는다.
-3. 닫은 PR의 원장에 열린 P0·P1(`open`, `parked`)이 있으면 worktree를 지우기 전에 번호, 제목, 근거를 새 PR의 본문에 옮긴다. 새 PR은 그것을 모두 고치거나 제작자가 그 PR의 댓글로 받아들일 때까지 초안으로 둔다. 새 판정이 같은 문제를 다시 내면 그 번호로 절차서 8절을 따른다.
+1. 닫을 PR마다 이어 갈 것을 연결된 Issue의 댓글에 먼저 남긴다: 브랜치와 head SHA, 원장의 열린 P0·P1(`open`, `parked`. 로컬 원장도)의 번호·제목·근거. 커밋하지 않은 변경은 커밋해 push한다.
+2. 설정을 바꾸는 PR 말고는 초안까지 모두 병합하거나 닫는다. 설정과 변수가 모두 바뀐 것을 확인할 때까지 새 PR을 열지 않는다. 이유: 이미 있는 head에는 앞 방식의 상태가 남고, 원장의 지적과 계획 승인은 두 방식 사이에 이어지지 않는다.
+3. 닫은 PR은 다시 열지 않는다. 이어 갈 작업은 1의 댓글이 있는 것을 확인한 뒤 worktree를 지우고 새로 만들어(로컬 원장이 worktree에 묶여 있다) 새 커밋을 더한 head로 새 PR을 연다. 새 PR은 새 방식의 순서를 처음부터 따르고, main에 없는 계획은 계획 검증도 다시 받는다.
+4. 1에 남긴 P0·P1을 새 PR의 본문에 옮긴다. 모두 고치거나 제작자가 그 PR의 댓글로 받아들일 때까지 초안으로 둔다. 새 판정이 같은 문제를 다시 내면 그 번호로 절차서 8절을 따른다.
 
 ### 2. "비상 복구" (`local`의 판정이 고장 나, 설정을 되돌리는 PR도 병합되지 않을 때)
 
@@ -23,8 +24,8 @@
 
 1. 다른 PR을 모두 닫고, 자동 병합 예약이 남지 않은 것을 확인한다.
 2. 제작자가 리포 변수 `REVIEW_MODE`를 지운다.
-3. 봇이 `harness.config.json`의 `ci.reviewMode` 한 줄과 계획 파일만 바꾸는 복구 PR을 연다. 제작자가 바뀐 파일을 확인한다.
-4. 제작자가 main 보호 규칙의 "Do not allow bypassing the above settings"를 끄고, 복구 PR을 관리자 권한으로 병합하고, 바로 다시 켠다. **병합이 실패하거나 중단돼도 먼저 다시 켠다.** 다시 시도하려면 이 번호를 처음부터 한다.
+3. 봇이 `harness.config.json`의 `ci.reviewMode` 한 줄과 계획 파일만 바꾸는 복구 PR을 연다. 제작자가 그 브랜치를 잠근다: Settings → Branches → Add branch protection rule에서 이름에 복구 브랜치를 정확히 적고 "Lock branch"를 켠다. **잠근 뒤에** 바뀐 파일과 head SHA를 확인하고 Issue에 그 SHA를 적는다. 잠근 브랜치에는 아무도 push할 수 없어, 확인한 커밋이 그대로 병합된다. 고쳐야 하면 잠금을 풀고 고친 뒤 이 번호를 처음부터 한다.
+4. 제작자가 main 보호 규칙의 "Do not allow bypassing the above settings"를 끄고, 복구 PR의 head가 적어 둔 SHA인 것을 보고 관리자 권한으로 병합하고, 바로 다시 켠다. **병합이 실패하거나 중단돼도 먼저 다시 켠다.** 다시 시도하려면 3부터 한다. 병합한 뒤 복구 브랜치의 잠금 규칙을 지운다.
 5. 봇은 `gh api repos/<owner>/<repo>/branches/main --jq .protection.required_status_checks.enforcement_level`이 `everyone`인 것을 확인한다. 그 전에는 새 PR을 열지 않는다.
 6. 복구 PR의 병합 커밋 SHA를 Issue에 적는다. `revert` 워크플로가 그 커밋을 되돌리는 PR(`revert/<SHA>`)을 만들면 언제 생겼든 승인하지 않고 닫는다. 병합하면 고장 난 설정으로 돌아간다. main의 `check`가 실패한 원인은 `ci` 방식의 새 PR로 고친다.
 7. 다른 커밋을 되돌리는 PR이 그사이 생겼으면 닫고, 필요한 되돌리기는 `ci` 방식의 새 PR로 한다.
@@ -33,7 +34,7 @@
 
 ### 3. 가리키는 문서
 
-- `docs/harness/workflow.md`, `docs/harness/design.md`, `docs/decisions/ADR-0010-local-first-review.md`, `lab/local-first/README.md`에서 "방식을 바꿀 때 열린 PR의 처리와 비상 복구는 Issue #345가 정한다"를 SECURITY.md의 두 절을 가리키는 글로 바꾼다. 시험이 끝나기 전에는 켜지 않는다는 글과, 이 시험을 위한 예외는 그대로 둔다.
+- `docs/SECURITY.md`, `docs/decisions/ADR-0010-local-first-review.md`, `lab/local-first/README.md`의 "방식을 바꿀 때 열린 PR의 처리와 비상 복구는 Issue #345가 정한다"를 지우고, 뒤의 두 문서에는 SECURITY.md의 두 절을 가리키는 글을 둔다. `docs/harness/workflow.md` 5절 "로컬 판정 방식"의 첫 문단에도 같은 글을 더한다. 가리키는 글에는 두 절의 이름을 그대로 쓴다. 시험이 끝나기 전에는 켜지 않는다는 글과, 이 시험을 위한 예외는 그대로 둔다.
 - 변경 조각 `docs/harness/changes/20270102-local-trial-s0.md`를 더한다.
 
 ## Acceptance Criteria
@@ -41,7 +42,11 @@
 ```bash
 grep -n '^### 방식을 바꿀 때 열린 PR' docs/SECURITY.md
 grep -n '^### 비상 복구' docs/SECURITY.md
-! grep -rn 'Issue #345가 정한다' docs/SECURITY.md docs/harness/workflow.md docs/harness/design.md docs/decisions/ADR-0010-local-first-review.md lab/local-first/README.md
+# 절차의 단계가 본문에 있다
+for t in '연결된 Issue의 댓글' '닫은 PR은 다시 열지 않는다' '자동 병합 예약' 'Lock branch' 'head SHA' '병합이 실패하거나 중단돼도 먼저 다시 켠다' 'enforcement_level' 'revert/<SHA>' '해 보지 않았다'; do grep -qF -- "$t" docs/SECURITY.md || { echo "없음: $t"; exit 1; }; done
+# 세 문서가 두 절을 가리킨다
+for f in docs/harness/workflow.md docs/decisions/ADR-0010-local-first-review.md lab/local-first/README.md; do grep -q '방식을 바꿀 때 열린 PR' "$f" && grep -q '비상 복구' "$f" || { echo "안 가리킴: $f"; exit 1; }; done
+! grep -n 'Issue #345가 정한다' docs/SECURITY.md docs/decisions/ADR-0010-local-first-review.md lab/local-first/README.md
 test -f docs/harness/changes/20270102-local-trial-s0.md
 node scripts/harness.ts check
 ```
