@@ -31,20 +31,21 @@
 
 ### 3. 새 리포의 기본값과 전환 안내
 
-- 이 리포의 `harness.config.json`은 이 step에서 `local`로 바꾸지 않는다. 설정 전환은 step6의 마지막 작업이다. 설정이 `local`이면 변수가 없어도 CI 판정 대신 증거로 판정하므로, 먼저 바꾸면 step6의 PR이 거부 시험을 거치지 않은 방식으로 병합된다.
+- 이 리포의 `harness.config.json`은 이 step에서 `local`로 바꾸지 않는다. 설정 전환과 실제 PR의 시험은 Issue #345가 맡는다. 설정이 `local`이면 변수가 없어도 CI 판정 대신 증거로 판정하므로, 먼저 바꾸면 거부 시험을 거치지 않은 방식으로 병합된다.
 - `adopt`와 `init`은 템플릿 리포의 `ci.reviewMode`를 새 리포로 옮기지 않는다.
   - `adopt`: 늘 새 리포이므로 옮기지 않는다.
   - `init`: 새 리포인지 운영 중인 리포인지 파일만으로는 알 수 없으므로 짐작하지 않는다. 대상 설정의 `reviewMode`가 `local`이면 `--review-mode ci`나 `--review-mode local`을 꼭 받는다. 없으면 아무 파일도 쓰지 않고 종료 코드 1로 끝내며, 새 리포면 `ci`, `local`로 운영 중인 리포면 `local`을 주라고 알린다. 설정이 `ci`이거나 없으면 이 옵션 없이 전처럼 돈다. 프로파일의 `config`에 든 `ci.reviewMode`는 쓰지 않는다: 결과의 방식은 명령줄의 값, 그것이 없으면 대상 설정의 값(없으면 기본값)이다. README의 새 리포 절차에는 `--review-mode ci`를 적는다.
   - 이유: 새 리포에 `local`이 남으면 위조를 막는 보장이 조용히 사라지고, 운영 중인 리포의 설정만 `ci`로 바뀌고 변수가 `local`로 남으면 판정이 돌지 않아 병합이 모두 막힌다.
   - `adopt-config.test.ts`가 보는 것: 템플릿이 `local`이어도 결과가 `ci`이고 `ci`의 다른 값은 그대로다.
   - `init.test.ts`가 보는 것: `local`인 설정에서 옵션이 없으면 거부하고 파일이 그대로다(`--owner`를 주어도 같다). `--review-mode ci`면 `ci`가 되고 `ci`의 다른 값은 그대로다. `--review-mode local`이면 `local`이 남는다. 대상이 `ci`이거나 값이 없고 프로파일에 `local`이 있어도 옵션이 없으면 `local`이 되지 않는다.
-  - 이 리포의 설정을 복사해 `init`을 부르는 테스트(`init.test.ts`, `profile-web.test.ts`, `profile-web-db.test.ts`)는 복사한 설정의 방식을 `ci`로 고정한다. step6에서 설정을 `local`로 바꿔도 깨지지 않게 한다. `lab/pilot-prep/README.md`와 `profiles/web/README.md`의 `init` 명령에는 `--review-mode ci`를 적는다. 그 밖의 안내는 `init`의 거부 문구가 고칠 법을 알리므로 둔다.
-- 변수 `REVIEW_MODE=local`을 넣는 때를 `lab/local-first/README.md`와 SECURITY.md에서 "step6이 병합된 뒤"로 맞춘다. 시험을 재는 스크립트와 설정이 main에 있는 것이 먼저다.
+  - 이 리포의 설정을 복사해 `init`을 부르는 테스트(`init.test.ts`, `profile-web.test.ts`, `profile-web-db.test.ts`)는 복사한 설정의 방식을 `ci`로 고정한다. 나중에 설정을 `local`로 바꿔도 깨지지 않게 한다. `lab/pilot-prep/README.md`와 `profiles/web/README.md`의 `init` 명령에는 `--review-mode ci`를 적는다. 그 밖의 안내는 `init`의 거부 문구가 고칠 법을 알리므로 둔다.
+- 변수 `REVIEW_MODE=local`을 넣는 때를 `lab/local-first/README.md`와 SECURITY.md에서 "Issue #345의 시험을 시작할 때"로 맞춘다.
+- 절차서 5절, SECURITY.md, `lab/local-first/README.md`에 적는다: `local`은 테스트로만 확인했고 실제 PR로 시험하지 않았다. Issue #345의 시험이 끝나기 전에는 이 리포와 다른 리포 모두 `local`로 바꾸지 않는다. 시험 결과와 금액의 실측이 있는 것처럼 적지 않는다.
 - 문서에 이 리포가 이미 `local`이라고 적지 않는다.
 
 ### 4. PR #342를 이어 가는 법
 
-- 로컬 커밋 `82d87ae`(브랜치 `feat/20261228-local-first-review-s5`)에서 이어, `lab/local-first/pilot.ts`와 `scripts/test/local-first-pilot.test.ts`, 그 둘을 가리키는 설정·문서를 지우는 커밋을 새로 올린다. 그 브랜치에 남아 있는 설정 전환(`"reviewMode": "local"`)도 되돌린다. 이력을 고쳐 쓰지 않는다. step6이 앞선 구현을 PR의 이력에서 읽는다.
+- 로컬 커밋 `82d87ae`(브랜치 `feat/20261228-local-first-review-s5`)에서 이어, `lab/local-first/pilot.ts`와 `scripts/test/local-first-pilot.test.ts`, 그 둘을 가리키는 설정·문서를 지우는 커밋을 새로 올린다. 그 브랜치에 남아 있는 설정 전환(`"reviewMode": "local"`)도 되돌린다. 이력을 고쳐 쓰지 않는다. Issue #345가 앞선 구현을 PR의 이력에서 읽는다.
 
 ## Acceptance Criteria
 
@@ -54,6 +55,9 @@ grep -n 'REVIEW_MODE' docs/harness/workflow.md
 grep -n 'reviewMode' docs/harness/design.md
 grep -n 'REVIEW_MODE' docs/SECURITY.md
 grep -n 'ADR-0010' docs/harness/design.md
+grep -n '#345' docs/harness/workflow.md
+grep -n '#345' docs/SECURITY.md
+grep -n '#345' lab/local-first/README.md
 test -e .github/workflows/check-ready.yml
 test ! -e lab/local-first/pilot.ts
 ! grep -n '"reviewMode": "local"' harness.config.json
@@ -72,4 +76,4 @@ node scripts/harness.ts check
 
 - 잃는 보장을 문서에서 줄여 적지 마라. 이유: 어느 방식을 쓸지 고르는 근거다.
 - 새 리포의 기본값을 `local`로 바꾸지 마라. 이유: 외부 개발자가 있는 리포에서 위조를 막는 보장이 조용히 사라진다. 코드의 기본값과 도입 스킬의 설정은 `ci`로 둔다.
-- 시험을 재는 스크립트를 이 step PR의 최종 트리에 남기지 마라. 이유: step6의 일이다. 그 스크립트의 지적이 다섯 번 이어져 방식 전환까지 막혔다(Issue #333의 중단 보고).
+- 시험을 재는 스크립트를 이 step PR의 최종 트리에 남기지 마라. 이유: Issue #345의 일이다. 그 스크립트의 지적이 다섯 번 이어져 방식 전환까지 막혔다(Issue #333의 중단 보고).
