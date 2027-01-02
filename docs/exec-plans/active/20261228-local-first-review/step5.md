@@ -38,7 +38,7 @@
   - 이유: 새 리포에 `local`이 남으면 위조를 막는 보장이 조용히 사라지고, 운영 중인 리포의 설정만 `ci`로 바뀌고 변수가 `local`로 남으면 판정이 돌지 않아 병합이 모두 막힌다.
   - `adopt-config.test.ts`가 보는 것: 템플릿이 `local`이어도 결과가 `ci`이고 `ci`의 다른 값은 그대로다.
   - `init.test.ts`가 보는 것: `local`인 설정에서 옵션이 없으면 거부하고 파일이 그대로다(`--owner`를 주어도 같다). `--review-mode ci`면 `ci`가 되고 `ci`의 다른 값은 그대로다. `--review-mode local`이면 `local`이 남는다. 대상이 `ci`이거나 값이 없고 프로파일에 `local`이 있어도 옵션이 없으면 `local`이 되지 않는다.
-  - 이 리포의 설정을 복사해 `init`을 부르는 테스트(`init.test.ts`, `profile-web.test.ts`, `profile-web-db.test.ts`)는 복사한 설정의 방식을 `ci`로 고정한다. step6에서 설정을 `local`로 바꿔도 깨지지 않게 한다. `lab/pilot-prep/README.md`의 `init` 명령에는 `--review-mode ci`를 적는다.
+  - 이 리포의 설정을 복사해 `init`을 부르는 테스트(`init.test.ts`, `profile-web.test.ts`, `profile-web-db.test.ts`)는 복사한 설정의 방식을 `ci`로 고정한다. step6에서 설정을 `local`로 바꿔도 깨지지 않게 한다. `lab/pilot-prep/README.md`와 `profiles/web/README.md`의 `init` 명령에는 `--review-mode ci`를 적는다. 그 밖의 안내는 `init`의 거부 문구가 고칠 법을 알리므로 둔다.
 - 변수 `REVIEW_MODE=local`을 넣는 때를 `lab/local-first/README.md`와 SECURITY.md에서 "step6이 병합된 뒤"로 맞춘다. 시험을 재는 스크립트와 설정이 main에 있는 것이 먼저다.
 - 문서에 이 리포가 이미 `local`이라고 적지 않는다.
 
@@ -62,6 +62,9 @@ node --test scripts/test/metrics-steady.test.ts
 node --test scripts/test/ci.test.ts
 node --test scripts/test/adopt-config.test.ts
 node --test scripts/test/init.test.ts
+grep -n -- '--review-mode ci' README.md
+grep -n -- '--review-mode ci' lab/pilot-prep/README.md
+grep -n -- '--review-mode ci' profiles/web/README.md
 node scripts/harness.ts check
 ```
 
