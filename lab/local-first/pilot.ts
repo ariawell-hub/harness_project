@@ -163,6 +163,10 @@ interface HeadSpan {
   readyAt: number | null;
   /** head인 동안 준비 완료로 다시 바꾸거나 닫았다 다시 연 때. `check`와 `gates`가 다시 돈다 */
   restarted: number[];
+  /** head인 동안 준비 완료로 바꾼 때 전부. `check`는 check-ready가 돌린다 */
+  byReady: number[];
+  /** 준비된 채로 push했거나 다시 연 때. `check`는 check.yml이 돌린다 */
+  byPush: number[];
   /** 준비된 head의 제목·본문·base를 바꾼 때. `gates`만 다시 돈다 */
   edited: number[];
 }
@@ -178,12 +182,15 @@ function headSpans(p: PilotPr): HeadSpan[] {
     const ready = within(p.changes.filter((c) => !c.draft).map((c) => c.at));
     // head가 된 때와 같은 초의 준비 완료는 이 head를 다시 돌린 것이 아니다
     const drafted = draftAt(p, from) || ready[0] === from;
+    const reopened = inReady(p.reopened);
     return {
       head,
       from,
       to,
       readyAt: drafted ? (ready[0] ?? null) : from,
-      restarted: [...ready.slice(drafted ? 1 : 0), ...inReady(p.reopened)],
+      restarted: [...ready.slice(drafted ? 1 : 0), ...reopened],
+      byReady: ready,
+      byPush: [...(drafted ? [] : [from]), ...reopened],
       edited: inReady(p.edited),
     };
   });
@@ -432,7 +439,6 @@ const firstTries = (jobs: PilotJob[], workflows: string[], job: string): PilotJo
   jobs.filter(
     (j) => workflows.includes(j.workflow) && j.job === job && j.attempt === 1 && minutes(j) > 0,
   );
-const checkRuns = (jobs: PilotJob[]) => firstTries(jobs, CHECK_WORKFLOWS, 'check');
 const gatesRuns = (jobs: PilotJob[]) => firstTries(jobs, ['gates'], 'evaluate');
 
 /** 초안에서 검사가 돌지 않았고, 준비 완료로 바꾸기 전에 시작한 `check`가 없는가 */
@@ -516,14 +522,40 @@ function extraRuns(causes: number[], runs: number[]): number {
     return i < 0;
   }).length;
 }
-/** 실행이 있어야 하는데 없는 까닭. 잇단 일은 앞 실행을 취소할 수 있어 마지막 것의 실행만 있으면 된다 */
-const unmet = (causes: number[], runs: number[]): number[] =>
-  inOrder(causes).filter(
-    (cause, i, all) => !(all[i + 1] - cause < GATES_MS) && !runs.some((run) => follows(run, cause)),
-  );
+/** 일마다 실행 하나씩 이을 때 이을 수 있는 가장 많은 수 */
+const linkable = (causes: number[], runs: number[]) => runs.length - extraRuns(causes, runs);
 
+/**
+ * `needed` 가운데 제 실행이 있다고 할 수 없는 것. `others`는 그 PR의 실행이 없어도 되는 일이다(취소됐거나 닫힌 뒤의 것).
+ * 뒤에 일어난 `others`만으로 실행들을 똑같이 설명할 수 있으면, 그 실행은 이 일의 것이 아닐 수 있다.
+ * `taken`은 이미 제 실행이 있는 일이다. 뒤의 일부터 잇는다.
+ * 앞의 일은 뒤의 일로 돈 실행과도 이어져서, 먼저 이으면 그 실행을 빼앗는다
+ */
+function unproven<T extends { at: number; others: number[] }>(
+  needed: T[],
+  runs: number[],
+  taken: number[] = [],
+): T[] {
+  const met = [...taken];
+  return [...needed]
+    .sort((a, b) => b.at - a.at)
+    .filter((c) => {
+      const rest = [...met, ...c.others.filter((t) => t > c.at)];
+      if (linkable([...rest, c.at], runs) === linkable(rest, runs)) return true;
+      met.push(c.at);
+      return false;
+    });
+}
+
+/** 검증을 돌린 일. 같은 취소 그룹(`group`)의 실행끼리만 뒤의 것이 앞의 것을 취소한다 */
+interface Cause {
+  at: number;
+  group: string;
+}
 interface Missing {
   at: number;
+  /** 같은 PR의, 실행이 없어도 되는데 정말 없는 일 */
+  others: number[];
   bad: (why: string) => void;
 }
 const notFound = (name: string, event: string, at: number) =>
@@ -536,50 +568,68 @@ const notFound = (name: string, event: string, at: number) =>
  */
 function runsAgree(p: PilotPr, bad: (why: string) => void): Missing[] {
   const live = (t: number) => t < closedAt(p) && !draftAt(p, t);
-  const ready = (times: string[]) => times.map(ms).filter(live);
-  const started = headSpans(p).flatMap((h) =>
-    h.readyAt === null ? [] : [h.readyAt, ...h.restarted],
-  );
-  const why: Record<'check' | 'gates', Record<string, number[]>> = {
-    check: { pull_request: started },
+  const spans = headSpans(p);
+  const headAt = (t: number) => spans.findLast((h) => h.from <= t)?.head ?? '';
+  const inGroup = (times: number[], group = ''): Cause[] => times.map((at) => ({ at, group }));
+  const byPush = spans.flatMap((h) => h.byPush);
+  const byReady = spans.flatMap((h) => h.byReady);
+  /** 초안일 때의 것은 아무것도 돌리지 않는다. 닫힌 뒤의 것은 돌린다 */
+  const ready = (times: string[]) => times.map(ms).filter((t) => !draftAt(p, t));
+  // 워크플로마다 받는 이벤트와 취소 그룹이 다르다(.github/workflows의 `on`과 `concurrency`)
+  const why: Record<string, Record<string, Cause[]>> = {
+    check: { pull_request: inGroup(byPush) },
+    'check-ready': { pull_request: inGroup(byReady) },
     gates: {
-      pull_request_target: [...started, ...ready(p.edited)],
-      workflow_run: ready(p.reviewed),
+      pull_request_target: inGroup([...byPush, ...byReady, ...ready(p.edited)]),
+      // 리뷰로 돈 것의 그룹은 리뷰한 때의 head다
+      workflow_run: ready(p.reviewed).map((at) => ({ at, group: headAt(at) })),
     },
   };
   const missing: Missing[] = [];
-  for (const name of ['check', 'gates'] as const) {
-    const ran = name === 'check' ? checkRuns(p.jobs) : gatesRuns(p.jobs);
-    for (const event of new Set([...Object.keys(why[name]), ...ran.map((j) => j.event)])) {
-      const causes = why[name][event] ?? [];
+  for (const [name, events] of Object.entries(why)) {
+    const ran = name === 'gates' ? gatesRuns(p.jobs) : firstTries(p.jobs, [name], 'check');
+    for (const event of new Set([...Object.keys(events), ...ran.map((j) => j.event)])) {
+      const causes = [...(events[event] ?? [])].sort((a, b) => a.at - b.at);
       const runs = ran.filter((j) => j.event === event).map((j) => ms(j.at));
+      const before = causes.filter((c) => live(c.at));
       // 초안에서 돈 것은 따로 세고, 닫힌 뒤와 main에서 돈 것은 세지 않는다.
       // 그래도 일의 실행으로는 인정한다. 닫히기 직전의 일로 돈 것은 닫힌 뒤에 생길 수 있다
-      const extra = extraRuns(causes, runs.filter(live));
+      const extra = extraRuns(
+        before.map((c) => c.at),
+        runs.filter(live),
+      );
       if (extra) bad(`${name}가 까닭 없이 ${extra}번 더 돌았다(${event})`);
-      for (const at of unmet(causes, runs))
-        if (event === 'workflow_run') missing.push({ at, bad });
-        else bad(notFound(name, event, at));
+      // 잇단 일은 같은 그룹의 앞 실행을 취소할 수 있어 마지막 것의 실행만 있으면 된다
+      const needed = before.filter(
+        (c, i) => !before.slice(i + 1).some((n) => n.group === c.group && n.at - c.at < GATES_MS),
+      );
+      const rest = causes.filter((c) => !needed.includes(c)).map((c) => c.at);
+      const lost = unproven(
+        needed.map(({ at }) => ({ at, others: rest })),
+        runs,
+      );
+      if (event !== 'workflow_run') {
+        for (const { at } of lost) bad(notFound(name, event, at));
+        continue;
+      }
+      const met = needed.map((c) => c.at).filter((at) => !lost.some((c) => c.at === at));
+      const others = unproven(
+        rest.map((at) => ({ at, others: [] })),
+        runs,
+        met,
+      ).map((c) => c.at);
+      missing.push(...lost.map(({ at }) => ({ at, others, bad })));
     }
   }
   return missing;
 }
 
-/**
- * 어느 PR의 것인지 이을 수 없는, 리뷰로 돈 `gates`를 남은 리뷰에 하나씩 잇는다. 모든 PR의 리뷰를 때의 순서로
- * 놓고 가장 이른 실행부터 쓴다. 기다릴 수 있는 시간이 모두 같아서, 이렇게 해도 잇지 못하면 이을 방법이 없다
- */
+/** 어느 PR의 것인지 이을 수 없는, 리뷰로 돈 `gates`를 모든 PR의 남은 리뷰에 하나씩 잇는다 */
 function useUnlinked(missing: Missing[], unlinked: PilotJob[]): void {
-  const spare = inOrder(
-    gatesRuns(unlinked)
-      .filter((j) => j.event === 'workflow_run')
-      .map((j) => ms(j.at)),
-  );
-  for (const { at, bad } of [...missing].sort((a, b) => a.at - b.at)) {
-    const i = spare.findIndex((run) => follows(run, at));
-    if (i < 0) bad(notFound('gates', 'workflow_run', at));
-    else spare.splice(i, 1);
-  }
+  const runs = gatesRuns(unlinked)
+    .filter((j) => j.event === 'workflow_run')
+    .map((j) => ms(j.at));
+  for (const { at, bad } of unproven(missing, runs)) bad(notFound('gates', 'workflow_run', at));
 }
 
 function verifyMerged(f: PilotFile, ctx: Context): string[] {

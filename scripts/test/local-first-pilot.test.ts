@@ -378,15 +378,17 @@ test('verify merged: 초안에서 돈 job, 빠진 검증, 까닭 없는 재검�
   const both = { ...twice, jobs: [...twice.jobs, ...gatesJobs({ at: at('03:00') })] };
   assert.equal(problems(merged(a, b, { ...both, reopened: [at('02:59')] }), 'merged'), '');
   // `--undo` 뒤 다시 준비 완료로 바꾼 것, 다시 실행한 것도 재검증이다
+  const again = withCheck(c, { at: at('03:00'), workflow: 'check-ready' });
   const undone = {
-    ...both,
+    ...again,
+    jobs: [...again.jobs, ...gatesJobs({ at: at('03:00') })],
     changes: [...c.changes, { at: at('02:50'), draft: true }, { at: at('02:59'), draft: false }],
   };
   assert.equal(problems(merged(a, b, undone), 'merged'), '');
   // 준비된 채로 받은 head도 `--undo` 뒤의 준비 완료는 모두 재검증이다
   const late = twoHeads(c);
   const undoneLate = {
-    ...withCheck(late, { at: at('03:45'), head: sha('b') }),
+    ...withCheck(late, { at: at('03:45'), head: sha('b'), workflow: 'check-ready' }),
     changes: [...c.changes, { at: at('03:40'), draft: true }, { at: at('03:45'), draft: false }],
   };
   undoneLate.jobs.push(...gatesJobs({ at: at('03:45'), head: sha('b') }));
@@ -537,7 +539,7 @@ test('verify merged: 리뷰로 돈 gates는 head가 아니라 때로 잇는다. 
   assert.equal(three('03:30:14', '03:30:12', '03:30:13'), '');
   assert.match(
     three('03:30:14', '03:30:13'),
-    /^#5: gates가 돌 때\(.*03:30:02Z\)의 실행이 기록에 없다\(workflow_run\)$/,
+    /^#3: gates가 돌 때\(.*03:30:00Z\)의 실행이 기록에 없다\(workflow_run\)$/,
   );
   // 앞 PR의 리뷰가 더 늦어도 제 때의 것을 쓴다
   const [early, later, rest] = threeMerged();
@@ -619,6 +621,154 @@ test('verify merged: 수정과 다시 열기로 돈 것도 때로 잇는다', ()
     edited: [s('03:00:01')],
   };
   assert.equal(problems(merged(a, b, between), 'merged'), '');
+});
+
+test('verify merged: 취소 그룹이 다른 실행은 서로의 누락을 가리지 못한다', () => {
+  const [a, b, c] = threeMerged();
+  const s = (hms: string) => `2027-01-02T${hms}Z`;
+  // a의 첫 검증 뒤 초안으로 되돌렸다가 02:58에 다시 준비 완료로 바꾸고, 03:00에 b를 push했다
+  const two = twoHeads(c);
+  const changes = [
+    ...two.changes,
+    { at: at('02:50'), draft: true },
+    { at: at('02:58'), draft: false },
+  ];
+  const gates = gatesJobs({ at: s('02:58:05') });
+  const undone = { ...two, changes, jobs: [...two.jobs, ...gates] };
+  const ran = (workflow: string) =>
+    withCheck(undone, { at: s('02:58:05'), head: sha('a'), workflow });
+  assert.equal(problems(merged(a, b, ran('check-ready')), 'merged'), '');
+  assert.match(
+    problems(merged(a, b, undone), 'merged'),
+    /check-ready가 돌 때\(.*02:58:00Z\)의 실행이 기록에 없다/,
+  );
+  // 준비 완료로는 check.yml이 돌지 않는다
+  assert.match(problems(merged(a, b, ran('check')), 'merged'), /check가 까닭 없이 1번/);
+  // gates는 한 그룹이라 push로 돈 것이 앞 실행을 취소했을 수 있다
+  const cancelled = withCheck(
+    { ...two, changes },
+    { at: s('02:58:05'), head: sha('a'), workflow: 'check-ready' },
+  );
+  assert.equal(problems(merged(a, b, cancelled), 'merged'), '');
+
+  // 리뷰로 돈 gates의 그룹은 head마다 다르다. b의 리뷰는 a의 리뷰로 돈 것을 취소하지 않는다
+  const review = (when: string, head: string) =>
+    gatesJobs({ at: s(when), head: sha(head), event: 'workflow_run' });
+  const plain = two.jobs.filter((j) => j.event !== 'workflow_run');
+  const reviewed = [s('02:58:00'), s('03:01:00')];
+  const out = (...jobs: PilotJob[]) =>
+    problems(merged(a, b, { ...two, reviewed, jobs: [...plain, ...jobs] }), 'merged');
+  assert.equal(out(...review('02:58:12', 'a'), ...review('03:01:12', 'b')), '');
+  assert.match(out(...review('03:01:12', 'b')), /기록에 없다\(workflow_run\)/);
+  assert.match(out(...review('02:58:12', 'a')), /기록에 없다\(workflow_run\)/);
+  // a의 리뷰로 돈 것을 이을 수 없어도, b의 리뷰로 돈 것을 a의 것으로 잘못 잇지 않는다
+  const mixed = (...unlinked: PilotJob[]) =>
+    problems(
+      record(
+        'merged',
+        [a, b, { ...two, reviewed, jobs: [...plain, ...review('03:01:12', 'b')] }],
+        unlinked,
+      ),
+      'merged',
+    );
+  const loose = (when: string) => ({ ...review(when, 'a')[0], head: null });
+  assert.equal(mixed(loose('02:58:12')), '');
+  assert.match(mixed(), /02:58:00Z\)의 실행이 기록에 없다/);
+  // b의 잇단 리뷰로 돈 둘이 모두 이을 수 없는 것이어도 a의 누락을 채우지 못한다
+  const twice = { ...two, reviewed: [...reviewed, s('03:02:00')], jobs: plain };
+  const spare = [loose('03:01:12'), loose('03:02:12')];
+  assert.match(
+    problems(record('merged', [a, b, twice], spare), 'merged'),
+    /02:58:00Z\)의 실행이 기록에 없다/,
+  );
+  assert.equal(
+    problems(record('merged', [a, b, twice], [loose('02:58:12'), ...spare]), 'merged'),
+    '',
+  );
+  // 03:02의 실행은 03:02의 것이므로, 이을 수 없는 실행은 03:01의 것일 수 있다
+  const linked = { ...twice, jobs: [...plain, ...review('03:02:12', 'b')] };
+  assert.match(
+    problems(record('merged', [a, b, linked], [loose('03:01:12')]), 'merged'),
+    /02:58:00Z\)의 실행이 기록에 없다/,
+  );
+  // head가 셋이어도 리뷰한 때의 head로 나눈다
+  const third = withCheck(
+    {
+      ...two,
+      reviewed,
+      heads: [...two.heads, { head: sha('c'), at: at('03:20') }],
+      lastHead: sha('c'),
+      jobs: [
+        ...plain,
+        ...review('03:01:12', 'b'),
+        ...gatesJobs({ at: at('03:20'), head: sha('c') }),
+      ],
+    },
+    { at: at('03:20'), head: sha('c') },
+  );
+  assert.match(problems(merged(a, b, third), 'merged'), /02:58:00Z\)의 실행이 기록에 없다/);
+  third.jobs.push(...review('02:58:12', 'a'));
+  assert.equal(problems(merged(a, b, third), 'merged'), '');
+  // 초안일 때의 리뷰는 아무것도 돌리지 않으므로 앞 리뷰의 실행을 가져가지 않는다
+  const quiet = withCheck(
+    {
+      ...c,
+      reviewed: [s('03:10:00'), s('03:10:30')],
+      changes: [
+        ...c.changes,
+        { at: s('03:10:20'), draft: true },
+        { at: at('03:20'), draft: false },
+      ],
+      jobs: [...c.jobs, ...gatesJobs({ at: at('03:20') })],
+    },
+    { at: at('03:20'), workflow: 'check-ready' },
+  );
+  assert.equal(problems(record('merged', [a, b, quiet], [loose('03:10:35')]), 'merged'), '');
+});
+
+test('verify merged: 병합한 뒤의 일로 돈 실행은 병합 전의 누락을 가리지 못한다', () => {
+  const [a, b, c] = threeMerged();
+  const s = (hms: string) => `2027-01-02T${hms}Z`;
+  for (const [key, event] of [
+    ['edited', 'pull_request_target'],
+    ['reviewed', 'workflow_run'],
+  ] as const) {
+    const out = (times: string[], runs: string[], unlinked: string[] = []) =>
+      problems(
+        record(
+          'merged',
+          [
+            a,
+            b,
+            {
+              ...c,
+              [key]: times.map(s),
+              jobs: [...c.jobs, ...runs.flatMap((when) => gatesJobs({ at: s(when), event }))],
+            },
+          ],
+          unlinked.map((when) => ({ ...gatesJobs({ event })[0], head: null, at: s(when) })),
+        ),
+        'merged',
+      );
+    const lost = /gates가 돌 때\(.*03:58:00Z\)의 실행이 기록에 없다/;
+    // 04:00에 병합했다. 04:01:12의 실행은 04:01의 일로 돈 것일 수 있다
+    assert.match(out(['03:58:00', '04:01:00'], ['04:01:12']), lost, key);
+    assert.equal(out(['03:58:00', '04:01:00'], ['03:58:12', '04:01:12']), '', key);
+    // 병합한 뒤의 실행은 없어도 되고, 병합 직전의 일로 돈 것은 병합한 뒤에 생길 수 있다
+    assert.equal(out(['03:58:00', '04:01:00'], ['03:58:12']), '', key);
+    assert.equal(out(['03:59:50', '04:01:00'], ['04:00:02']), '', key);
+    // 늦게 생겨 차례를 가릴 수 없어도 수가 맞으면 둘 다 돈 것이다
+    assert.equal(out(['03:59:50', '04:00:20'], ['04:00:25', '04:00:32']), '', key);
+    assert.match(out(['03:59:50', '04:00:20'], ['04:00:25']), /03:59:50Z\)의 실행이/, key);
+    if (key === 'edited') continue;
+    // 이을 수 없는 실행도 같다
+    assert.match(out(['03:58:00', '04:01:00'], [], ['04:01:12']), lost);
+    assert.equal(out(['03:58:00', '04:01:00'], [], ['03:58:12', '04:01:12']), '');
+    // 뒤의 일이 이미 제 실행과 이어졌으면 이을 수 없는 실행은 앞의 것이다
+    assert.equal(out(['03:58:00', '04:01:00'], ['04:01:12'], ['04:01:20']), '');
+    // 이어진 실행은 가장 늦은 일의 것이다. 이을 수 없는 실행은 04:01의 것일 수 있다
+    assert.match(out(['03:58:00', '04:01:00', '04:02:00'], ['04:02:12'], ['04:01:12']), lost);
+  }
 });
 
 test('verify: 목록의 순서를 바꿔도 결과가 같다', () => {
