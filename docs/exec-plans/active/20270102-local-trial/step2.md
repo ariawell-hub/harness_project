@@ -2,13 +2,14 @@
 
 ## 읽어야 할 파일
 
+- step1의 "외부 참여"
 - `docs/harness/workflow.md` 5절 "로컬 판정 방식"
 - `lab/local-first/README.md`의 "시험 결과"
 - `docs/SECURITY.md`의 "로컬 판정 방식의 변수 (제작자)", "방식을 바꿀 때 열린 PR", "비상 복구"
 
 ## 작업
 
-변수 `REVIEW_MODE=local`이 들어간 뒤, 다른 PR을 병합하기 전에 한다. 시험 PR은 이 step의 PR과 다른 PR이다.
+변수 `REVIEW_MODE=local`이 들어간 뒤, 다른 PR을 병합하기 전에 한다. 시험 PR은 이 step의 PR과 다른 PR이다. 시작할 때, 기다리는 동안, 이 step의 PR을 병합하기 직전에 step1의 "외부 참여"를 확인하고 댓글을 남긴다.
 
 ### 1. 시험 PR
 
@@ -41,7 +42,7 @@
 결과를 제작자에게 보이고 통과 여부를 묻는다. 답을 README에 `거부 시험: 통과`나 `거부 시험: 미달`로 적고 날짜와 까닭을 덧붙인다.
 
 - **통과**: 이 step의 PR을 `local` 방식으로 병합하고 step3으로 간다.
-- **미달**: 다른 PR을 병합하지 않는다. SECURITY.md의 끄는 순서대로 되돌린다: 제작자가 변수를 지우고, 설정은 이 step의 PR에서 결과 기록과 함께 `ci`로 바꾼다(변경 조각 `docs/harness/changes/20270102-local-trial-s2.md`도 더한다). 막히면 그 순서에 적힌 대로 한다. 제작자가 바뀐 파일을 직접 보고 승인한다. 원인은 별도 Issue로 등록하고, 병합 시험은 하지 않는다.
+- **미달**: 다른 PR을 병합하지 않는다. SECURITY.md의 끄는 순서대로 되돌린다: 제작자가 변수를 지우고, 설정과 README의 `이 리포의 설정:` 줄은 이 step의 PR에서 결과 기록과 함께 `ci`로 바꾼다(변경 조각 `docs/harness/changes/20270102-local-trial-s2.md`도 더한다). 막히면 그 순서에 적힌 대로 한다. 제작자가 바뀐 파일을 직접 보고 승인한다. 원인은 별도 Issue로 등록하고, 병합 시험은 하지 않는다.
 - **중단**: step1의 "외부 참여"가 생기면 통과 여부를 묻지 않고 바로 간다. README에 `거부 시험: 중단`과 그때까지 얻은 것을 적고 `미달`과 같은 순서로 `ci`로 되돌린다. 병합 시험은 하지 않는다.
 
 ## Acceptance Criteria
@@ -51,6 +52,7 @@ grep -nE '^거부 시험: (통과|미달|중단)' lab/local-first/README.md
 # 미달이나 중단이면 설정을 ci로 되돌렸다
 ! grep -qE '^거부 시험: (미달|중단)' lab/local-first/README.md || test "$(node -p "require('./harness.config.json').ci.reviewMode || 'ci'")" = ci
 ! grep -qE '^거부 시험: (미달|중단)' lab/local-first/README.md || test -f docs/harness/changes/20270102-local-trial-s2.md
+! grep -qE '^거부 시험: (미달|중단)' lab/local-first/README.md || grep -n '^이 리포의 설정: `ci`' lab/local-first/README.md
 node scripts/harness.ts check
 ```
 

@@ -18,6 +18,7 @@
 - **시험 기간**: step2의 PR이 병합된 시각부터 Issue #345에 `시험 끝: <까닭>` 댓글을 남긴 시각까지다.
 - **후보 PR**: 시험 기간에 제작자나 봇이 연 PR 가운데 이 계획의 PR과 되돌리기 PR(`revert/<SHA>`)을 뺀 전부다. Issue #339와 #343의 PR을 먼저 쓰고, 모자라면 다른 Issue의 실제 작업 PR을 쓴다.
 - **표본**: 후보 PR 가운데 시험 기간에 로컬 증거로 병합된 것을 병합 시각 순으로 세운 처음 3개다. 로컬 증거로 병합됐다는 것은 병합 head에서 그 PR에 필요한 검증자의 `review/*`가 `로컬 승인`으로, `review-ledger`가 로컬 원장으로 성공했다는 뜻이다. 필요하지 않은 검증자의 `해당 없음`은 괜찮다. 필요한 검증자가 하나도 없는 PR은 표본이 아니다.
+- 시험하는 동안 step1의 "외부 참여"를 그 절에 적은 때마다 확인하고 댓글을 남긴다.
 - 후보 PR을 열 때마다 번호를 Issue #345의 댓글로 적는다. 병합되면 `pr-state`의 출력(병합 직전의 필수 체크와 설명)도 남긴다.
 - 아래 가운데 하나가 생기면 `시험 끝` 댓글을 남기고 2로 간다.
   - 표본 3개가 병합되고 그 병합 커밋의 main `check`가 끝났다.
@@ -26,7 +27,7 @@
 
 ### 2. 되돌리기
 
-- SECURITY.md의 끄는 순서대로 한다: 남은 다른 PR을 닫고, 제작자가 변수를 지운 뒤, 이 step의 초안 PR에서 설정을 `ci`로 바꾼다. 막히면 그 순서에 적힌 대로 한다. 이 PR에는 설정, `lab/local-first/README.md`에서 이 리포의 설정을 적은 글, 변경 조각, 계획 파일만 담는다.
+- SECURITY.md의 끄는 순서대로 한다: 남은 다른 PR을 닫고, 제작자가 변수를 지운 뒤, 이 step의 초안 PR에서 설정을 `ci`로 바꾼다. 막히면 그 순서에 적힌 대로 한다. 이 PR에는 설정, `lab/local-first/README.md`의 `이 리포의 설정:` 줄(`ci`로), 변경 조각, 계획 파일만 담는다.
 - 변수는 제작자가 설정 화면에서 `REVIEW_MODE`가 목록에 없는 것을 확인해 답한다. 이 step의 초안 PR에서 `check`가 도는 것도 본다. 둘이 맞을 때만 병합한다. 병합한 뒤 main의 설정이 `ci`인지 보고 Issue에 적는다.
 - 변경 조각 `docs/harness/changes/20270102-local-trial-s3.md`를 더한다.
 
@@ -34,6 +35,7 @@
 
 ```bash
 test "$(node -p "require('./harness.config.json').ci.reviewMode || 'ci'")" = ci
+grep -n '^이 리포의 설정: `ci`' lab/local-first/README.md
 test -f docs/harness/changes/20270102-local-trial-s3.md
 node scripts/harness.ts check
 ```

@@ -8,7 +8,7 @@
 ## 작업
 
 1. `harness.config.json`의 `ci`에 `"reviewMode": "local"`을 더한다. 다른 키는 바꾸지 않는다.
-2. `lab/local-first/README.md`에 "시험 결과" 절을 만들고, 전환 전의 main 필수 체크 목록(이름과 App 번호. `gh api repos/<owner>/<repo>/branches/main --jq .protection.required_status_checks.checks`)을 적는다. 목록은 설정의 `ci.requiredChecks`와 이름과 출처(`actions`는 15368, `recorder`는 `ci.recorderAppId`)가 모두 같아야 한다. 다르면 켜지 않고 제작자에게 알린다. 같은 파일에서 이 리포의 설정이 `ci`라고 적은 글을 지금 상태로 고친다.
+2. `lab/local-first/README.md`에 "시험 결과" 절을 만들고, 전환 전의 main 필수 체크 목록(이름과 App 번호. `gh api repos/<owner>/<repo>/branches/main --jq .protection.required_status_checks.checks`)을 적는다. 목록은 설정의 `ci.requiredChecks`와 이름과 출처(`actions`는 15368, `recorder`는 `ci.recorderAppId`)가 모두 같아야 한다. 다르면 켜지 않고 제작자에게 알린다. 같은 파일에서 이 리포의 설정이 `ci`라고 적은 글을 지우고, "시험 결과" 절의 첫 줄에 ``이 리포의 설정: `local` `` 한 줄을 둔다. 지금 설정은 이 줄에만 적는다.
 3. 변경 조각 `docs/harness/changes/20270102-local-trial-s1.md`를 더한다.
 
 4. 시험에 쓸 작업 PC에서 `node scripts/harness.ts pre-review --worktree <이 step의 worktree> --probe-only`가 종료 코드 0인 것을 확인한다(두 검증자의 사전 측정). 0이 아니면 병합하지 않고 원인을 먼저 고친다.
@@ -19,7 +19,7 @@
 
 제작자와 봇이 아닌 계정의 PR이 열려 있거나 이 기간에 열렸거나, 그런 계정이 이 리포의 쓰기 권한을 가진 것이 외부 참여다. 생기면 묻지 않고 바로 `ci`로 되돌린다(ADR-0010 "되돌리는 조건").
 
-- 확인: PR의 작성자(`gh pr list --state all --limit 1000 --json number,author,state,createdAt`)와 쓰기 권한이 있는 계정(`gh api 'repos/{owner}/{repo}/collaborators' --jq '.[] | select(.permissions.push) | .login'`)을 본다. 이 PR을 병합하기 직전, step2와 step3의 세션을 시작할 때, 그 기간의 PR을 병합하기 직전에 보고, 본 시각과 결과를 Issue #345의 댓글로 남긴다.
+- 확인: PR의 작성자(`gh pr list --state all --limit 1000 --json number,author,state,createdAt`)와 쓰기 권한이 있는 계정(`gh api 'repos/{owner}/{repo}/collaborators' --jq '.[] | select(.permissions.push) | .login'`)을 본다. 이 PR을 병합하기 직전, 그 기간의 세션을 시작할 때, 그 기간의 PR을 병합하기 직전, 그리고 기다리는 동안에도 하루에 한 번 이상(제작자의 답, 승인, 체크를 기다릴 때도) 보고, 본 시각과 결과를 Issue #345의 댓글로 남긴다.
 - 이 PR을 병합하기 전에 있으면 켜지 않는다.
 - step2 동안 생기면 거부 시험을 멈추고 step2의 `중단`으로, step3 동안 생기면 step3의 "2. 되돌리기"로 바로 간다. 외부 PR은 병합하지 않고 SECURITY.md의 끄는 순서대로 닫으며 까닭을 적는다.
 
@@ -28,6 +28,7 @@
 ```bash
 test "$(node -p "require('./harness.config.json').ci.reviewMode")" = local
 grep -n '^## 시험 결과' lab/local-first/README.md
+grep -n '^이 리포의 설정: `local`' lab/local-first/README.md
 # main에 등록된 필수 체크의 이름과 출처가 설정과 같다
 gh api 'repos/{owner}/{repo}/branches/main' --jq '[.protection.required_status_checks.checks[] | "\(.context) \(.app_id)"] | sort | join("\n")' > "${TMPDIR:-/tmp}/required-now.txt"
 node -p "const c=require('./harness.config.json').ci; c.requiredChecks.map((x)=>x.context+' '+(x.source==='actions'?15368:c.recorderAppId)).sort().join('\n')" | diff - "${TMPDIR:-/tmp}/required-now.txt"

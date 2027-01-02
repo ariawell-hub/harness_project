@@ -41,6 +41,7 @@
 grep -nE '^병합 시험: (통과|미달|하지 않음)' lab/local-first/README.md
 grep -q '^병합 시험: 하지 않음' lab/local-first/README.md || grep -n '^시험 끝:' lab/local-first/README.md
 test "$(node -p "require('./harness.config.json').ci.reviewMode || 'ci'")" = ci
+grep -n '^이 리포의 설정: `ci`' lab/local-first/README.md
 grep -n '^변수 확인: 없음' lab/local-first/README.md
 # 통과면 서로 다른 표본이 정확히 3개다
 ! grep -q '^병합 시험: 통과' lab/local-first/README.md || test "$(grep -oE '^표본 PR #[0-9]+' lab/local-first/README.md | sort -u | wc -l)" -eq 3
@@ -58,7 +59,8 @@ node scripts/harness.ts check
 - 병합 시험을 했으면: `표본 PR`과 `표본 밖 PR`을 합친 것이 step3의 후보 PR 전부(GitHub의 PR 목록)와 같고, `표본 PR`은 step3의 표본의 정의대로 고른 것과 같다.
 - 병합 시험을 했으면: PR마다 적은 사실(병합, 막은 체크, 로컬 증거, main `check`)이 GitHub의 기록과 같다.
 - 금액을 재지 못했으면 결과와 관계없이 까닭(표본 없음, 또는 조회 기간과 오류)이 명령의 출력과 맞는다.
-- 외부 참여의 확인: step1의 병합 직전부터 step3의 병합까지 GitHub의 PR 목록에 제작자와 봇이 아닌 작성자가 없고, 그 기간에 다른 계정에 쓰기 권한을 준 적이 없다고 제작자가 답했다. 있었으면 그때 시험을 끝낸 기록이 있다.
+- 금액을 쟀으면: `actions-cost --from lab/local-first/trial-cost.jsonl`의 출력에서 조회 기간, 표본 PR마다의 금액, 기간 전체의 금액, "PR 하나당 금액(PR 밖 포함)"이 README에 적은 값과 같고, 기간이 2에 적은 시작하는 날과 끝나는 날이다.
+- 외부 참여의 확인: step1의 병합 직전부터 설정을 `ci`로 바꾼 PR이 병합된 시각까지(거부 시험이 `통과`면 step3의 PR, 아니면 step2의 PR) GitHub의 PR 목록에 제작자와 봇이 아닌 작성자가 없고, 그 기간에 다른 계정에 쓰기 권한을 준 적이 없다고 제작자가 답했다. 있었으면 그때 시험을 끝낸 기록이 있다. Issue의 확인 댓글이 그 기간에 하루에 한 번 이상 있다.
 - 제작자의 답이 README에 적은 것과 같다.
 
 ## 금지사항
