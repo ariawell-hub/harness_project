@@ -34,8 +34,7 @@
     {
       "step": 5,
       "name": "rollout",
-      "status": "completed",
-      "completed_at": "2027-01-02T19:25:28+09:00"
+      "status": "in_progress"
     }
   ]
 }

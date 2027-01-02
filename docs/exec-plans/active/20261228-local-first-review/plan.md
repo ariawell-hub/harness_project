@@ -2,7 +2,7 @@
 id: 20261228-local-first-review
 issue: 333 # GitHub Issue 번호
 type: feat # 브랜치 접두어: feat | fix | chore | docs | refactor | test
-status: completed # draft | active | blocked | completed | abandoned
+status: active # draft | active | blocked | completed | abandoned
 size: large # small | medium | large (4.3절)
 risk: high # low | normal | high (10.1절)
 author: claude-code # claude-code | codex | <사람>
@@ -180,6 +180,9 @@ claimed_at: 2026-12-28T16:21:39+09:00 # new-task가 채운다
 - 2027-01-02 step5: `origin/main`을 병합하고(`da5ce0e`) 지시서 4절대로 `lab/local-first/pilot.ts`와 그 테스트, 둘을 가리키는 설정·문서를 지우고 설정 전환을 되돌렸다. `init`은 대상이 `local`이면 `--review-mode`를 요구한다(테스트를 먼저 썼고, 구현 전에는 새 테스트 4개가 실패했다). 사전 리뷰 3회차(`82d87ae`)에 남은 Codex P1 2건은 지운 `pilot.ts`의 것이라 Issue #345로 넘어갔다. 이 push 전의 사전 리뷰 3회를 모두 써서 더 돌리지 않고 올린다.
 - 2027-01-02 step5: 네 문서를 읽어 확인했다(지시서 3절). 본 줄: 절차서 5절 "로컬 판정 방식" 247~286행(금지와 예외 251행), SECURITY.md "로컬 판정 방식의 변수" 절 전체 146~191행(금지와 예외 150행, 켜는 순서 173~178행, 끄는 순서 184~189행, Issue #345 191행), ADR-0010 상태 줄 10행과 "켜는 법"·"되돌리는 법"·"되돌리는 조건" 99~127행(금지와 예외 101행, 켜는 순서 103~108행, 끄는 순서 112~117행, Issue #345 119행), `lab/local-first/README.md` 43~61행(금지와 예외 45행, 켜는 순서 47~52행, 끄는 순서 54~59행)과 73행. 켜고 끄는 순서는 세 문서에서 글자까지 같다. 지금 켜도 된다거나 시험했다는 안내, 필수 체크나 보호 규칙을 푸는 안내는 없다.
 - 2027-01-02 step5: 전체 `check`(커밋 `d7a89d7`): `test`(1016초)를 포함해 `test-effect`만 빼고 모두 통과했다. `test-effect`는 `profile-web.test.ts`와 `profile-web-db.test.ts`가 변경 전 코드에서도 통과해 실패했다. 준비 코드만 바꾼 것이라 사유를 적었다(의사결정 로그의 `test-effect 예외`). 코드는 그 뒤로 바뀌지 않아 `test`는 다시 돌리지 않고, 나머지 검사를 모두 다시 돌린다.
+- 2027-01-02 step5 CI 5라운드(PR #342, head `55b469a`): Claude 승인(지적 없음). Codex는 `pilot.ts`의 지적을 모두 닫고 새 P1 2건으로 수정 요청(F15, F16. 둘 다 재현됐고 맞다). 코드를 고치므로 완료 커밋을 되돌려 step을 진행 중으로 바꿨다.
+  - F15: 프로파일의 `ci`에 `reviewMode`만 있으면 그 값을 버린 빈 `ci`가 대상의 CI 설정을 지웠다. 프로파일에서 그 키를 먼저 빼고, 남는 것이 없으면 `ci`를 덮어쓰지 않는다.
+  - F16: 테스트 도우미가 `reviewMode` 줄을 쉼표까지 묶어 지워, 그 키가 마지막이면 깨졌다. 줄을 지우지 않고 값만 `ci`로 바꾼다. 설정을 `local`로 바꾼 사본(키가 마지막)에서 세 테스트 파일을 돌려, 설정을 직접 복사하던 `init.test.ts`의 테스트 하나도 찾아 고쳤다. 그 사본에서 57개가 모두 통과한다.
 
 ## 의사결정 로그
 

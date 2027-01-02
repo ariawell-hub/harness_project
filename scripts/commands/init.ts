@@ -175,13 +175,18 @@ export function init(root: string, profile: string, opts: InitOptions): number {
     return 1;
   }
   // 프로파일의 항목을 먼저 덮어쓰고, 그 결과의 github에 명령줄의 값을 적는다(프로파일이 github을 정할 수 있다)
-  const merged: Json = { ...before, ...p.config };
-  // 판정 방식은 명령줄의 값, 없으면 대상 설정의 값이다. 프로파일의 값은 쓰지 않는다
-  const mode = opts.reviewMode ?? targetMode;
-  if (isObject(merged.ci) || mode !== undefined) {
-    const { reviewMode: _profileMode, ...ci } = isObject(merged.ci) ? merged.ci : {};
-    merged.ci = mode === undefined ? ci : { ...ci, reviewMode: mode };
+  const profileConfig: Json = { ...p.config };
+  // 판정 방식은 명령줄의 값, 없으면 대상 설정의 값이다. 프로파일의 값은 먼저 뺀다. 그것만 든 ci는 없는 것과 같다
+  // (빈 ci로 대상의 ci를 덮어쓰지 않는다)
+  if (isObject(profileConfig.ci) && 'reviewMode' in profileConfig.ci) {
+    const { reviewMode: _profileMode, ...rest } = profileConfig.ci;
+    if (Object.keys(rest).length) profileConfig.ci = rest;
+    else delete profileConfig.ci;
   }
+  const merged: Json = { ...before, ...profileConfig };
+  const mode = opts.reviewMode ?? targetMode;
+  if (mode !== undefined)
+    merged.ci = { ...(isObject(merged.ci) ? merged.ci : {}), reviewMode: mode };
   const gh = { ...((merged.github ?? {}) as Json) };
   if (opts.owner) gh.owner = opts.owner;
   if (opts.bot) gh.bot = opts.bot;

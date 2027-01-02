@@ -117,6 +117,25 @@ test('init: 바뀌는 항목이 있으면 전처럼 적용하고, 다시 실행�
   assert.equal(loadConfig(root).github.bot, 'bot-x');
 });
 
+test('ciModeConfigText: reviewMode가 ci의 어느 자리에 있어도 방식만 ci로 고정한다', () => {
+  for (const ci of [
+    { reviewMode: 'local', requiredChecks: [] },
+    { requiredChecks: [], reviewMode: 'local' },
+    { reviewMode: 'local' },
+    { reviewMode: 'ci', requiredChecks: [] },
+    { requiredChecks: [] },
+  ])
+    for (const indent of [2, 0]) {
+      const got = JSON.parse(
+        ciModeConfigText(JSON.stringify({ profile: 'core', ci }, null, indent)),
+      );
+      assert.deepEqual(got, {
+        profile: 'core',
+        ci: 'reviewMode' in ci ? { ...ci, reviewMode: 'ci' } : ci,
+      });
+    }
+});
+
 /** 대상 설정과 프로파일의 판정 방식을 정한 리포. undefined면 키가 없다 */
 function modeRepo(target?: string, inProfile?: string): string {
   const root = templateCopy();
@@ -125,7 +144,10 @@ function modeRepo(target?: string, inProfile?: string): string {
     f(json);
     writeFileSync(file, JSON.stringify(json, null, 2) + '\n');
   };
-  if (target) edit(path.join(root, CONFIG_FILE), (j) => (j.ci.reviewMode = target));
+  edit(path.join(root, CONFIG_FILE), (j) => {
+    delete j.ci.reviewMode;
+    if (target) j.ci.reviewMode = target;
+  });
   if (inProfile)
     edit(path.join(root, 'profiles/core/profile.json'), (j) => {
       const { ci } = JSON.parse(cfgText(root));
@@ -173,6 +195,22 @@ test('init: 프로파일의 판정 방식은 쓰지 않는다. 대상의 값이�
     assert.equal(init(root, 'core', {}), 0);
     assert.equal(loadConfig(root).ci.reviewMode, 'ci');
     assert.deepEqual(ciOf(root), before, '다른 값도 그대로다');
+  }
+  // 프로파일의 ci에 판정 방식만 있으면 덮어쓸 것이 없다: 대상의 ci가 그대로 남는다
+  for (const [target, opts] of [
+    [undefined, {}],
+    ['ci', {}],
+    ['local', { reviewMode: 'local' }],
+  ] as const) {
+    const root = modeRepo(target);
+    const file = path.join(root, 'profiles/core/profile.json');
+    const json = JSON.parse(readFileSync(file, 'utf8'));
+    json.config.ci = { reviewMode: target === 'local' ? 'ci' : 'local' };
+    writeFileSync(file, JSON.stringify(json));
+    const before = ciOf(root);
+    assert.ok(Object.keys(before).length > 1, '전제: 대상의 ci에 다른 값이 있다');
+    assert.equal(init(root, 'core', opts), 0);
+    assert.deepEqual(ciOf(root), before, String(target));
   }
   // 프로파일이 ci여도 명령줄의 값이 이긴다
   const root = modeRepo('local', 'ci');
@@ -282,7 +320,7 @@ test('CLI init --repo: 상대 경로는 명령을 실행한 폴더 기준이고,
   const here = templateCopy();
   gitInit(here);
   cpSync(path.join(HARNESS_ROOT, 'profiles'), path.join(here, 'sub/profiles'), { recursive: true });
-  cpSync(path.join(HARNESS_ROOT, CONFIG_FILE), path.join(here, 'sub', CONFIG_FILE));
+  writeFileSync(path.join(here, 'sub', CONFIG_FILE), ciModeConfigText());
   const before = cfgText(here);
   const rel = cli(['init', '--profile', 'web', '--repo', 'sub'], here);
   assert.equal(rel.code, 0, rel.stderr);

@@ -19,14 +19,14 @@ export const HARNESS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.
  * 이 리포의 harness.config.json에서 판정 방식만 기본값(ci)으로 고정한 것. 나머지는 바이트까지 그대로다.
  * init은 대상이 local이면 --review-mode를 요구하므로, 이 리포가 무엇을 쓰든 같은 설정으로 시험하게 한다
  */
-export function ciModeConfigText(): string {
-  const text = readFileSync(path.join(HARNESS_ROOT, 'harness.config.json'), 'utf8').replace(
-    /^ *"reviewMode": "\w+",\n/m,
-    '',
-  );
-  if ((JSON.parse(text) as { ci?: { reviewMode?: string } }).ci?.reviewMode !== undefined)
-    throw new Error('복사한 설정에서 reviewMode를 빼지 못했다');
-  return text;
+export function ciModeConfigText(
+  text = readFileSync(path.join(HARNESS_ROOT, 'harness.config.json'), 'utf8'),
+): string {
+  // 값만 바꿔 키의 자리와 쉼표에 기대지 않는다. 키가 없으면 그대로다(기본값이 ci다)
+  const out = text.replace(/("reviewMode"\s*:\s*)"[^"]*"/, '$1"ci"');
+  const mode = (JSON.parse(out) as { ci?: { reviewMode?: string } }).ci?.reviewMode ?? 'ci';
+  if (mode !== 'ci') throw new Error(`복사한 설정의 판정 방식을 고정하지 못했다: ${mode}`);
+  return out;
 }
 
 export function tmp(prefix = 'harness-test-'): string {
