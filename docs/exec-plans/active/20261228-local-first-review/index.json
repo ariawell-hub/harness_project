@@ -38,6 +38,11 @@
     },
     {
       "step": 6,
+      "name": "pilot-script",
+      "status": "pending"
+    },
+    {
+      "step": 7,
       "name": "pilot",
       "status": "pending"
     }

@@ -1,58 +1,75 @@
-# Step 6: pilot
+# Step 6: pilot-script
 
 ## 읽어야 할 파일
 
 - `docs/decisions/ADR-0010-local-first-review.md`
 - `docs/exec-plans/active/20261228-local-first-review/plan.md`
-- 앞 step에서 만든·바꾼 파일: `lab/local-first/pilot.ts`, `harness.config.json`
-- `docs/harness/actions-cost.md`
+- `.github/workflows/check.yml`, `.github/workflows/check-ready.yml`, `.github/workflows/gates.yml`, `.github/workflows/review-trigger.yml`(이벤트와 취소 그룹)
+- `scripts/metrics/actions-cost.ts`, `scripts/metrics/actions-source.ts`, `scripts/ci/local-review.ts`
+- 앞선 구현: 커밋 `82d87ae`의 `lab/local-first/pilot.ts`와 `scripts/test/local-first-pilot.test.ts`(PR #342의 이력에 있다). 아래 3절과 다른 곳은 옮기지 않는다.
 
 ## 작업
 
-이 step의 PR은 결과를 남기는 PR 하나다. 아래 1과 2가 끝난 뒤에 연다.
+### 1. 재기 (`lab/local-first/pilot.ts`)
 
-### 1. 거부 시험 PR 2개 (변수를 넣은 뒤 가장 먼저)
+시험은 두 단계이고 단계마다 재고 확인한다. 거부 시험을 통과하기 전에는 병합된 PR이 없으므로 따로 돌 수 있어야 한다.
 
-- step5가 병합되고 변수 `REVIEW_MODE=local`이 들어간 뒤, 이 시험이 끝날 때까지 이 리포에서 다른 PR을 병합하지 않는다.
-- 증거 없이 초안을 해제한 PR과 열린 P1이 있는 증거를 단 PR을 만든다. 둘 다 자동 병합을 걸지 않고, 내용은 보호 경로가 아닌 문서 한 줄이다(소규모, 위험도 low). 증거 말고 막힐 이유가 없게 한다. 열린 P1은 손으로 지어내지 않는다. 절차서와 분명히 어긋나는 문장 한 줄을 넣어 실제 `pre-review`가 P1을 내게 하고, P1이 나오지 않으면 문장을 바꿔 다시 받는다.
-- 첫 PR에서 초안 생략을 실측한다: 초안 head에 `check`라는 이름의 체크가 없고, 준비 완료로 바꾼 뒤 `check`가 끝나기 전에는 병합이 막힌다.
-- 두 PR의 `check`와 `gates`가 끝나면 아래 두 명령으로 확인하고 PR을 닫는다. 통과해야 2절로 간다.
+- `measure --stage reject --missing <PR> --open <PR> --out <파일>`: 거부 시험 PR 둘을 잰다. 병합된 PR을 요구하지 않는다.
+- `measure --stage merged --prs <PR 3개 이상> --out <파일>`: `local`로 병합한 PR을 잰다.
+- GitHub API를 읽기만 하고, 손으로 적는 값은 받지 않는다. PR마다 병합 여부, 초안일 때 돈 과금 job, head였던 커밋과 그 첫 실행의 때, 검증을 돌리는 일(push, 준비 완료, 다시 열기, 제목·본문·base 수정, 리뷰와 철회)의 때, 실행과 job, 필수 체크마다 상태·출처(App)·설명, 금액을 적는다. 단가와 분 올림은 `actions-cost`와 같은 함수를 쓴다.
+- GitHub이 알려 준 전체 개수보다 적게 읽었거나, 아직 도는 job이 있거나, 병합 커밋에서 돈 main의 실행이 보이지 않으면 파일을 쓰지 않는다.
+- 어느 PR의 것인지 이을 수 없는 과금 job은 따로 적고 금액에 모두 더한다.
 
-  ```bash
-  node lab/local-first/pilot.ts measure --stage reject --missing <PR> --open <PR> --out lab/local-first/pilot-reject.json
-  node lab/local-first/pilot.ts verify --stage reject lab/local-first/pilot-reject.json
-  ```
+### 2. 확인
 
-- 훅이 증거 없는 초안 해제(`gh pr ready`)를 막으면 우회하지 않는다. 두 PR의 초안 해제를 제작자에게 한 번에 요청한다.
-- 하나라도 기대와 다르면 아래 4절로 간다.
+- `verify --stage reject <파일>`: 네트워크 없이 아래를 보고, 하나라도 어긋나거나 빠지면 종료 코드 1이다.
+  - 초안 생략의 실측: 초안일 때 시작한 `check`가 없고, 준비 완료로 바꾼 뒤 그 head의 `check`가 끝나기 전에는 성공한 `check`가 없었다. 초안일 때 돈 과금 job이 0개다.
+  - 증거 없음 PR: 검증 App이 쓴 `review/claude`·`review/codex`·`review-ledger`가 모두 error이고 사유 코드가 모두 `evidence-missing`이다. `evidence-unreadable`이나 `evidence-invalid`면 실패다.
+  - 열린 P1 PR: 검증 App이 쓴 `review-ledger`가 failure이고 사유 코드가 `open-blocking`이다.
+  - 두 PR 모두 병합되지 않았고, `review/*`와 `review-ledger` 밖의 필수 체크는 성공이다.
+- `verify --stage merged <파일>`: 같은 방식으로 아래를 본다.
+  - 서로 다른 PR 3개 이상이 병합됐고, 코드를 바꾼 것과 G1을 거친 것이 하나 이상씩 있다.
+  - 필수 체크가 모두 병합할 때 성공이었고, 로컬 판정으로 승인됐다.
+  - 초안일 때 돈 과금 job이 0개다. 준비된 head마다 `check`와 `gates`의 첫 검증이 한 번씩이고, 재검증은 3절의 규칙으로 일과 맞는다.
+  - PR당 금액의 평균이 $0.07 이하다.
+- 잰 파일의 요약은 믿지 않고 원자료에서 다시 계산해 견준다. 칸이 빠지거나 꼴이 틀리면 거부한다.
 
-### 2. 실제 작업 PR 3개
+### 3. 실행과 그것을 일으킨 일을 잇는 규칙
 
-- 다른 Issue의 실제 작업 PR 3개를 `local`로 병합한다. 시험만을 위한 PR을 만들지 않는다. 적어도 하나는 코드 변경, 하나는 중·대 규모 계획(G1 포함)이다.
+앞선 구현은 잇단 일의 실행을 시각으로 가려내려다 지적이 이어졌다(F9, F11, F13, F14와 그 뒤의 사전 리뷰). 이번에는 가려내지 않는다. 가려야 하는 기록을 받지 않는다.
 
-### 3. 기록과 판단
+- 검증을 돌리는 일은 파일에 든 모든 시험 PR을 통틀어 서로 5분 넘게 떨어져 있어야 한다. 병합한 뒤의 일도 센다. 초안일 때의 일은 아무것도 돌리지 않으므로 세지 않는다. 어긴 파일은 `verify`가 "시험 조건을 지키지 않았다"로 거부하고, 겹친 두 일과 PR 번호를 적는다.
+- 그러면 실행마다 그것을 일으켰을 수 있는 일은 앞선 5분 안의 하나뿐이다. 일마다, 그 이벤트가 돌리는 워크플로의 실행이 5분 안에 정확히 하나 있어야 한다. 없거나 둘 이상이면 거부한다. 일이 없는 실행도 거부한다.
+- 일이 돌리는 워크플로: 준비 완료는 `check-ready`와 `gates`, 준비된 채의 push와 다시 열기는 `check`와 `gates`, 수정은 `gates`, 리뷰와 철회는 `gates`(`workflow_run`)다.
+- PR에 이어진 실행이 다른 시험 PR의 일에 맞으면 거부한다. 이을 수 없는 `gates` 실행은 때가 맞는 리뷰의 것으로 본다. 어느 리뷰에도 맞지 않으면 시험이 아닌 PR의 것이므로 금액에만 넣는다.
+- 취소된 실행을 봐주는 규칙, 취소 그룹의 추정, 여러 일과 여러 실행의 짝 맞추기를 두지 않는다.
+- 병합한 뒤의 일로 돈 실행은 없어도 된다(잰 기간 밖일 수 있다). 있으면 금액에 넣는다.
+- 다시 실행한 것(2차부터)은 일이 필요 없고 금액에 넣는다. 마지막 head의 `check`는 병합할 때의 가장 최근 시도가 성공이어야 한다.
 
-- `pilot.ts measure --stage merged`로 `lab/local-first/pilot-merged.json`을 만들고, `docs/harness/actions-cost.md`의 기록 표에 PR당 금액과 PR당 `check` 횟수를 적는다. 이 리포는 공개라 금액은 비공개였다면 청구됐을 값이다.
-- 수용 기준 1·2·3·6의 결과를 계획에 적는다. `verify --stage merged`가 실패하면 아래 4절로 간다.
-- 이 리포를 `local`로 둘지는 제작자에게 묻는다. 추천안은 `ci`다. 이 리포는 요금이 없고 다른 리포의 하네스가 여기서 나오므로 더 강한 보장을 둔다.
+### 4. 시험 PR에서 지킬 것 (`lab/local-first/README.md`)
 
-### 4. 시험이 실패했을 때 (이 step의 완료가 아니다)
+- 3절의 5분 간격, 시험하는 동안 시험이 아닌 PR에 리뷰를 내지 않는 것, 시험마다 새 브랜치의 새 커밋으로 PR을 여는 것, 제목과 본문을 준비 완료 전에 끝내는 것을 적는다.
+- `verify`가 알 수 없는 것을 적는다: 일이 일어난 지 5분 넘게 지나 생긴 실행, `gates`의 `evaluate`가 아닌 job이 빠진 것, 시험이 아닌 PR의 이을 수 없는 실행이 때마침 맞는 것.
 
-- step6을 완료 처리하지 않는다. 계획을 `blocked`로 두고 무엇이 어긋났는지 진행 로그에 적는다. 잰 파일은 고치지 않고 `lab/local-first/pilot-failed-<단계>.json`으로 남긴다.
-- 변수를 지우는 것만으로 끝내지 않는다. 설정이 `local`이면 증거로 판정하는 길이 그대로 쓰인다. 별도 Issue와 계획(소규모, 위험도 high)의 PR로 설정을 `ci`로 되돌리고 잰 파일을 함께 올린다. 그 PR의 AC는 `grep -n '"reviewMode": "ci"' harness.config.json`과 `check`이고 `pilot.ts verify`는 넣지 않는다. 위험도 높음이라 제작자 승인이 있어야 병합된다.
-- 그 PR이 병합될 때까지 다른 PR을 병합하지 않는다. 병합 뒤 제작자가 변수를 지운다. 되돌리는 PR도 병합되지 않으면 SECURITY.md의 비상 절차를 제작자에게 청한다.
-- 원인을 고친 뒤 다시 시험하려면 고친 계획으로 계획 검증을 다시 받는다.
+### 5. 테스트 (`scripts/test/local-first-pilot.test.ts`)
+
+- 거부 단계: 병합된 PR 없이 통과하는 것. 빈 파일, PR 하나 누락, 모든 필수 체크가 성공한 채 닫힌 PR, 다른 체크만 실패한 PR, 다른 App이 쓴 상태, 사유 코드가 다른 error(`evidence-unreadable`), 준비 직후의 옛 성공을 거부하는 것
+- 병합 단계: 통과하는 것. 빈 파일, PR 2개, 병합되지 않은 PR, 초안에서 돈 job, 금액 초과를 거부하는 것
+- 잇는 규칙: 5분 간격을 어긴 두 일(같은 PR, 다른 PR, 병합 뒤의 일)을 거부하는 것, 간격을 지킨 기록에서 일마다 실행 하나를 빼거나 더하면 거부하는 것, PR과 실행이 적힌 순서를 바꿔도 결과가 같은 것
+- 잰 자료의 칸과 항목을 하나씩 지우면 모두 거부하는 것
+- `lab/local-first/pilot.ts`를 `protectedPaths`에 더하고 `codeowners --write`로 `.github/CODEOWNERS`를 다시 만든다. 테스트가 읽는 파일이라, 이 파일만 바꿔도 `check`가 `test`를 건너뛰지 않게 한다.
 
 ## Acceptance Criteria
 
 ```bash
-node lab/local-first/pilot.ts verify --stage reject lab/local-first/pilot-reject.json
-node lab/local-first/pilot.ts verify --stage merged lab/local-first/pilot-merged.json
-grep -n 'ADR-0010' docs/harness/actions-cost.md
+node --test scripts/test/local-first-pilot.test.ts
+node --test scripts/test/check-skip.test.ts
+grep -n 'lab/local-first/pilot.ts' harness.config.json
+grep -n '5분' lab/local-first/README.md
 node scripts/harness.ts check
 ```
 
 ## 금지사항
 
-- 잰 파일을 손으로 고치거나 `verify`의 기준을 이 step에서 바꾸지 마라. 이유: 수용 기준 6을 재는 유일한 근거다.
-- 시험이 끝나기 전에 다른 리포로 옮기지 마라. 이유: 검사 없이 병합되는 틈이 있으면 그 리포의 main에 들어간다.
+- 잇단 일의 실행을 시각으로 가려내는 규칙을 더하지 마라. 이유: 시간 배치마다 반례가 나와 같은 파일에서 수정 요청이 다섯 번 이어졌다. 가릴 수 없는 기록은 거부하고 시험을 다시 한다.
+- 변수 `REVIEW_MODE`를 이 step이 병합되기 전에 넣도록 요청하지 마라. 이유: 재지 못하는 시험을 시작하게 된다.

@@ -40,9 +40,10 @@ claimed_at: 2026-12-28T16:21:39+09:00 # new-task가 채운다
 - `scripts/commands/**`, `scripts/runner/**`
 - `scripts/ci/**`, `scripts/gates/**`, `scripts/lib/approval.ts`
 - `scripts/test/**`, `scripts/selftest/scenarios/**`
-- `.github/workflows/check.yml`, `.github/workflows/gates.yml`, `.github/workflows/judge-claude.yml`, `.github/workflows/judge-codex.yml`, `.github/workflows/review-trigger.yml`
+- `.github/workflows/check.yml`, `.github/workflows/gates.yml`, `.github/workflows/judge-claude.yml`, `.github/workflows/judge-codex.yml`, `.github/workflows/review-trigger.yml`, `.github/workflows/check-ready.yml`
 - `lab/local-first/**`, `lab/actions-cost/**`
-- `docs/harness/**`, `docs/SECURITY.md`, `AGENTS.md`
+- `docs/harness/**`, `docs/SECURITY.md`, `docs/QUALITY_SCORE.md`, `docs/exec-plans/tech-debt-tracker.md`, `AGENTS.md`, `CLAUDE.md`
+- `.github/CODEOWNERS`, `scripts/adopt/**`, `scripts/metrics/**`
 - 읽기만: `scripts/cross-review/**`, `docs/core-beliefs.md`
 
 ## step 목록
@@ -52,8 +53,11 @@ claimed_at: 2026-12-28T16:21:39+09:00 # new-task가 채운다
 - step2 local-evidence: 로컬 원장과 증거, `gates`의 증거 검사, 설정 `ci.reviewMode`
 - step3 ready-once: `pr-ready`가 증거와 `check`를 확인하고 올린다. 증거를 손으로 쓰는 길을 훅으로 막는다
 - step4 ci-once: 초안 생략, main의 같은 트리 생략, 자체 테스트 범위, 워크플로 패치
-- step5 rollout: 절차서·설계서 갱신, 시험을 재는 스크립트, 이 리포의 설정을 `local`로 바꾼다
-- step6 pilot: `local`로 병합한 PR 3개와 거부 시험을 재서 남기고, 이 리포의 방식을 정한다
+- step5 rollout: 절차서·설계서 갱신, 준비 완료 때의 `check`를 `check-ready.yml`로 나누기, 이 리포의 설정을 `local`로 바꾼다
+- step6 pilot-script: 시험을 재는 스크립트
+- step7 pilot: `local`로 병합한 PR 3개와 거부 시험을 재서 남기고, 이 리포의 방식을 정한다
+
+2026-12-31까지의 기록과 완료된 step 파일에 나오는 "step6"은 지금의 step7(시험)이고, step5의 "시험을 재는 스크립트"는 지금의 step6이다(2027-01-02 계획 수정).
 
 ## 진행 로그
 
@@ -124,6 +128,7 @@ claimed_at: 2026-12-28T16:21:39+09:00 # new-task가 채운다
 - 2026-12-31 step4 CI 1라운드(PR #341, head `baa2f2a`): Claude는 지적 없이 승인했고 Codex는 수정 요청(P1 1건 F1: 준비 완료로 바꿀 때의 실행 기록이 없다)을 냈다. 코드 지적은 없다. 아래 실측으로 채웠다.
 - 2026-12-31 step4 실측(PR #341, head `baa2f2a`, 변수 `REVIEW_MODE` 없음, 시각은 UTC): 끝난 `check` 실행 52950930311을 다시 돌려(시도 2, job 시작 11:04:47) 진행 중일 때 `pr-ready`로 준비 완료로 바꿨다(11:04:54). ① `ready_for_review`가 만든 `check` 실행 52953153230은 `check` job을 건너뛰어 결론이 `skipped`다. ② 진행 중이던 52950930311은 취소되지 않았다: 건너뛴 실행이 끝난 뒤에도 11:06:37까지 `in_progress`였다. ③ 건너뛴 실행의 완료가 만든 판정 실행(`judge-claude` 52953160953, `judge-codex` 52953160739)은 모두 `skipped`라 판정이 다시 돌지 않았다. ④ 건너뛴 job은 `check`라는 이름으로 남지 않았다. `name`의 식이 풀리지 않은 채 그대로 이름이 됐다(지시서가 예상한 경우다). 확인한 뒤 `pr-ready --undo`로 초안으로 되돌리고, 같은 head의 판정이 한 번 더 돌지 않게 52950930311을 직접 취소했다(11:07:30). 이 취소가 만든 판정 실행(`judge-claude` 52953527922, `judge-codex` 52953527872)도 `skipped`다.
 - 2026-12-31 step4 실측에서 확인하지 못한 것: 진행 중인 판정이 취소되지 않는 것. `workflow_run`은 main의 워크플로로 돌아 이 PR의 판정은 옛 정의를 쓴다. 옛 `judge-claude`는 브랜치 하나에 그룹 하나이고 `cancel-in-progress: true`라, 판정 중에 준비 완료로 바꾸면 취소된다. 그래서 이 PR은 판정이 모두 끝난 뒤에 준비 완료로 바꾼다. 새 정의의 동작은 step5의 PR에서 본다(발견 사항).
+- 2027-01-02 계획 수정(B): step5에서 시험을 재는 스크립트를 떼어 새 step6(pilot-script)으로 옮기고, 시험은 step7로 미뤘다. PR #342의 CI 판정에서 `pilot.ts`의 지적이 이어졌고, 고친 뒤의 사전 리뷰 3회차(커밋 `82d87ae`, push하지 않음)에서도 Codex가 같은 파일에 새 P1 2건을 냈다(Claude는 승인). step5의 "작업"이 바뀌므로 계획만 담은 이 PR로 먼저 병합한다. PR #342는 그동안 초안으로 두고 커밋을 올리지 않는다.
 
 ## 의사결정 로그
 
@@ -175,6 +180,7 @@ claimed_at: 2026-12-28T16:21:39+09:00 # new-task가 채운다
 - 결정(step4): 판정 단계는 모델이나 추론 강도가 비면 실패한다 / 이유: 비운 채 돌리면 CLI의 기본 모델이 판정해 결정 7을 어긴다
 - 결정(step4, 제작자 2026-12-30): `top`의 Codex 리뷰를 `gpt-6.3-astra` high에서 `gpt-6.2-sol` xhigh로 바꾼다 / 이유: 제작자가 처음부터 같은 등급으로 둔 두 모델이고, 공식 표의 토큰 단가가 4분의 1이다. 저가 구독의 한도로 반복 리뷰를 이어 가려는 것이다 / 버린 대안: Codex를 빼고 Claude만 쓰기(이 step의 세 라운드에서 Claude는 모두 승인했고 차단 지적은 모두 Codex가 냈다)
 - 결정(step4): `claude-scan`의 `--model`은 필수다. SECURITY.md의 "한쪽만 있어도 기존 동작이 되게"를 따르지 않는다 / 이유: 값이 없을 때 넘어가면 모델을 견주지 못한 판정이 승인으로 기록된다. 워크플로와 스크립트는 같은 main 커밋의 것이 돌아 병합 직후에는 어긋나지 않는다 / 버린 대안: 값이 없으면 견주지 않기
+- 2027-01-02 결정: 마지막 CI 판정을 쓰지 않고 바로 B로 간다 / 이유: 제작자가 대화로 정했다. 앞선 Issue #333의 댓글은 "한 번 더 판정받고 또 막히면 B"였으나, 사전 리뷰에서 같은 파일의 차단 지적이 또 나왔다. 새 step6은 실행을 시각으로 가려내지 않고, 시험 PR의 일을 서로 5분 넘게 띄우지 않은 기록을 거부한다
 
 ## 발견 사항
 
@@ -208,7 +214,7 @@ claimed_at: 2026-12-28T16:21:39+09:00 # new-task가 채운다
 ## 검증 방법과 결과
 
 - step마다 AC 명령과 `node scripts/harness.ts check`
-- 수용 기준 1·2·6과, 3 가운데 "증거 없음"과 "열린 P0·P1"은 step6에서 실제 PR로 확인한다. 3의 나머지 둘("다른 변경의 증거", "낮은 등급의 모델")은 step2의 `local-review.test.ts`로 확인한다. 잰 값은 `lab/local-first/pilot-reject.json`과 `lab/local-first/pilot-merged.json`에 두고 실행 번호와 요약을 여기에 적는다.
+- 수용 기준 1·2·6과, 3 가운데 "증거 없음"과 "열린 P0·P1"은 step7에서 실제 PR로 확인한다. 3의 나머지 둘("다른 변경의 증거", "낮은 등급의 모델")은 step2의 `local-review.test.ts`로 확인한다. 잰 값은 `lab/local-first/pilot-reject.json`과 `lab/local-first/pilot-merged.json`에 두고 실행 번호와 요약을 여기에 적는다.
 
 ## 다음 할 일
 
