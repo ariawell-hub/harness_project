@@ -15,6 +15,10 @@
 - 설계서: E3, R12의 보장 수준, 10.1절의 "병합 판단에는 CI 검증 결과만 쓴다", 10.3절의 필수 체크 표, 10.4절의 경계 표를 두 방식으로 나눠 적는다. ADR-0010을 가리킨다.
 - SECURITY.md: 제작자 작업(변수 `REVIEW_MODE`, 리뷰 전용 Codex 폴더, 지출 한도)과 되돌리는 법. `local` 경로가 고장 나 되돌리는 PR도 병합되지 않을 때의 비상 절차도 적는다: 제작자가 변수를 지우고, 필수 체크 규칙을 잠시 끄고, 설정을 `ci`로 되돌리는 PR을 직접 병합한 뒤 규칙을 다시 켠다. 봇은 하지 않는다(R20).
 - AGENTS.md: 작업 루프의 바뀐 한두 줄
+- plan.md의 발견 사항 가운데 처리가 step5로 적힌 것을 모두 한다.
+  - 설계서: 10.2절에 로컬 원장의 `evidenceHash`와 라운드 `id`, 12.4절의 시나리오 표에 `r12-evidence`, 자체 테스트의 범위(12.4절), main의 같은 트리 생략(10.3절), 러너 스위치를 쓰는 job의 수(10.4절), 건너뛴 `check`의 실제 이름
+  - 절차서: `local`의 계획 검증 순서, `--undo` 뒤 옛 실행을 취소하고 push하는 것, Codex는 Claude가 승인한 뒤에 부르는 것
+  - 준비 완료로 바꿔도 진행 중인 판정이 취소되지 않는지의 실측은, `check.yml`이 준비 완료를 받지 않게 된 뒤에도 필요한지 보고 필요 없으면 그 까닭을 발견 사항의 처리에 적는다.
 
 ### 2. 준비 완료 때의 `check` (`.github/workflows/check-ready.yml`)
 
@@ -28,7 +32,10 @@
 ### 3. 새 리포의 기본값과 전환 안내
 
 - 이 리포의 `harness.config.json`은 이 step에서 `local`로 바꾸지 않는다. 설정 전환은 step6의 마지막 작업이다. 설정이 `local`이면 변수가 없어도 CI 판정 대신 증거로 판정하므로, 먼저 바꾸면 step6의 PR이 거부 시험을 거치지 않은 방식으로 병합된다.
-- `adopt`와 `init`은 템플릿 리포의 `ci.reviewMode`를 새 리포로 옮기지 않는다. 템플릿이 `local`인 입력으로 두 명령을 각각 돌려, 새 리포의 유효한 방식이 `ci`이고 `ci`의 다른 값은 그대로인 것을 `adopt-config.test.ts`와 `init.test.ts`가 본다.
+- `adopt`와 `init`은 템플릿 리포의 `ci.reviewMode`를 새 리포로 옮기지 않는다.
+  - `adopt`: 늘 새 리포이므로 옮기지 않는다.
+  - `init`: `--owner`를 주면 새 리포를 만드는 것이다(README의 절차). `reviewMode`를 지워 기본값 `ci`로 시작하고 그 사실을 출력한다. `--owner`가 없으면 운영 중인 리포에 프로파일을 다시 적용하는 것이므로 값을 그대로 둔다. 남은 값이 `local`이면 새 리포에서는 `--owner`를 주라고 알린다. 운영 중인 리포의 설정만 `ci`로 바뀌고 변수가 `local`로 남으면 판정이 돌지 않아 병합이 모두 막힌다.
+  - `adopt-config.test.ts`와 `init.test.ts`가 보는 것: 템플릿이 `local`일 때 `adopt`와 `init --owner`의 결과가 `ci`이고 `ci`의 다른 값은 그대로다. `local`인 리포에서 `--owner` 없이 `init`을 돌리면 `local`이 남고 안내가 나온다.
 - 변수 `REVIEW_MODE=local`을 넣는 때를 `lab/local-first/README.md`와 SECURITY.md에서 "step6이 병합된 뒤"로 맞춘다. 시험을 재는 스크립트와 설정이 main에 있는 것이 먼저다.
 - 문서에 이 리포가 이미 `local`이라고 적지 않는다.
 

@@ -36,6 +36,8 @@
 - 수용 기준 1·2·3·6의 결과를 계획에 적는다. `verify --stage merged`가 1로 끝나면 아래 4절로 간다.
 - `verify --stage merged`가 2로 끝나면 시험의 실패가 아니다. 조건을 어긴 PR을 빼고 다른 실제 작업 PR을 더 병합해 다시 잰다. 뺀 PR의 번호, 까닭, 그 PR의 금액을 진행 로그에 남긴다. 금액이 높은 PR을 골라 빼는 일이 없게 한다.
 - 이 리포를 `local`로 둘지는 제작자에게 묻는다. 추천안은 `ci`다. 이 리포는 요금이 없고 다른 리포의 하네스가 여기서 나오므로 더 강한 보장을 둔다.
+  - 고른 방식을 plan.md의 의사결정 로그에 `시험 뒤의 판정 방식: ci` 또는 `시험 뒤의 판정 방식: local`로 적는다. 이 PR의 설정이 그 값과 같아야 한다(AC).
+  - `ci`를 고르면 이 step의 PR에서 설정을 `ci`로 바꾼다. 이 PR은 main의 설정(`local`)으로 판정받는다. 병합된 직후 제작자가 변수 `REVIEW_MODE`를 지우고, 지울 때까지 다른 PR을 병합하지 않는다. 변수가 남으면 판정 워크플로가 돌지 않아 병합이 막힌다(통과로 새지는 않는다).
 - 두 단계 모두 `measure`가 2로 끝나면 10분 간격으로 여섯 번까지 다시 잰다. 그래도 같은 까닭이면 실패로 보고 아래 4절로 간다. 이때 남길 파일은 진단 파일(`.incomplete.json`)이다.
 
 ### 4. 시험이 실패했을 때 (이 step의 완료가 아니다)
@@ -50,6 +52,7 @@
 ```bash
 node lab/local-first/pilot.ts verify --stage reject lab/local-first/pilot-reject.json
 node lab/local-first/pilot.ts verify --stage merged lab/local-first/pilot-merged.json --doc lab/local-first/README.md
+MODE=$(node -p "require('./harness.config.json').ci.reviewMode || 'ci'") && grep -n "시험 뒤의 판정 방식: $MODE" docs/exec-plans/active/20261228-local-first-review/plan.md
 node scripts/harness.ts check
 ```
 
