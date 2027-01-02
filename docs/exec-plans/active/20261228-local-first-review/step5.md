@@ -41,7 +41,7 @@
   - 이 리포의 설정을 복사해 `init`을 부르는 테스트(`init.test.ts`, `profile-web.test.ts`, `profile-web-db.test.ts`)는 복사한 설정의 방식을 `ci`로 고정한다. 나중에 설정을 `local`로 바꿔도 깨지지 않게 한다. `lab/pilot-prep/README.md`와 `profiles/web/README.md`의 `init` 명령에는 `--review-mode ci`를 적는다. 그 밖의 안내는 `init`의 거부 문구가 고칠 법을 알리므로 둔다.
 - 켜는 순서를 `lab/local-first/README.md`, SECURITY.md, ADR-0010에 똑같이 적는다: 설정 `ci.reviewMode`를 `local`로 바꾼 PR이 main에 병합된 것을 확인한 뒤에 변수 `REVIEW_MODE=local`을 넣는다. 거꾸로 하면 판정 워크플로는 돌지 않고 `gates`는 로컬 증거를 보지 않아, 필수 리뷰 상태가 생기지 않고 설정을 바꾸는 PR까지 모든 병합이 막힌다(step2 4절의 표).
 - 끄는 순서는 켜는 순서의 반대다. 같은 세 문서에 똑같이 적는다: 제작자가 변수 `REVIEW_MODE`를 먼저 지우고, 그 뒤에 설정을 `ci`로 되돌리는 PR을 새로 열어 로컬 증거로 병합한다. 설정을 먼저 되돌리면 변수를 지울 때까지 새 head에 필수 리뷰 상태가 생기지 않고, 건너뛴 판정은 변수를 지워도 다시 돌지 않는다.
-- 방식을 바꿀 때 열려 있는 PR의 처리와 `local` 경로가 고장 났을 때의 비상 복구는 이 step에서 정하지 않는다. Issue #345가 이 리포의 설정을 바꾸기 전에 정한다. SECURITY.md에 그렇게 적고, 절차를 지어내 적지 않는다.
+- 방식을 바꿀 때 열려 있는 PR의 처리와 `local` 경로가 고장 났을 때의 비상 복구는 이 step에서 정하지 않는다. Issue #345가 이 리포의 설정을 바꾸기 전에 정한다. SECURITY.md의 "로컬 판정 방식의 변수"와 ADR-0010의 "되돌리는 법"에 `열린 PR의 처리와 비상 복구는 Issue #345가 정한다`를 그대로 한 줄 안에 적고, 절차를 지어내 적지 않는다.
 - 변수에 따른 이벤트를 `scripts/test/ci.test.ts`가 본다: 변수가 없을 때 초안의 `opened`·`synchronize`에는 이름이 `check`인 job이 돌고 `ready_for_review`에는 두 워크플로 모두 돌지 않는다. 변수가 `local`일 때 초안의 `opened`에는 돌지 않고 `ready_for_review`에는 `check-ready`만 돈다.
 - 지금 어긋나게 적힌 안내를 고친다.
   - 끄는 순서가 거꾸로인 곳: ADR-0010의 "되돌리는 법"(설정을 먼저 되돌린다), PR #342 브랜치의 SECURITY.md "로컬 판정 방식의 변수"의 끄는 순서.
@@ -52,7 +52,7 @@
   - 예외는 하나다: Issue #345가 전환과 비상 복구의 절차를 정한 뒤, 그 시험을 위해 이 리포를 위 순서로 바꾸는 것. 이것도 네 문서에 함께 적는다. 다른 리포에는 예외가 없다.
   - 시험 결과나 금액의 실측이 있는 것처럼 적지 않는다.
 - ADR-0010의 상태 줄에서 "구현 전이다"를 고친다: 구현됐고, 테스트로만 확인했다.
-- 네 문서를 읽고, 시험 전 금지와 그 예외가 있는지, 켜고 끄는 순서가 세 문서에서 같은지, 어긋나는 안내(지금 켜도 된다, 시험했다, 순서가 다르다)가 없는지 확인해 문서마다 본 줄 번호를 진행 로그에 적는다. 글의 뜻은 명령으로 볼 수 없기 때문이다.
+- 네 문서를 읽고, 시험 전 금지와 그 예외가 있는지, 켜고 끄는 순서가 세 문서에서 같은지, 어긋나는 안내(지금 켜도 된다, 시험했다, 순서가 다르다)가 없는지 확인한다. ADR-0010의 "되돌리는 법"과 SECURITY.md의 "로컬 판정 방식의 변수"는 절 전체를 읽어, 표현이 달라도 필수 체크를 끄거나 보호 규칙을 푸는 안내가 없고 복구 안내가 Issue #345를 가리키는지도 본다. 문서마다 본 줄 번호를 진행 로그에 적는다. 글의 뜻은 명령으로 볼 수 없기 때문이다.
 - 문서에 이 리포가 이미 `local`이라고 적지 않는다.
 
 ### 4. PR #342를 이어 가는 법
@@ -71,7 +71,10 @@ grep -n '실제 PR로 시험하지 않았으므로 Issue #345의 시험이 끝�
 grep -n '실제 PR로 시험하지 않았으므로 Issue #345의 시험이 끝나기 전에는 켜지 않는다' docs/SECURITY.md
 grep -n '실제 PR로 시험하지 않았으므로 Issue #345의 시험이 끝나기 전에는 켜지 않는다' lab/local-first/README.md
 grep -n '실제 PR로 시험하지 않았으므로 Issue #345의 시험이 끝나기 전에는 켜지 않는다' docs/decisions/ADR-0010-local-first-review.md
+grep -n '열린 PR의 처리와 비상 복구는 Issue #345가 정한다' docs/SECURITY.md
+grep -n '열린 PR의 처리와 비상 복구는 Issue #345가 정한다' docs/decisions/ADR-0010-local-first-review.md
 ! grep -n '필수 체크 규칙을 잠시 끄' docs/decisions/ADR-0010-local-first-review.md
+! grep -nE '(Require status checks.*|필수 체크.*)잠시 끄|Require status checks.*잠시 끈다' docs/SECURITY.md
 test -e .github/workflows/check-ready.yml
 test ! -e lab/local-first/pilot.ts
 node -e "import('./scripts/lib/config.ts').then((m) => { if (m.loadConfig('.').ci.reviewMode !== 'ci') throw new Error('reviewMode가 ci가 아니다'); })"
