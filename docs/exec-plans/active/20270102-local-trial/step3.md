@@ -13,7 +13,9 @@
 ### 1. 표본
 
 - 거부 시험을 통과한 뒤에 열어 `local`로 병합한 실제 작업 PR의 처음 3개다(Issue #339와 #343의 PR). 이 계획의 step PR은 세지 않는다. 비용을 본 뒤에 표본을 바꾸지 않는다.
-- 적어도 하나는 코드를 바꾸고, 적어도 하나는 계획 검증(G1)을 거친다. 처음 3개가 이것을 채우지 못하면 채울 때까지 표본을 더하고, 더한 것까지 모두 평균에 넣는다.
+- 적어도 하나는 코드를 바꾸고, 적어도 하나는 계획 검증(G1)을 거친다. 처음 3개가 이것을 채우지 못하면 채울 때까지 표본을 더하고, 더한 것까지 모두 평균에 넣는다. 두 Issue의 PR로 모자라면 그 뒤에 연 다른 Issue의 실제 작업 PR을 연 순서대로 넣는다.
+- 표본으로 들어갈 PR은 열 때 진행 로그에 번호를 적는다. 병합되지 못한 PR도 적은 것을 지우지 않는다.
+- 아래면 표본을 더 기다리지 않고 그때까지의 자료로 `미달`로 끝낸다: 필요한 증거와 승인을 모두 갖춘 PR이 `local` 방식 때문에 24시간 안에 병합되지 않는다(head와 막은 체크를 기록한다). 거부 시험을 통과한 날부터 30일 안에 표본 3개를 채우지 못한다.
 
 ### 2. 재는 것
 
@@ -27,9 +29,9 @@
 ### 3. 결정과 마무리
 
 - 결과를 "시험 결과"에 적고 제작자에게 통과 여부와 시험 뒤의 방식을 한 번에 묻는다. 답을 README에 `병합 시험: 통과`(또는 `미달`)와 `시험 뒤의 방식: ci`(또는 `local`)로 적는다.
-- 아래 가운데 하나라도 있으면 `미달`이고, 방식은 `ci`다: 초안일 때 돈 job이 있다, PR당 금액이 70밀리달러를 넘는다, 표본의 병합 뒤 main의 `check`가 실패했다, 로컬 증거가 아닌 것으로 병합됐다.
+- 아래 가운데 하나라도 있으면 `미달`이고, 방식은 `ci`다: 초안일 때 돈 job이 있다, PR당 금액이 70밀리달러를 넘는다, 표본의 병합 뒤 main의 `check`가 실패했다, 로컬 증거가 아닌 것으로 병합됐다, 위 1의 기한 안에 표본을 채우지 못했다.
 - 방식이 `ci`면 SECURITY.md의 끄는 순서대로 제작자가 변수를 먼저 지운 뒤 이 step의 초안 PR을 열고, 그 PR에서 설정을 `ci`로 바꾼다. 방식이 `local`이면 설정과 변수를 그대로 둔다.
-- 변수는 봇이 읽지 못하므로(L1 훅) 이 step의 초안 PR에서 `check`의 동작으로 확인한다: 초안인데 `check`가 돌면 변수가 없는 것이고, 건너뛰면 `local`이다. 정한 방식과 맞는 것을 확인한 뒤에 병합하고, 그 실행의 주소를 README에 `변수 확인: <주소>`로 적는다. 병합한 뒤 main의 설정이 정한 방식인지 보고 Issue에 적는다.
+- 변수는 제작자가 설정 화면에서 확인해 답한다: `ci`면 `REVIEW_MODE`가 목록에 없고, `local`이면 값이 `local`이다. 답을 README에 `변수 확인: 없음`이나 `변수 확인: local`로 적고 날짜를 덧붙인다. 이 step의 초안 PR에서 `check`가 도는지(`ci`), 건너뛰는지(`local`)도 보아 그 실행의 주소를 함께 적는다. 둘이 맞을 때만 병합한다. 병합한 뒤 main의 설정이 정한 방식인지 보고 Issue에 적는다.
 - `docs/SECURITY.md`, `docs/harness/workflow.md`, `docs/harness/design.md`, ADR-0010, `lab/local-first/README.md`의 "끝나기 전에는 켜지 않는다"와 ADR-0010의 상태 줄을 시험 결과로 바꾼다. ADR-0010의 "예상 금액"에 잰 값을 더한다.
 - 변경 조각 `docs/harness/changes/20270102-local-trial-s3.md`를 더한다.
 
@@ -40,18 +42,26 @@ grep -nE '^병합 시험: (통과|미달|하지 않음)' lab/local-first/README.
 MODE=$(node -p "require('./harness.config.json').ci.reviewMode || 'ci'") && grep -n "^시험 뒤의 방식: $MODE" lab/local-first/README.md
 # 통과가 아니면 방식은 ci다
 grep -q '^병합 시험: 통과' lab/local-first/README.md || grep -q '^시험 뒤의 방식: ci' lab/local-first/README.md
-grep -nE '^변수 확인: https://' lab/local-first/README.md
-# 통과면 표본이 3개 이상이고, 초안 job이 모두 0이고, 평균이 70밀리달러 이하이며, 보존 기록이 읽힌다
-if grep -q '^병합 시험: 통과' lab/local-first/README.md; then
-  N=$(grep -cE '^표본 PR #[0-9]+: 초안 job 0, [0-9]+밀리달러' lab/local-first/README.md)
-  test "$N" -ge 3 && test "$N" -eq "$(grep -cE '^표본 PR #' lab/local-first/README.md)"
-  grep -E '^PR당 금액: [0-9]+ ÷ [0-9]+' lab/local-first/README.md | awk -v n="$N" '{ ok = ($5 == n && $3 <= 70 * n) } END { exit !ok }'
-  node scripts/harness.ts actions-cost --from lab/local-first/trial-cost.jsonl
-fi
+# 변수의 값이 방식과 맞는다
+grep -q '^시험 뒤의 방식: local' lab/local-first/README.md || grep -n '^변수 확인: 없음' lab/local-first/README.md
+grep -q '^시험 뒤의 방식: ci' lab/local-first/README.md || grep -n '^변수 확인: local' lab/local-first/README.md
+# 통과면 서로 다른 표본이 3개 이상이고 모두 초안 job이 0이다
+! grep -q '^병합 시험: 통과' lab/local-first/README.md || test "$(grep -oE '^표본 PR #[0-9]+: 초안 job 0,' lab/local-first/README.md | sort -u | wc -l)" -ge 3
+! grep -q '^병합 시험: 통과' lab/local-first/README.md || ! grep -E '^표본 PR #' lab/local-first/README.md | grep -v ': 초안 job 0,'
+# 통과면 평균이 70밀리달러 이하고 보존 기록이 읽힌다
+! grep -q '^병합 시험: 통과' lab/local-first/README.md || grep -E '^PR당 금액: [0-9]+ ÷ [0-9]+' lab/local-first/README.md | awk '{ ok = ($5 >= 3 && $3 <= 70 * $5) } END { exit !ok }'
+! grep -q '^병합 시험: 통과' lab/local-first/README.md || node scripts/harness.ts actions-cost --from lab/local-first/trial-cost.jsonl
 ! grep -rn '끝나기 전에는 켜지 않는다' docs/SECURITY.md docs/harness/workflow.md docs/harness/design.md docs/decisions/ADR-0010-local-first-review.md lab/local-first/README.md
 test -f docs/harness/changes/20270102-local-trial-s3.md
 node scripts/harness.ts check
 ```
+
+명령으로 가릴 수 없는 것은 아래를 사람이 확인한다. 세션이 항목마다 근거(문서의 줄이나 실행의 주소)를 PR 본문에 적고, 제작자가 승인할 때 본다. 하나라도 어긋나면 이 step은 완료가 아니다.
+
+- README의 표본과 실행 목록이 GitHub의 기록과 같다: PR, 실행 번호와 시도, 초안이었는지, 로컬 증거로 병합됐는지.
+- 금액의 합을 보존 기록에서 다시 계산한 값이 README의 값과 같다. 계산에 쓴 한 줄 명령과 출력을 PR 본문에 적는다.
+- `PR당 금액`의 표본 수가 표본 줄의 수와 같다.
+- 제작자의 답이 README에 적은 것과 같다.
 
 ## 금지사항
 
