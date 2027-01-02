@@ -16,15 +16,18 @@
 
 - step2의 PR이 병합된 뒤에 열어 `local`로 병합한 실제 작업 PR 가운데 병합된 시각이 이른 처음 3개다(Issue #339와 #343의 PR. 모자라면 다른 Issue의 실제 작업 PR을 넣는다). 이 계획의 PR은 세지 않는다.
 - 표본이 될 PR을 열 때마다 번호를 Issue #345의 댓글로 적는다. 병합되지 못한 PR도 지우지 않는다.
-- **시험은 아래 가운데 먼저 온 때에 끝난다.** 끝나면 바로 3으로 간다.
-  - 표본 3개가 병합되고 그 병합 커밋의 main `check`가 끝났다.
+- **시험은 아래 가운데 먼저 온 때에 끝난다.** 끝낸 조건과 시각을 README에 `시험 끝:`으로 시작하는 줄로 적고 바로 3으로 간다.
+  - 표본 3개가 병합되고 그 병합 커밋의 main `check`가 끝났다. 아래 두 기한보다 먼저 왔을 때만 `통과`가 될 수 있다.
   - 필요한 증거와 승인을 모두 갖춘 PR이 `local` 방식 때문에 24시간 안에 병합되지 않는다. head와 막은 체크를 기록한다. `미달`이다.
   - 거부 시험을 통과한 날부터 30일이 지났다. `미달`이다.
 
 ### 2. 재는 것
 
 - PR마다 적는다: head의 수, 초안 해제의 수, 병합할 때의 필수 체크와 설명(`pr-state`의 출력. `review/*`와 `review-ledger`가 로컬 증거로 쓰였는지), 병합 커밋의 main `check` 결과, 되돌리기 PR의 유무. README에는 표본마다 `표본 PR #<번호>`로 시작하는 줄 하나를 둔다.
-- **금액은 참고값이다. 통과의 기준이 아니다.** 시험이 끝난 뒤 `node scripts/harness.ts actions-cost --since <첫 표본 PR을 연 날> --until <시험이 끝난 날> --save lab/local-first/trial-cost.jsonl`을 돌리고(날짜는 UTC), README에 `참고 금액:`으로 시작하는 줄로 적는다: 표본 PR마다의 금액, 기간 전체의 금액, ADR-0010의 기준 $0.07과 예상값. 같은 날에 이 계획의 PR이 섞일 수 있고, 기간 전에 생긴 실행을 다시 돌린 것은 빠질 수 있다는 한계를 함께 적는다.
+- **금액은 참고값이다. 통과의 기준이 아니다.** 시험이 끝난 뒤 `node scripts/harness.ts actions-cost --since <표본 PR들을 연 날 가운데 가장 이른 날> --until <시험이 끝난 날> --save lab/local-first/trial-cost.jsonl`을 돌리고(날짜는 UTC), README에 `참고 금액:`으로 시작하는 줄로 적는다: 표본 PR마다의 금액, 기간 전체의 금액, 요약 표의 "PR 하나당 금액(PR 밖 포함)", ADR-0010의 기준 $0.07과 예상값. $0.07과는 "PR 하나당 금액(PR 밖 포함)"을 견준다. 아래 한계를 함께 적는다.
+  - 같은 날의 이 계획의 PR이 섞일 수 있고, 기간 전에 생긴 실행을 다시 돌린 것은 빠질 수 있다.
+  - 실패한 job만 다시 실행한 PR은 금액이 많게 나온다. PR별 금액에는 병합 뒤 main의 실행이 없고 센트로 반올림돼 있다.
+- 명령이 세 번 이어서 실패하면 금액 없이 진행한다. README에 `참고 금액: 재지 못함`과 조회 기간, 오류를 적는다. 금액을 재지 못한 것은 `미달`의 까닭이 아니고, `ci`로 되돌리는 일을 막지 않는다.
 
 ### 3. 결정과 마무리
 
@@ -39,14 +42,15 @@
 
 ```bash
 grep -nE '^병합 시험: (통과|미달|하지 않음)' lab/local-first/README.md
+grep -q '^병합 시험: 하지 않음' lab/local-first/README.md || grep -n '^시험 끝:' lab/local-first/README.md
 # 이 리포의 설정과 변수를 되돌렸다
 test "$(node -p "require('./harness.config.json').ci.reviewMode || 'ci'")" = ci
 grep -n '^변수 확인: 없음' lab/local-first/README.md
 # 통과면 서로 다른 표본이 정확히 3개다
 ! grep -q '^병합 시험: 통과' lab/local-first/README.md || test "$(grep -oE '^표본 PR #[0-9]+' lab/local-first/README.md | sort -u | wc -l)" -eq 3
-# 표본이 있으면 참고 금액을 적었고 보존 기록이 읽힌다
+# 표본이 있으면 참고 금액을 적었고, 재지 못한 것이 아니면 보존 기록이 읽힌다
 ! grep -q '^표본 PR #' lab/local-first/README.md || grep -n '^참고 금액:' lab/local-first/README.md
-! grep -q '^표본 PR #' lab/local-first/README.md || node scripts/harness.ts actions-cost --from lab/local-first/trial-cost.jsonl
+! grep -q '^표본 PR #' lab/local-first/README.md || grep -q '^참고 금액: 재지 못함' lab/local-first/README.md || node scripts/harness.ts actions-cost --from lab/local-first/trial-cost.jsonl
 ! grep -rnE '끝나기 전에는 켜지 않는다|다른 리포에는 예외가 없다' docs/SECURITY.md docs/harness/workflow.md docs/harness/design.md docs/decisions/ADR-0010-local-first-review.md lab/local-first/README.md
 test -f docs/harness/changes/20270102-local-trial-s3.md
 node scripts/harness.ts check
@@ -54,7 +58,7 @@ node scripts/harness.ts check
 
 명령으로 가릴 수 없는 것은 아래를 사람이 확인한다. 세션이 항목마다 근거(문서의 줄이나 실행의 주소)를 PR 본문에 적고, 제작자가 승인할 때 본다. 하나라도 어긋나면 이 step은 완료가 아니다.
 
-- `통과`면: 표본 3개가 Issue #345의 댓글에 적은 PR 가운데 병합된 시각이 이른 처음 3개이고, 모두 로컬 증거로 병합됐고, 병합 커밋의 main `check`가 성공했다.
+- `통과`면: 표본 3개가 Issue #345의 댓글에 적은 PR 가운데 병합된 시각이 이른 처음 3개이고, 모두 로컬 증거로 병합됐고, 병합 커밋의 main `check`가 성공했다. 그 세 `check`가 끝난 시각이 24시간 지연이나 30일 기한보다 앞선다(`시험 끝:` 줄과 GitHub의 시각을 견준다).
 - `미달`이나 `하지 않음`이면: 얻은 자료와 얻지 못한 자료의 까닭이 README에 있다.
 - 모든 결과에서: 이 PR의 설정이 `ci`이고, 제작자가 변수가 없다고 답했고, 초안에서 `check`가 돌았다.
 - 제작자의 답이 README에 적은 것과 같다.
