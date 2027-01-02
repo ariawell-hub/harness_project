@@ -63,7 +63,7 @@
 ### 3. 기록과 판단
 
 - `report`의 표와 채운 확인표를 `lab/local-first/README.md`의 "시험 결과" 절에 남긴다. `docs/harness/actions-cost.md`의 기록 표는 기간별 보존 기록만 받으므로 쓰지 않는다. 이 리포는 공개라 금액은 비공개였다면 청구됐을 값이다.
-- 수용 기준 1·2·3·6의 결과를 계획에 적는다. 제작자가 통과로 정하면 Issue #333의 확인 댓글(`병합 시험 통과 <해시>`)을 받고 의사결정 로그에 `병합 시험: 통과`와 날짜를 적는다. 확인 댓글 두 개의 주소를 README의 확인표 아래에 `<주소> (거부)`, `<주소> (병합)` 꼴로 적는다. AC가 이 꼴을 읽는다.
+- 수용 기준 1·2·3·6의 결과를 계획에 적는다. 제작자가 통과로 정하면 Issue #333의 확인 댓글(`병합 시험 통과 <해시>`)을 받고 의사결정 로그에 `병합 시험: 통과`와 날짜를 적는다. 확인 댓글 두 개의 주소를 README의 확인표 바로 아래에 `확인 댓글: <주소>`로 적는다. `confirm`이 이 줄을 읽는다.
 - 이 리포를 `local`로 둘지는 같은 물음에서 함께 묻는다. 추천안은 `ci`다. 이 리포는 요금이 없고 다른 리포의 하네스가 여기서 나오므로 더 강한 보장을 둔다.
   - 고른 방식을 의사결정 로그에 `시험 뒤의 판정 방식: ci` 또는 `시험 뒤의 판정 방식: local`로 적는다. 이 PR의 설정이 그 값과 같아야 한다(AC).
   - `ci`를 고르면 이 step의 PR에서 설정을 `ci`로 바꾼다. 이 PR은 main의 설정(`local`)으로 판정받는다. 병합된 직후 제작자가 변수 `REVIEW_MODE`를 지우고, 지울 때까지 다른 PR을 병합하지 않는다. 변수가 남으면 판정 워크플로가 돌지 않아 병합이 막힌다(통과로 새지는 않는다).
@@ -80,8 +80,8 @@
 ```bash
 node lab/local-first/pilot.ts report lab/local-first/pilot-reject.json --doc lab/local-first/README.md
 node lab/local-first/pilot.ts report lab/local-first/pilot-merged.json --doc lab/local-first/README.md
-node lab/local-first/pilot.ts confirm lab/local-first/pilot-reject.json --stage reject --doc lab/local-first/README.md --comment "$(grep -m1 -o 'https://github.com/[^ )]*#issuecomment-[0-9]* (거부)' lab/local-first/README.md | cut -d' ' -f1)"
-node lab/local-first/pilot.ts confirm lab/local-first/pilot-merged.json --stage merged --doc lab/local-first/README.md --comment "$(grep -m1 -o 'https://github.com/[^ )]*#issuecomment-[0-9]* (병합)' lab/local-first/README.md | cut -d' ' -f1)"
+node lab/local-first/pilot.ts confirm lab/local-first/pilot-reject.json --stage reject --doc lab/local-first/README.md
+node lab/local-first/pilot.ts confirm lab/local-first/pilot-merged.json --stage merged --doc lab/local-first/README.md
 grep -n '거부 시험: 통과' docs/exec-plans/*/20261228-local-first-review/plan.md
 grep -n '병합 시험: 통과' docs/exec-plans/*/20261228-local-first-review/plan.md
 MODE=$(node -p "require('./harness.config.json').ci.reviewMode || 'ci'") && grep -n "시험 뒤의 판정 방식: $MODE" docs/exec-plans/*/20261228-local-first-review/plan.md
