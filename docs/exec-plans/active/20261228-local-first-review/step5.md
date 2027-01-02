@@ -24,11 +24,16 @@
 - 두 워크플로의 이벤트, 건너뛰는 조건과 이름, 취소 그룹, 검사 단계가 같은지를 `scripts/test/ci.test.ts`가 본다.
 - 상시 지표의 "CI 첫 통과율"은 두 워크플로의 `check`를 함께 본다.
 
-### 3. 설정 전환
+### 3. 새 리포의 기본값과 전환 안내
 
-- 이 리포의 `harness.config.json`에서 `ci.reviewMode`를 `local`로 바꾼다. 이 PR은 main의 설정(`ci`)으로 판정받는다. step4의 패치가 main에 있어야 한다.
-- `adopt`와 `init`은 템플릿 리포의 `ci.reviewMode`를 새 리포로 옮기지 않는다.
-- 제작자는 step6이 병합된 뒤에 변수 `REVIEW_MODE=local`을 넣는다. 시험을 재는 스크립트가 있어야 시험을 시작할 수 있다. 그 사이의 상태는 step2 4절의 표 셋째 줄이라 안전하다.
+- 이 리포의 `harness.config.json`은 이 step에서 `local`로 바꾸지 않는다. 설정 전환은 step6의 마지막 작업이다. 설정이 `local`이면 변수가 없어도 CI 판정 대신 증거로 판정하므로, 먼저 바꾸면 step6의 PR이 거부 시험을 거치지 않은 방식으로 병합된다.
+- `adopt`와 `init`은 템플릿 리포의 `ci.reviewMode`를 새 리포로 옮기지 않는다. 템플릿이 `local`인 입력으로 두 명령을 각각 돌려, 새 리포의 유효한 방식이 `ci`이고 `ci`의 다른 값은 그대로인 것을 `adopt-config.test.ts`와 `init.test.ts`가 본다.
+- 변수 `REVIEW_MODE=local`을 넣는 때를 `lab/local-first/README.md`와 SECURITY.md에서 "step6이 병합된 뒤"로 맞춘다. 시험을 재는 스크립트와 설정이 main에 있는 것이 먼저다.
+- 문서에 이 리포가 이미 `local`이라고 적지 않는다.
+
+### 4. PR #342를 이어 가는 법
+
+- 로컬 커밋 `82d87ae`(브랜치 `feat/20261228-local-first-review-s5`)에서 이어, `lab/local-first/pilot.ts`와 `scripts/test/local-first-pilot.test.ts`, 그 둘을 가리키는 설정·문서를 지우는 커밋을 새로 올린다. 이력을 고쳐 쓰지 않는다. step6이 앞선 구현을 PR의 이력에서 읽는다.
 
 ## Acceptance Criteria
 
@@ -37,13 +42,14 @@ grep -n 'reviewMode' docs/harness/workflow.md
 grep -n 'reviewMode' docs/harness/design.md
 grep -n 'REVIEW_MODE' docs/SECURITY.md
 grep -n 'ADR-0010' docs/harness/design.md
-grep -n '"reviewMode": "local"' harness.config.json
 node --test scripts/test/ci.test.ts
+node --test scripts/test/adopt-config.test.ts
+node --test scripts/test/init.test.ts
 node scripts/harness.ts check
 ```
 
 ## 금지사항
 
 - 잃는 보장을 문서에서 줄여 적지 마라. 이유: 어느 방식을 쓸지 고르는 근거다.
-- 새 리포의 기본값을 `local`로 바꾸지 마라. 이유: 외부 개발자가 있는 리포에서 위조를 막는 보장이 조용히 사라진다. 이 리포의 설정만 바꾸고 코드의 기본값과 도입 스킬의 설정은 `ci`로 둔다.
-- 시험을 재는 스크립트를 이 step의 PR에 넣지 마라. 이유: step6의 일이다. 그 스크립트의 지적이 다섯 번 이어져 방식 전환까지 막혔다(Issue #333의 중단 보고).
+- 새 리포의 기본값을 `local`로 바꾸지 마라. 이유: 외부 개발자가 있는 리포에서 위조를 막는 보장이 조용히 사라진다. 코드의 기본값과 도입 스킬의 설정은 `ci`로 둔다.
+- 시험을 재는 스크립트를 이 step PR의 최종 트리에 남기지 마라. 이유: step6의 일이다. 그 스크립트의 지적이 다섯 번 이어져 방식 전환까지 막혔다(Issue #333의 중단 보고).
