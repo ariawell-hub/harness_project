@@ -41,7 +41,8 @@
   - 이 리포의 설정을 복사해 `init`을 부르는 테스트(`init.test.ts`, `profile-web.test.ts`, `profile-web-db.test.ts`)는 복사한 설정의 방식을 `ci`로 고정한다. 나중에 설정을 `local`로 바꿔도 깨지지 않게 한다. `lab/pilot-prep/README.md`와 `profiles/web/README.md`의 `init` 명령에는 `--review-mode ci`를 적는다. 그 밖의 안내는 `init`의 거부 문구가 고칠 법을 알리므로 둔다.
 - 켜는 순서를 `lab/local-first/README.md`, SECURITY.md, ADR-0010에 똑같이 적는다: 설정 `ci.reviewMode`를 `local`로 바꾼 PR이 main에 병합된 것을 확인한 뒤에 변수 `REVIEW_MODE=local`을 넣는다. 거꾸로 하면 판정 워크플로는 돌지 않고 `gates`는 로컬 증거를 보지 않아, 필수 리뷰 상태가 생기지 않고 설정을 바꾸는 PR까지 모든 병합이 막힌다(step2 4절의 표). 그때는 변수를 지우고, 설정을 바꾸는 PR을 아래 표의 셋째 줄대로 한다.
 - 끄는 순서는 켜는 순서의 반대다. 같은 세 문서에 똑같이 적는다: 제작자가 변수 `REVIEW_MODE`를 먼저 지우고, 그 뒤에 설정을 `ci`로 되돌리는 PR을 새로 열어 로컬 증거로 병합한다. 설정을 먼저 되돌리면 변수를 지울 때까지 새 head에 필수 리뷰 상태가 생기지 않고, 건너뛴 판정은 변수를 지워도 다시 돌지 않는다.
-- 변수나 설정을 바꿔도 이미 있는 head의 실행은 다시 돌지 않는다. 바꿀 때 열려 있던 PR을 어떻게 하는지 SECURITY.md에 표로 적는다.
+- **바꾸기 전에 열린 PR을 비운다.** 켤 때도 끌 때도 같고, SECURITY.md에 첫 단계로 적는다: 설정을 바꾸는 PR 말고는 초안까지 모두 병합하거나 닫고, 바꾸는 일이 끝날 때까지 새 PR을 열지 않는다. 이유: 이미 있는 head의 실행은 다시 돌지 않고, 원장의 지적과 계획 승인(G1)은 두 방식 사이에 이어지지 않는다.
+- 고장처럼 급해서 비울 수 없을 때만 아래 표대로 한다. 표도 SECURITY.md에 적는다.
 
   | 바꾼 것                          | 열려 있던 PR | 할 일                                                                                                                                                                               |
   | -------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -50,9 +51,15 @@
   | 변수를 지움                      | 초안, 준비됨 | PR을 닫았다가 다시 연다(`reopened`로 `check.yml`과 `gates`가 돈다). 초안을 준비 완료로 바꾸는 것만으로는 필수 `check`가 생기지 않는다. 새 커밋을 올릴 일이 있으면 그것으로 대신한다 |
   | 설정을 `ci`로 되돌린 PR이 병합됨 | 초안, 준비됨 | 위와 같이 다시 열거나 새 커밋을 올린다. `check`가 끝나면 CI 판정이 돈다                                                                                                             |
 
+  닫았던 PR을 바꾼 뒤에 다시 열 때도 같은 표를 따른다. 표대로 한 뒤 두 가지를 더 한다.
+
+  - **계획 승인(G1)**: 계획이 아직 main에 없거나 계획의 해시를 바꾼 PR은, 앞 방식에서 받은 계획 승인이 새 방식에서 인정되지 않아 `plan-gate`가 막는다. 다시 열기로는 풀리지 않는다. 절차서 2절 "계획 검증"대로 되돌리는 커밋으로 계획만 남기고, 새 방식으로 계획 승인을 받은 뒤 구현을 다시 올린다.
+  - **열린 지적**: 앞 원장에 열린 P0·P1이 있으면 번호와 제목을 PR 본문에 옮겨 적고, 새 방식의 첫 판정 뒤에 하나씩 해소됐는지 적는다. 새 원장은 빈 채로 시작해 그 지적을 알리지 않는다.
+
   어느 줄이든 필수 `check`가 새로 성공한 것을 보고 병합한다. PR을 닫으면 자동 병합 예약이 풀리므로 다시 연 뒤 새로 건다. 그 head에서 `check-ready`가 실패했으면 다시 열기로 풀리지 않으므로(2절) 고친 새 커밋을 올린다.
 
 - 표의 이벤트를 `scripts/test/ci.test.ts`가 본다: 변수가 없을 때 초안의 `opened`·`reopened`·`synchronize`에는 이름이 `check`인 job이 돌고 `ready_for_review`에는 두 워크플로 모두 돌지 않는다. 변수가 `local`일 때 초안의 `opened`에는 돌지 않고 `ready_for_review`에는 `check-ready`만 돈다.
+- 계획 승인이 이어지지 않는 것을 `scripts/test/gates.test.ts`가 본다: 설정이 `ci`이고 증거 댓글에만 계획 승인이 있는 구현 head는 `plan-gate`가 막고, CI 원장에 같은 해시의 승인이 있으면 통과한다. 설정이 `local`이고 CI 원장에만 승인이 있는 구현 head도 막는다.
 - 지금 어긋나게 적힌 안내를 고친다.
   - 끄는 순서가 거꾸로인 곳: ADR-0010의 "되돌리는 법"(설정을 먼저 되돌린다), PR #342 브랜치의 SECURITY.md "로컬 판정 방식의 변수"의 끄는 순서.
   - 켜는 때가 이른 곳: `lab/local-first/README.md`의 "변수는 step5가 병합된 뒤 따로 요청한다".
@@ -87,6 +94,7 @@ node -e "import('./scripts/lib/config.ts').then((m) => { if (m.loadConfig('.').c
 grep -n 'check-ready' scripts/test/metrics-steady.test.ts
 node --test scripts/test/metrics-steady.test.ts
 node --test scripts/test/ci.test.ts
+node --test scripts/test/gates.test.ts
 node --test scripts/test/adopt-config.test.ts
 node --test scripts/test/init.test.ts
 grep -n -- '--review-mode ci' README.md
