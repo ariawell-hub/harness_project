@@ -1,0 +1,27 @@
+# Step 1: turn-on
+
+## 읽어야 할 파일
+
+- `docs/SECURITY.md`의 "로컬 판정 방식의 변수 (제작자)", "방식을 바꿀 때 열린 PR", "비상 복구"
+- `lab/local-first/README.md`
+
+## 작업
+
+1. `harness.config.json`의 `ci`에 `"reviewMode": "local"`을 더한다. 다른 키는 바꾸지 않는다.
+2. `lab/local-first/README.md`에 "시험 결과" 절을 만들고, 전환 전의 main 필수 체크 목록(이름과 App 번호. `gh api repos/<owner>/<repo>/branches/main --jq .protection.required_status_checks.checks`)을 적는다. 같은 파일에서 이 리포의 설정이 `ci`라고 적은 글을 지금 상태로 고친다.
+3. 변경 조각 `docs/harness/changes/20270102-local-trial-s1.md`를 더한다.
+
+이 PR은 `ci` 방식으로 판정받는다. 병합하기 전에 "방식을 바꿀 때 열린 PR"의 1대로 다른 PR이 없는 것을 확인한다. 병합된 뒤 main 체크아웃을 맞추고, 제작자에게 변수 `REVIEW_MODE`를 넣어 달라고 요청한다.
+
+## Acceptance Criteria
+
+```bash
+test "$(node -p "require('./harness.config.json').ci.reviewMode")" = local
+grep -n '^## 시험 결과' lab/local-first/README.md
+test -f docs/harness/changes/20270102-local-trial-s1.md
+node scripts/harness.ts check
+```
+
+## 금지사항
+
+- 이 PR에서 판정 코드나 워크플로를 바꾸지 마라. 이유: 시험이 실패했을 때 설정 한 줄을 되돌리는 것으로 끝나야 한다.

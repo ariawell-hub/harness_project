@@ -1,0 +1,77 @@
+---
+id: 20270102-local-trial
+issue: 345 # GitHub Issue 번호
+type: feat # 브랜치 접두어: feat | fix | chore | docs | refactor | test
+status: active # draft | active | blocked | completed | abandoned
+size: medium # small | medium | large (4.3절)
+risk: high # low | normal | high (10.1절)
+author: claude-code # claude-code | codex | <사람>
+owner: mac-session # 선점한 runner 작업자 또는 사람
+claimed_at: 2027-01-02T23:20:18+09:00 # new-task가 채운다
+---
+
+# 로컬 판정 방식(local)을 실제 PR로 시험하고 비용을 잰다
+
+## 목표와 수용 기준
+
+로컬 판정 방식(`ci.reviewMode: local`, ADR-0010)은 테스트로만 확인했다. 이 리포에서 실제 PR로 시험해, 막아야 할 것을 막는지와 PR당 금액을 재고, 이 리포를 어느 방식으로 둘지 정한다.
+
+1. 방식을 바꿀 때 열린 PR의 처리와 비상 복구의 절차가 `docs/SECURITY.md`에 있다. 이 리포의 설정을 바꾸기 전에 병합된다.
+2. 거부 시험: 증거 없이 초안을 해제한 head와 열린 P1이 있는 head가 `local`에서 병합되지 않는다(`mergeStateStatus`가 `BLOCKED`이고, 막은 것이 `review/*`나 `review-ledger`다).
+3. 병합 시험: 실제 작업 PR 3개를 `local`로 병합했고, 초안일 때 돈 job이 0개이며, PR당 금액이 $0.07 이하다.
+4. 시험의 통과 여부와 시험 뒤의 방식(`ci`나 `local`)을 제작자가 정했고, 설정과 리포 변수가 그 값과 같다.
+
+기준 2나 3에 미치지 못한 결과도 그대로 기록한다. 그때 이 리포는 `ci`로 되돌리고, 기준을 낮추지 않는다.
+
+## 범위 / 비범위
+
+- 범위: 전환과 비상 복구의 절차(문서), 이 리포의 설정 전환, 거부 시험, 병합 시험, 결과 기록, 시험 뒤의 방식 결정
+- 비범위
+  - 시험 결과를 자동으로 판정하는 스크립트. 앞 계획(`20261228-local-first-review`)에서 계획 검증이 수렴하지 않은 원인이다. 이미 있는 명령(`pr-state`, `actions-cost`, `gh`)의 출력을 기록하고 사람이 판단한다
+  - 워크플로 변경, 판정 코드의 변경. 시험에서 결함이 나오면 별도 Issue로 고친다
+  - 다른 리포로 옮기는 동기화
+
+## 관련 파일·문서
+
+- `docs/SECURITY.md`
+- `docs/harness/workflow.md`
+- `docs/harness/design.md`
+- `docs/decisions/ADR-0010-local-first-review.md`
+- `lab/local-first/`
+- `harness.config.json`
+- `docs/harness/changes/`
+- `docs/exec-plans/tech-debt-tracker.md`
+- 읽기만: `.github/workflows/check.yml`, `.github/workflows/check-ready.yml`, `.github/workflows/gates.yml`, `scripts/commands/pr-ready.ts`, `scripts/metrics/actions-cost.ts`
+
+## step 목록
+
+- step0 switch-procedure: 열린 PR의 처리와 비상 복구의 절차를 문서로 정한다
+- step1 turn-on: 이 리포의 설정을 `local`로 바꾼다. 병합 뒤 제작자가 변수를 넣는다
+- step2 reject-trial: 막아야 할 PR이 막히는지 시험하고 기록한다
+- step3 merge-trial: 실제 작업 PR 3개의 결과와 금액을 기록하고, 정한 방식으로 둔다
+
+## 진행 로그
+
+- 2027-01-02: Issue #345를 선점했다. 앞 시험 계획(커밋 `6ffb830`의 step6·7)과 Issue에 남은 지적을 읽고 계획을 새로 썼다.
+
+## 의사결정 로그
+
+- 2027-01-02: 새 스크립트를 만들지 않는다. 이유: 실행 기록에서 원인을 자동으로 가리려 하면 반례가 이어졌다(앞 계획). 표본이 PR 4개뿐이라 명령의 출력을 표로 옮기는 것으로 충분하다. 버린 대안: 워크플로에 `run-name`을 더하기(제작자가 워크플로를 올려야 하고, 표본이 작아 얻는 것이 적다).
+- 2027-01-02: 거부 시험은 PR 하나에서 head 둘로 한다. 이유: 두 경우는 head가 다르면 상태가 섞이지 않고, 제작자가 할 일이 준다. 버린 대안: 경우마다 PR 하나.
+- 2027-01-02: 병합 시험의 표본은 Issue #339와 #343의 작업 PR이다. 이유: 시험만을 위한 PR이 아니라 실제로 할 일이다(제작자가 세 Issue를 차례로 하라고 지시했다, 2027-01-02 대화).
+- 2027-01-02: 이 리포는 공개라 Actions 요금이 청구되지 않는다. 금액은 `actions-cost`가 내는 "비공개 리포였다면 청구됐을 값"이다. 그래서 이 시험에는 지출 한도가 필요 없다.
+
+## 발견 사항
+
+## 열린 질문
+
+- 시험 뒤 이 리포의 방식(`ci`나 `local`). step3에서 결과와 함께 제작자에게 묻는다.
+
+## 검증 방법과 결과
+
+- step마다 AC 명령과 `node scripts/harness.ts check`
+- 시험의 근거는 `lab/local-first/README.md`의 "시험 결과"에 PR·실행의 주소와 명령의 출력으로 남긴다
+
+## 다음 할 일
+
+- 계획 검증(G1)을 받고 step0을 쓴다

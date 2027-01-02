@@ -1,0 +1,52 @@
+# Step 0: switch-procedure
+
+## 읽어야 할 파일
+
+- `docs/SECURITY.md`의 "로컬 판정 방식의 변수 (제작자)"
+- `docs/harness/workflow.md` 5절 "로컬 판정 방식"
+- `docs/decisions/ADR-0010-local-first-review.md`의 "켜는 법", "되돌리는 법"
+- `lab/local-first/README.md`의 "켜고 끄는 순서"
+
+## 작업
+
+문서만 바꾼다. 절차의 본문은 `docs/SECURITY.md` 한 곳에 두고, 나머지 문서는 그 절을 가리킨다. 켜고 끄는 순서(켤 때: 설정 병합 → 변수. 끌 때: 변수 삭제 → 설정 병합)는 그대로 둔다.
+
+### 1. "방식을 바꿀 때 열린 PR" (켤 때와 끌 때 모두)
+
+1. 설정을 바꾸는 PR 말고는 초안까지 모두 병합하거나 닫는다. 설정과 변수가 모두 바뀐 것을 확인할 때까지 새 PR을 열지 않는다. 이유: 이미 있는 head에는 앞 방식의 상태가 남고, 원장의 지적과 계획 승인은 두 방식 사이에 이어지지 않는다.
+2. 닫은 PR은 다시 열지 않는다. 이어 갈 작업은 worktree를 지우고 새로 만들어(로컬 원장이 worktree에 묶여 있다) 새 커밋을 더한 head로 새 PR을 연다. 새 PR은 새 방식의 순서를 처음부터 따르고, main에 없는 계획은 계획 검증도 다시 받는다.
+3. 닫은 PR의 원장에 열린 P0·P1(`open`, `parked`)이 있으면 worktree를 지우기 전에 번호, 제목, 근거를 새 PR의 본문에 옮긴다. 새 PR은 그것을 모두 고치거나 제작자가 그 PR의 댓글로 받아들일 때까지 초안으로 둔다. 새 판정이 같은 문제를 다시 내면 그 번호로 절차서 8절을 따른다.
+
+### 2. "비상 복구" (`local`의 판정이 고장 나, 설정을 되돌리는 PR도 병합되지 않을 때)
+
+변수와 보호 규칙을 바꾸고 복구 PR을 병합하는 일은 제작자만 한다(R20). 필수 체크 목록은 바꾸지 않는다. 아래 순서로 적는다.
+
+1. 다른 PR을 모두 닫고, 자동 병합 예약이 남지 않은 것을 확인한다.
+2. 제작자가 리포 변수 `REVIEW_MODE`를 지운다.
+3. 봇이 `harness.config.json`의 `ci.reviewMode` 한 줄과 계획 파일만 바꾸는 복구 PR을 연다. 제작자가 바뀐 파일을 확인한다.
+4. 제작자가 main 보호 규칙의 "Do not allow bypassing the above settings"를 끄고, 복구 PR을 관리자 권한으로 병합하고, 바로 다시 켠다. **병합이 실패하거나 중단돼도 먼저 다시 켠다.** 다시 시도하려면 이 번호를 처음부터 한다.
+5. 봇은 `gh api repos/<owner>/<repo>/branches/main --jq .protection.required_status_checks.enforcement_level`이 `everyone`인 것을 확인한다. 그 전에는 새 PR을 열지 않는다.
+6. 복구 PR의 병합 커밋 SHA를 Issue에 적는다. `revert` 워크플로가 그 커밋을 되돌리는 PR(`revert/<SHA>`)을 만들면 언제 생겼든 승인하지 않고 닫는다. 병합하면 고장 난 설정으로 돌아간다. main의 `check`가 실패한 원인은 `ci` 방식의 새 PR로 고친다.
+7. 다른 커밋을 되돌리는 PR이 그사이 생겼으면 닫고, 필요한 되돌리기는 `ci` 방식의 새 PR로 한다.
+
+이 절차는 글로만 정했고 해 보지 않았다는 것을 함께 적는다.
+
+### 3. 가리키는 문서
+
+- `docs/harness/workflow.md`, `docs/harness/design.md`, `docs/decisions/ADR-0010-local-first-review.md`, `lab/local-first/README.md`에서 "방식을 바꿀 때 열린 PR의 처리와 비상 복구는 Issue #345가 정한다"를 SECURITY.md의 두 절을 가리키는 글로 바꾼다. 시험이 끝나기 전에는 켜지 않는다는 글과, 이 시험을 위한 예외는 그대로 둔다.
+- 변경 조각 `docs/harness/changes/20270102-local-trial-s0.md`를 더한다.
+
+## Acceptance Criteria
+
+```bash
+grep -n '^### 방식을 바꿀 때 열린 PR' docs/SECURITY.md
+grep -n '^### 비상 복구' docs/SECURITY.md
+! grep -rn 'Issue #345가 정한다' docs/SECURITY.md docs/harness/workflow.md docs/harness/design.md docs/decisions/ADR-0010-local-first-review.md lab/local-first/README.md
+test -f docs/harness/changes/20270102-local-trial-s0.md
+node scripts/harness.ts check
+```
+
+## 금지사항
+
+- `harness.config.json`을 바꾸지 마라. 이유: 절차가 병합된 뒤에 바꾼다(수용 기준 1).
+- 필수 체크를 빼거나 끄는 절차를 적지 마라. 이유: 봇의 PR까지 검사 없이 병합된다.
