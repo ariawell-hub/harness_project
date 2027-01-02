@@ -522,51 +522,69 @@ function extraRuns(causes: number[], runs: number[]): number {
     return i < 0;
   }).length;
 }
-/** 일마다 실행 하나씩 이을 때 이을 수 있는 가장 많은 수 */
-const linkable = (causes: number[], runs: number[]) => runs.length - extraRuns(causes, runs);
-
-/**
- * `needed` 가운데 제 실행이 있다고 할 수 없는 것. `others`는 그 PR의 실행이 없어도 되는 일이다(취소됐거나 닫힌 뒤의 것).
- * 뒤에 일어난 `others`만으로 실행들을 똑같이 설명할 수 있으면, 그 실행은 이 일의 것이 아닐 수 있다.
- * `taken`은 이미 제 실행이 있는 일이다. 뒤의 일부터 잇는다.
- * 앞의 일은 뒤의 일로 돈 실행과도 이어져서, 먼저 이으면 그 실행을 빼앗는다
- */
-function unproven<T extends { at: number; others: number[] }>(
-  needed: T[],
-  runs: number[],
-  taken: number[] = [],
-): T[] {
-  const met = [...taken];
-  return [...needed]
-    .sort((a, b) => b.at - a.at)
-    .filter((c) => {
-      const rest = [...met, ...c.others.filter((t) => t > c.at)];
-      if (linkable([...rest, c.at], runs) === linkable(rest, runs)) return true;
-      met.push(c.at);
-      return false;
-    });
-}
 
 /** 검증을 돌린 일. 같은 취소 그룹(`group`)의 실행끼리만 뒤의 것이 앞의 것을 취소한다 */
 interface Cause {
   at: number;
   group: string;
 }
-interface Missing {
-  at: number;
-  /** 같은 PR의, 실행이 없어도 되는데 정말 없는 일 */
+/** 한 PR에서 한 이벤트로 돈 것 */
+interface Ran {
+  pr: number;
+  /** 제 실행이 있어야 하는 일 */
+  needed: number[];
+  /** 실행이 없어도 되는 일(취소됐을 수 있거나, 닫힌 뒤의 것) */
   others: number[];
-  bad: (why: string) => void;
+  runs: number[];
+  lost: (at: number) => void;
 }
+
+/**
+ * 제 실행이 있다고 할 수 없는 `needed`마다 `lost`를 부른다. `unlinked`는 어느 PR의 것인지 모르는 실행이다.
+ * 일마다 실행 하나씩, 되도록 많이 잇는다(이분 매칭). 이을 수 있는 수는 차례를 타지 않으므로 PR이나 실행이 적힌
+ * 순서도 타지 않는다. 일마다 나머지 `needed`와 그 PR에서 더 뒤에 일어난 `others`를 먼저 잇고, 그러고도 이 일을
+ * 더 이을 수 있어야 한다. 아니면 그 실행들은 이 일이 없어도 설명되는 것이라, 이 일의 실행이 빠졌을 수 있다
+ */
+function matchRuns(all: Ran[], unlinked: number[]): void {
+  const runs = [
+    ...all.flatMap((r) => r.runs.map((at) => ({ at, pr: r.pr }))),
+    ...unlinked.map((at) => ({ at, pr: null })),
+  ];
+  /** 그 일로 돈 것일 수 있는 실행의 번호들 */
+  const choices = (pr: number, at: number) =>
+    runs.flatMap((run, i) =>
+      (run.pr === null || run.pr === pr) && follows(run.at, at) ? [i] : [],
+    );
+  const needed = all.flatMap((r) =>
+    inOrder(r.needed).map((at) => ({ at, r, can: choices(r.pr, at) })),
+  );
+  for (const mine of needed) {
+    /** 실행마다 이은 일(그 일의 `choices`) */
+    const used = new Map<number, number[]>();
+    const link = (can: number[], seen = new Set<number>()): boolean =>
+      can.some((run) => {
+        if (seen.has(run)) return false;
+        seen.add(run);
+        const before = used.get(run);
+        if (before && !link(before, seen)) return false;
+        used.set(run, can);
+        return true;
+      });
+    for (const c of needed) if (c !== mine) link(c.can);
+    for (const at of mine.r.others) if (at > mine.at) link(choices(mine.r.pr, at));
+    if (!link(mine.can)) mine.r.lost(mine.at);
+  }
+}
+
 const notFound = (name: string, event: string, at: number) =>
   `${name}가 돌 때(${new Date(at).toISOString().replace('.000Z', 'Z')})의 실행이 기록에 없다(${event})`;
 
 /**
  * `check`와 `gates`가 돈 것이 PR에 일어난 일과 맞는가. 실행은 일보다 늦게 생겨서 그 사이에 push하면 다른 head의
  * 것이 되므로, head가 아니라 때로 잇는다. 리뷰로 돈 `gates`는 상태를 남기지 못하면 이을 수 없는 job이 되므로,
- * 그 PR에서 찾지 못한 것을 돌려준다
+ * 모든 PR의 것을 모아 한 번에 잇게 돌려준다
  */
-function runsAgree(p: PilotPr, bad: (why: string) => void): Missing[] {
+function runsAgree(p: PilotPr, bad: (why: string) => void): Ran[] {
   const live = (t: number) => t < closedAt(p) && !draftAt(p, t);
   const spans = headSpans(p);
   const headAt = (t: number) => spans.findLast((h) => h.from <= t)?.head ?? '';
@@ -585,7 +603,7 @@ function runsAgree(p: PilotPr, bad: (why: string) => void): Missing[] {
       workflow_run: ready(p.reviewed).map((at) => ({ at, group: headAt(at) })),
     },
   };
-  const missing: Missing[] = [];
+  const reviews: Ran[] = [];
   for (const [name, events] of Object.entries(why)) {
     const ran = name === 'gates' ? gatesRuns(p.jobs) : firstTries(p.jobs, [name], 'check');
     for (const event of new Set([...Object.keys(events), ...ran.map((j) => j.event)])) {
@@ -603,33 +621,18 @@ function runsAgree(p: PilotPr, bad: (why: string) => void): Missing[] {
       const needed = before.filter(
         (c, i) => !before.slice(i + 1).some((n) => n.group === c.group && n.at - c.at < GATES_MS),
       );
-      const rest = causes.filter((c) => !needed.includes(c)).map((c) => c.at);
-      const lost = unproven(
-        needed.map(({ at }) => ({ at, others: rest })),
+      const all: Ran = {
+        pr: p.pr,
+        needed: needed.map((c) => c.at),
+        others: causes.filter((c) => !needed.includes(c)).map((c) => c.at),
         runs,
-      );
-      if (event !== 'workflow_run') {
-        for (const { at } of lost) bad(notFound(name, event, at));
-        continue;
-      }
-      const met = needed.map((c) => c.at).filter((at) => !lost.some((c) => c.at === at));
-      const others = unproven(
-        rest.map((at) => ({ at, others: [] })),
-        runs,
-        met,
-      ).map((c) => c.at);
-      missing.push(...lost.map(({ at }) => ({ at, others, bad })));
+        lost: (at) => bad(notFound(name, event, at)),
+      };
+      if (event === 'workflow_run') reviews.push(all);
+      else matchRuns([all], []);
     }
   }
-  return missing;
-}
-
-/** 어느 PR의 것인지 이을 수 없는, 리뷰로 돈 `gates`를 모든 PR의 남은 리뷰에 하나씩 잇는다 */
-function useUnlinked(missing: Missing[], unlinked: PilotJob[]): void {
-  const runs = gatesRuns(unlinked)
-    .filter((j) => j.event === 'workflow_run')
-    .map((j) => ms(j.at));
-  for (const { at, bad } of unproven(missing, runs)) bad(notFound('gates', 'workflow_run', at));
+  return reviews;
 }
 
 function verifyMerged(f: PilotFile, ctx: Context): string[] {
@@ -639,14 +642,14 @@ function verifyMerged(f: PilotFile, ctx: Context): string[] {
   if (!f.prs.some((p) => p.planReviewed)) out.push('계획 검증(G1)을 거친 PR이 없다');
   let sum: number | null = milliOf(f.unlinked);
   if (sum === null) out.push('PR에 이을 수 없는 job의 단가를 모른다');
-  const missing: Missing[] = [];
+  const reviews: Ran[] = [];
   for (const p of f.prs) {
     const bad = (why: string) => out.push(`#${p.pr}: ${why}`);
     if (p.role !== 'merged' || p.mergedAt === null || p.closedAt === null) bad('병합되지 않았다');
     recordsAgree(p, bad);
     checkPassed(p, bad);
     statusesAsExpected(p, ctx, bad);
-    missing.push(...runsAgree(p, bad));
+    reviews.push(...runsAgree(p, bad));
     if (!p.jobs.some((j) => j.head === null && minutes(j) > 0))
       bad('병합 뒤 main에서 돈 job의 기록이 없다');
     if (
@@ -671,7 +674,11 @@ function verifyMerged(f: PilotFile, ctx: Context): string[] {
     if (milli === null) bad('단가를 모르는 러너에서 돈 job이 있다');
     sum = sum === null || milli === null ? null : sum + milli;
   }
-  useUnlinked(missing, f.unlinked);
+  const unlinked = gatesRuns(f.unlinked).filter((j) => j.event === 'workflow_run');
+  matchRuns(
+    reviews,
+    unlinked.map((j) => ms(j.at)),
+  );
   if (sum !== null && sum > MAX_MILLI * f.prs.length)
     out.push(
       `PR당 금액의 평균이 $${(sum / f.prs.length / 1000).toFixed(4)}다. $0.07 이하여야 한다`,

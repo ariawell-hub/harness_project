@@ -537,9 +537,16 @@ test('verify merged: 리뷰로 돈 gates는 head가 아니라 때로 잇는다. 
     return problems(record('merged', prs, jobs), 'merged');
   };
   assert.equal(three('03:30:14', '03:30:12', '03:30:13'), '');
-  assert.match(
-    three('03:30:14', '03:30:13'),
-    /^#3: gates가 돌 때\(.*03:30:00Z\)의 실행이 기록에 없다\(workflow_run\)$/,
+  // 하나가 모자라면 어느 리뷰의 것이 빠졌는지 모르므로 셋을 모두 적는다
+  assert.deepEqual(
+    three('03:30:14', '03:30:13')
+      .split('\n')
+      .map((x) => /^#(\d): gates가 돌 때\(.*03:30:0(\d)Z\)의 실행이 기록에 없다/.exec(x)?.slice(1)),
+    [
+      ['3', '0'],
+      ['4', '1'],
+      ['5', '2'],
+    ],
   );
   // 앞 PR의 리뷰가 더 늦어도 제 때의 것을 쓴다
   const [early, later, rest] = threeMerged();
@@ -768,6 +775,60 @@ test('verify merged: 병합한 뒤의 일로 돈 실행은 병합 전의 누락�
     assert.equal(out(['03:58:00', '04:01:00'], ['04:01:12'], ['04:01:20']), '');
     // 이어진 실행은 가장 늦은 일의 것이다. 이을 수 없는 실행은 04:01의 것일 수 있다
     assert.match(out(['03:58:00', '04:01:00', '04:02:00'], ['04:02:12'], ['04:01:12']), lost);
+  }
+});
+
+test('verify merged: 이어진 실행과 이을 수 없는 실행을 한 번에 맞추고, PR의 순서를 타지 않는다', () => {
+  const [a, b, c] = threeMerged();
+  const s = (hms: string) => `2027-01-02T${hms}Z`;
+  const event = 'workflow_run';
+  const loose = (when: string) => ({ ...gatesJobs({ event })[0], head: null, at: s(when) });
+  // 03:57에 b를 push했다. 늦은 실행은 앞 리뷰의 5분을 넘겨 뒤 리뷰의 것이고, 이른 실행은 앞 리뷰의 것이다
+  const two = twoHeads(c);
+  const late = {
+    ...two,
+    heads: [two.heads[0], { ...two.heads[1], at: at('03:57') }],
+    jobs: [
+      ...two.jobs
+        .filter((j) => j.event !== event)
+        .map((j) => (j.at === at('03:00') ? { ...j, at: at('03:57') } : j)),
+      ...gatesJobs({ at: s('03:57:45'), head: sha('b'), event }),
+    ],
+    checks: two.checks.map((x) =>
+      x.head === sha('b') ? { ...x, startedAt: at('03:57'), completedAt: at('03:58') } : x,
+    ),
+    reviewed: [s('03:55:00'), s('03:57:30')],
+  };
+  const out = (prs: PilotPr[], ...runs: string[]) =>
+    verify(record('merged', prs, runs.map(loose)), 'merged').sort();
+  assert.deepEqual(out([a, b, late], '04:00:15'), []);
+  // 실행 하나로는 어느 리뷰의 것이 빠졌는지 모른다. 둘 다 적는다
+  assert.equal(out([a, b, late]).length, 2);
+
+  // 다른 PR에 이어진 실행은 남아돌아도 이 PR의 누락을 채우지 못한다
+  const mine = { ...a, reviewed: [s('03:49:50')] };
+  const other = {
+    ...b,
+    reviewed: [s('03:50:00'), s('03:52:00')],
+    jobs: [
+      ...b.jobs,
+      ...['03:50:12', '03:52:12'].flatMap((when) => gatesJobs({ at: s(when), event })),
+    ],
+  };
+  assert.match(out([mine, other, c]).join('\n'), /^#3: gates가 돌 때\(.*03:49:50Z\).*$/);
+
+  // 같은 때의 리뷰라도, 병합 뒤의 리뷰가 있는 PR이 먼저인지에 따라 결과가 달라지지 않는다
+  const after = { ...a, reviewed: [s('03:58:00'), s('04:01:00')] };
+  const plain = { ...b, reviewed: [s('03:58:00')] };
+  for (const [runs, n] of [
+    [['03:58:12', '04:01:12'], 1],
+    [['03:58:12', '03:58:13'], 0],
+    [['03:58:12', '03:58:13', '04:01:12'], 0],
+  ] as const) {
+    const want = out([after, plain, c], ...runs);
+    assert.equal(want.length, n, runs.join());
+    assert.deepEqual(out([plain, after, c], ...runs), want);
+    assert.deepEqual(out([c, plain, after], ...[...runs].reverse()), want);
   }
 });
 
